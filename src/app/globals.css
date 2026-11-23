@@ -1,26 +1,72 @@
 @import "tailwindcss";
 
+/*
+ * Design tokens from the "Design tokens" section of
+ * ../repara/docs/specs/2026-11-22-painel-gestor-web.md (taken from Servidor.dc.html).
+ * Light theme only: the panel is a desktop app for staff.
+ */
+@theme {
+  --color-ink: #16201d;
+  --color-ink-2: #4e5a56;
+  --color-ink-3: #66716d;
+  --color-line: #e3e8e6;
+  --color-line-2: #d2d9d6;
+  --color-canvas: #f4f6f5;
+  --color-white: #ffffff;
+  --color-brand: #0b7a58;
+  --color-brand-ink: #075c42;
+  --color-brand-tint: #e2f1ea;
+  --color-warn: #a3470a;
+
+  /* Situacao da demanda: texto (fg) e fundo (bg). */
+  --color-situacao-aberta-fg: #8a4b00;
+  --color-situacao-aberta-bg: #fcefd6;
+  --color-situacao-em-andamento-fg: #1c4fa6;
+  --color-situacao-em-andamento-bg: #e3ecfb;
+  --color-situacao-resolvida-fg: #075c42;
+  --color-situacao-resolvida-bg: #dff1e8;
+  --color-situacao-rejeitada-fg: #4e5a56;
+  --color-situacao-rejeitada-bg: #ecefee;
+
+  /* Categoria (por codigo): texto (fg) e fundo (bg). */
+  --color-categoria-buraco-fg: #c9500c;
+  --color-categoria-buraco-bg: #fcebdf;
+  --color-categoria-esgoto-fg: #0a6a94;
+  --color-categoria-esgoto-bg: #dff0f8;
+  --color-categoria-poste-caido-fg: #6442c2;
+  --color-categoria-poste-caido-bg: #ece6fa;
+  --color-categoria-dejeto-fg: #7a5718;
+  --color-categoria-dejeto-bg: #f3ecdd;
+
+  --font-sans: var(--font-figtree), ui-sans-serif, system-ui, sans-serif;
+
+  /* Raios do design: 9, 10, 11, 12, 14, 18 px; pill 999 px. */
+  --radius-9: 9px;
+  --radius-10: 10px;
+  --radius-11: 11px;
+  --radius-12: 12px;
+  --radius-14: 14px;
+  --radius-18: 18px;
+  --radius-pill: 999px;
+
+  /* Barra lateral: 268 px no desktop (>= 1280 px). */
+  --width-sidebar: 268px;
+}
+
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
-
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+  color-scheme: light;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background: var(--color-canvas);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+/* Foco visivel (AC-29): anel de 2 px na cor brand. */
+:focus-visible {
+  outline: 2px solid var(--color-brand);
+  outline-offset: 2px;
 }

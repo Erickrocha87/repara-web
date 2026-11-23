@@ -1,0 +1,6 @@
+# Add to the project's .gitattributes (create it at the repository root if missing).
+# Keeps shell scripts with LF line endings on every OS. With core.autocrlf=true on Windows,
+# scripts checked out with CRLF break the harness hooks and quality gates.
+*.sh text eol=lf
+mvnw text eol=lf
+gradlew text eol=lf
