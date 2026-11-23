@@ -19,4 +19,5 @@ O dono se ausentou e pediu: decidir pelo que for recomendado, sem pedir autoriza
 | 8 | Erros 403/indisponível da sessão tratados na `GuardaDoPainel` (não em `error.tsx`) | em produção o RSC apaga `message`/`name` do erro, então um `error.tsx` não distinguiria | criar `error.tsx` com `digest` se preferir |
 | 9 | Toda page/action/route handler do painel chama o DAL (teste varre `(painel)`); o layout não é fronteira de segurança | layouts não re-renderizam na navegação (revisão de segurança, item 1) | n/a |
 | 10 | Revogação no logout é best effort; selo stateless | AC-9; mitigado por TTL curto exigido do backend | adicionar denylist no BFF se o backend não revogar |
+| 11 | Contadores do menu só atualizam em renderização completa do layout (carga ou refresh); o menu também aparece sem números se `contadores()` lançar | o layout não re-renderiza na navegação cliente e a spec não pede atualização ao vivo; evita refetch por clique | revalidar no sucesso de mutações (T11 a T14) ou mover os contadores para um componente por página |
 | 6 | Polyfill de `CSS.escape` em `vitest.setup.ts` | jsdom não tem; user-event precisa | remover quando o jsdom suportar |

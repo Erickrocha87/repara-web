@@ -6,12 +6,16 @@ import type { PainelRepositorio } from "@/server/painel/portas";
 
 import { MenuComContadores } from "./MenuComContadores";
 
-const mocks = vi.hoisted(() => ({ usePathname: vi.fn() }));
+const mocks = vi.hoisted(() => ({ usePathname: vi.fn(), rethrow: vi.fn() }));
 
-vi.mock("next/navigation", () => ({ usePathname: mocks.usePathname }));
+vi.mock("next/navigation", () => ({
+  usePathname: mocks.usePathname,
+  unstable_rethrow: mocks.rethrow,
+}));
 
 beforeEach(() => {
   mocks.usePathname.mockReset().mockReturnValue("/demandas");
+  mocks.rethrow.mockReset();
 });
 
 const repositorioCom = (resultado: unknown) =>
@@ -36,5 +40,30 @@ describe("MenuComContadores", () => {
     const link = screen.getByRole("link", { name: "Fila de demandas" });
     expect(link.textContent).not.toMatch(/\d/);
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("still renders the menu, without numbers or error text, when the call throws", async () => {
+    const repositorio = {
+      contadores: vi.fn().mockRejectedValue(new Error("SEGREDO-do-adaptador")),
+    } as unknown as PainelRepositorio;
+
+    const { container } = render(await MenuComContadores({ repositorio }));
+
+    const link = screen.getByRole("link", { name: "Fila de demandas" });
+    expect(link.textContent).not.toMatch(/\d/);
+    expect(container.textContent).not.toContain("SEGREDO");
+  });
+
+  it("rethrows framework control flow thrown by the call", async () => {
+    mocks.rethrow.mockImplementation((erro: unknown) => {
+      throw erro;
+    });
+    const sinal = new Error("NEXT_REDIRECT");
+    const repositorio = {
+      contadores: vi.fn().mockRejectedValue(sinal),
+    } as unknown as PainelRepositorio;
+
+    await expect(MenuComContadores({ repositorio })).rejects.toBe(sinal);
+    expect(mocks.rethrow).toHaveBeenCalledWith(sinal);
   });
 });

@@ -8,11 +8,18 @@ describe("(painel)/error", () => {
   it("shows app-owned text only and lets the user retry", async () => {
     const user = userEvent.setup();
     const retry = vi.fn();
-    render(<ErroDoPainel retry={retry} />);
+    // Next also passes `error` (message and digest); the page must never render them.
+    const props = {
+      retry,
+      error: Object.assign(new Error("SEGREDO-do-servidor"), { digest: "DIGEST-123" }),
+    } as unknown as { retry: () => void };
+    const { container } = render(<ErroDoPainel {...props} />);
 
     const alerta = screen.getByRole("alert");
     expect(alerta.textContent).toContain("Algo deu errado.");
     expect(alerta.textContent).toContain("Não foi possível exibir esta página.");
+    expect(container.textContent).not.toContain("SEGREDO-do-servidor");
+    expect(container.textContent).not.toContain("DIGEST-123");
 
     await user.click(screen.getByRole("button", { name: "Tentar novamente" }));
 
