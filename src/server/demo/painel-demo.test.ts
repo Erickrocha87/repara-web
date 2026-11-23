@@ -1,0 +1,507 @@
+// @vitest-environment node
+import { describe, expect, it } from "vitest";
+
+import type { Resultado } from "@/server/api/falhas";
+import type { FiltroFila } from "@/server/painel/dominio";
+import type { PainelRepositorio } from "@/server/painel/portas";
+
+import { CREDENCIAIS_DEMO, CATEGORIAS_DEMO, FOTO_DEMO_PNG_BASE64 } from "./fixtures";
+import { criarPainelDemo } from "./painel-demo";
+
+const AGORA = new Date("2026-11-22T12:00:00Z");
+
+function valor<T>(r: Resultado<T>): T {
+  if (!r.ok) throw new Error(`falha inesperada: ${r.falha.tipo}`);
+  return r.valor;
+}
+
+function tipoDaFalha<T>(r: Resultado<T>): string {
+  return r.ok ? "ok" : r.falha.tipo;
+}
+
+async function preparar(relogio: () => Date = () => AGORA) {
+  const painel = criarPainelDemo({ agora: relogio });
+  const sessao = valor(await painel.autenticacao.entrar(CREDENCIAIS_DEMO));
+  return { painel, sessao, repo: painel.repositorioPara(sessao.token) };
+}
+
+const ABERTAS: FiltroFila = { aba: "abertas", pagina: 1, tamanho: 50 };
+
+async function ids(repo: PainelRepositorio, filtro: FiltroFila): Promise<number[]> {
+  return valor(await repo.fila(filtro)).itens.map((d) => d.id);
+}
+
+describe("autenticacao demo", () => {
+  it("aceita so as credenciais de demonstracao", async () => {
+    const painel = criarPainelDemo({ agora: () => AGORA });
+    const r = await painel.autenticacao.entrar({ email: CREDENCIAIS_DEMO.email, senha: "errada" });
+    expect(tipoDaFalha(r)).toBe("credenciaisInvalidas");
+    expect(tipoDaFalha(await painel.autenticacao.entrar({ email: "x@y.z", senha: CREDENCIAIS_DEMO.senha }))).toBe(
+      "credenciaisInvalidas",
+    );
+  });
+
+  it("devolve token, expiracao futura e o gestor fictício", async () => {
+    const { sessao } = await preparar();
+    expect(sessao.token.length).toBeGreaterThan(10);
+    expect(new Date(sessao.expiraEm).getTime()).toBeGreaterThan(AGORA.getTime());
+    expect(sessao.gestor.papel).toBe("SERVIDOR_PUBLICO");
+    expect(sessao.gestor.nome).toContain("fictício");
+  });
+
+  it("encerrar invalida o token", async () => {
+    const { painel, sessao } = await preparar();
+    expect(valor(await painel.autenticacao.gestorAtual(sessao.token)).nome).toBe(sessao.gestor.nome);
+    valor(await painel.autenticacao.encerrar(sessao.token));
+    expect(tipoDaFalha(await painel.autenticacao.gestorAtual(sessao.token))).toBe("naoAutenticado");
+    expect(tipoDaFalha(await painel.repositorioPara(sessao.token).contadores())).toBe("naoAutenticado");
+  });
+
+  it("a sessao vence com o relogio", async () => {
+    let agora = AGORA;
+    const { painel, sessao } = await preparar(() => agora);
+    agora = new Date(new Date(sessao.expiraEm).getTime() + 1);
+    expect(tipoDaFalha(await painel.autenticacao.gestorAtual(sessao.token))).toBe("naoAutenticado");
+  });
+
+  it("repositorio com token desconhecido nao devolve dado algum", async () => {
+    const painel = criarPainelDemo({ agora: () => AGORA });
+    const repo = painel.repositorioPara("token-falso");
+    expect(tipoDaFalha(await repo.fila(ABERTAS))).toBe("naoAutenticado");
+    expect(tipoDaFalha(await repo.demanda(1))).toBe("naoAutenticado");
+    expect(tipoDaFalha(await repo.revisoes())).toBe("naoAutenticado");
+    expect(tipoDaFalha(await repo.foto("11-1"))).toBe("naoAutenticado");
+  });
+});
+
+describe("fixtures", () => {
+  const MARCA = /demo/i;
+
+  it("todo endereco, bairro, protocolo e descricao de TODAS as demandas e ocorrencias levam a marca de demonstracao", async () => {
+    const { repo } = await preparar();
+    const demandas = [
+      ...valor(await repo.fila({ aba: "abertas", pagina: 1, tamanho: 100 })).itens,
+      ...valor(await repo.fila({ aba: "encerradas", pagina: 1, tamanho: 100 })).itens,
+    ];
+    const revisoes = valor(await repo.revisoes());
+    const ocorrencias = [
+      ...(
+        await Promise.all(
+          demandas.map(async (d) => valor(await repo.ocorrencias(d.id, { pagina: 1, tamanho: 100 })).itens),
+        )
+      ).flat(),
+      ...revisoes.map((r) => r.ocorrencia),
+    ];
+    const textos: string[] = [];
+    for (const d of demandas) {
+      for (const t of [d.endereco, d.bairro, d.numeroProtocolo]) if (t !== undefined) textos.push(t);
+    }
+    for (const r of revisoes) {
+      if (r.ocorrencia.endereco !== undefined) textos.push(r.ocorrencia.endereco);
+      for (const c of r.candidatas) {
+        for (const t of [c.demanda.endereco, c.demanda.bairro, c.demanda.numeroProtocolo]) {
+          if (t !== undefined) textos.push(t);
+        }
+      }
+    }
+    for (const o of ocorrencias) textos.push(o.descricao);
+
+    // Both tabs and both kinds of occurrence were really covered.
+    expect(demandas.map((d) => d.status)).toEqual(
+      expect.arrayContaining(["ABERTA", "EM_ANDAMENTO", "RESOLVIDA", "REJEITADA"]),
+    );
+    expect(ocorrencias.length).toBeGreaterThanOrEqual(12);
+    expect(textos.length).toBeGreaterThan(20);
+    for (const t of textos) expect(t, t).toMatch(MARCA);
+  });
+
+  it("nao traz e-mail real nem categoria vazia", async () => {
+    const { repo } = await preparar();
+    const texto = JSON.stringify(valor(await repo.revisoes()));
+    expect(texto).not.toMatch(/@/);
+    for (const c of CATEGORIAS_DEMO) expect(c.nome.length).toBeGreaterThan(0);
+  });
+
+  it("a foto de demonstracao e um PNG pequeno, opaco e marcado", async () => {
+    const { repo } = await preparar();
+    const { bytes, contentType } = valor(await repo.foto("11-1"));
+    expect(contentType).toBe("image/png");
+    expect(Buffer.from(bytes.subarray(0, 8)).toString("hex")).toBe("89504e470d0a1a0a");
+    const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    expect([dv.getUint32(16), dv.getUint32(20)]).toEqual([64, 40]);
+    // 8-bit RGB (color type 2): no alpha channel, so fully opaque.
+    expect([bytes[24], bytes[25]]).toEqual([8, 2]);
+    expect(bytes.length).toBeLessThan(2048);
+    expect(Buffer.from(FOTO_DEMO_PNG_BASE64, "base64").equals(Buffer.from(bytes))).toBe(true);
+  });
+});
+
+describe("relogio", () => {
+  it("as datas da semente seguem o dia corrente, nao o inicio do processo", async () => {
+    let agora = AGORA;
+    const { repo } = await preparar(() => agora);
+    const antes = valor(await repo.demanda(4)).criadoEm;
+    agora = new Date(AGORA.getTime() + 10 * 24 * 60 * 60 * 1000);
+    // refresh the session: it expires after 8 h of the fake clock
+    const painel = criarPainelDemo({ agora: () => agora });
+    const sessao = valor(await painel.autenticacao.entrar(CREDENCIAIS_DEMO));
+    const depois = valor(await painel.repositorioPara(sessao.token).demanda(4)).criadoEm;
+    // d4 was created 3 days before the start of the current day in both cases
+    expect(antes).toBe("2026-11-19T00:00:00.000Z");
+    expect(depois).toBe("2026-11-29T00:00:00.000Z");
+  });
+
+  it("uma demanda criada por mutacao guarda o instante real", async () => {
+    const { repo } = await preparar();
+    const { demandaNovaId } = valor(await repo.separar(13));
+    expect(valor(await repo.demanda(demandaNovaId)).criadoEm).toBe(AGORA.toISOString());
+  });
+});
+
+describe("credenciaisDemo", () => {
+  it("o painel demo expoe as credenciais ficticias para a tela de login", () => {
+    const painel = criarPainelDemo({ agora: () => AGORA });
+    expect(painel.credenciaisDemo).toEqual(CREDENCIAIS_DEMO);
+  });
+});
+
+describe("fila", () => {
+  it("abertas: mais relatos primeiro e, no empate, a mais antiga", async () => {
+    const { repo } = await preparar();
+    // d1 (3 relatos), d2 (2), depois 1 relato: d3 (12 dias), d4 (3 dias), d7 (1 dia).
+    expect(await ids(repo, ABERTAS)).toEqual([1, 2, 3, 4, 7]);
+  });
+
+  it("encerradas: encerrada mais recente primeiro (A7)", async () => {
+    const { repo } = await preparar();
+    expect(await ids(repo, { aba: "encerradas", pagina: 1, tamanho: 50 })).toEqual([5, 6]);
+  });
+
+  it("devolve totais por aba e total filtrado", async () => {
+    const { repo } = await preparar();
+    const r = valor(await repo.fila({ ...ABERTAS, categoriaId: 1 }));
+    expect(r.total).toBe(3);
+    expect(r.totaisPorAba).toEqual({ abertas: 5, encerradas: 2 });
+  });
+
+  it("filtra por situacao, categoria e bairro", async () => {
+    const { repo } = await preparar();
+    expect(await ids(repo, { ...ABERTAS, status: "EM_ANDAMENTO" })).toEqual([3]);
+    expect(await ids(repo, { ...ABERTAS, categoriaId: 2 })).toEqual([2]);
+    expect(await ids(repo, { ...ABERTAS, bairro: "Bairro Demo Norte" })).toEqual([1, 3, 4]);
+  });
+
+  it("situacao fora da aba e requisicao invalida", async () => {
+    const { repo } = await preparar();
+    const r = await repo.fila({ ...ABERTAS, status: "RESOLVIDA" });
+    expect(!r.ok && r.falha).toEqual({ tipo: "requisicaoInvalida", campos: ["status"] });
+  });
+
+  it("busca por protocolo, endereco e codigo de rastreio", async () => {
+    const { repo } = await preparar();
+    expect(await ids(repo, { ...ABERTAS, q: "demo-0003" })).toEqual([3]);
+    expect(await ids(repo, { ...ABERTAS, q: "inventada" })).toEqual([2]);
+    expect(await ids(repo, { ...ABERTAS, q: "RPR-FAKE-0021" })).toEqual([2]);
+    expect(await ids(repo, { ...ABERTAS, q: "nada-assim" })).toEqual([]);
+  });
+
+  it("pagina e recusa paginacao invalida", async () => {
+    const { repo } = await preparar();
+    expect(await ids(repo, { ...ABERTAS, tamanho: 2, pagina: 2 })).toEqual([3, 4]);
+    expect(tipoDaFalha(await repo.fila({ ...ABERTAS, pagina: 0 }))).toBe("requisicaoInvalida");
+    expect(tipoDaFalha(await repo.fila({ ...ABERTAS, tamanho: 101 }))).toBe("requisicaoInvalida");
+  });
+
+  it("acha a demanda pelo codigo canonico", async () => {
+    const { repo } = await preparar();
+    expect(valor(await repo.demandaPorCodigo("FAKE0031"))).toEqual({ id: 3 });
+    expect(tipoDaFalha(await repo.demandaPorCodigo("FAKE9999"))).toBe("naoEncontrado");
+    // occurrence still awaiting review has no demanda
+    expect(tipoDaFalha(await repo.demandaPorCodigo("FAKE0101"))).toBe("naoEncontrado");
+  });
+
+  it("contadores e categorias", async () => {
+    const { repo } = await preparar();
+    expect(valor(await repo.contadores())).toEqual({ demandasNaoEncerradas: 5, revisoes: 2 });
+    expect(valor(await repo.categorias())).toHaveLength(4);
+  });
+});
+
+describe("demanda e ocorrencias", () => {
+  it("detalhe com historico, relatos, versao e transicoes", async () => {
+    const { repo } = await preparar();
+    const d = valor(await repo.demanda(1));
+    expect(d.relatos).toBe(3);
+    expect(d.totalOcorrencias).toBe(3);
+    expect(d.transicoesPermitidas).toEqual(["EM_ANDAMENTO", "REJEITADA"]);
+    expect(d.historico[0]!.status).toBe("ABERTA");
+    expect(d.raioAgrupamentoMetros).toBe(50);
+  });
+
+  it("encerrada nao tem transicoes", async () => {
+    const { repo } = await preparar();
+    expect(valor(await repo.demanda(5)).transicoesPermitidas).toEqual([]);
+  });
+
+  it("id inexistente e naoEncontrado", async () => {
+    const { repo } = await preparar();
+    expect(tipoDaFalha(await repo.demanda(9999))).toBe("naoEncontrado");
+    expect(tipoDaFalha(await repo.ocorrencias(9999, { pagina: 1, tamanho: 10 }))).toBe("naoEncontrado");
+  });
+
+  it("ocorrencias das mais recentes para as mais antigas, paginadas", async () => {
+    const { repo } = await preparar();
+    const p1 = valor(await repo.ocorrencias(1, { pagina: 1, tamanho: 2 }));
+    expect(p1.itens.map((o) => o.id)).toEqual([13, 12]);
+    expect(p1.total).toBe(3);
+    const p2 = valor(await repo.ocorrencias(1, { pagina: 2, tamanho: 2 }));
+    expect(p2.itens.map((o) => o.id)).toEqual([11]);
+  });
+
+  it("ocorrencia nao expoe identidade e traz origem e fotos", async () => {
+    const { repo } = await preparar();
+    const p = valor(await repo.ocorrencias(1, { pagina: 1, tamanho: 10 }));
+    const revisada = p.itens.find((o) => o.id === 12)!;
+    expect(revisada.origem).toBe("REVISAO");
+    expect(revisada.revisadaPor).toBeDefined();
+    expect(revisada.imagens.length).toBeGreaterThanOrEqual(1);
+    expect(Object.keys(revisada)).not.toContain("email");
+    expect(Object.keys(revisada)).not.toContain("usuario");
+  });
+
+  it("serve foto existente como png e recusa id desconhecido", async () => {
+    const { repo } = await preparar();
+    const foto = valor(await repo.foto("11-1"));
+    expect(foto.contentType).toBe("image/png");
+    expect(foto.bytes.length).toBeGreaterThan(0);
+    expect(tipoDaFalha(await repo.foto("nao-existe"))).toBe("naoEncontrado");
+  });
+});
+
+describe("alterarSituacao", () => {
+  it("EM_ANDAMENTO exige protocolo de 1 a 50 caracteres", async () => {
+    const { repo } = await preparar();
+    const d = valor(await repo.demanda(1));
+    for (const numeroProtocolo of [undefined, "   ", "x".repeat(51)]) {
+      const r = await repo.alterarSituacao({
+        demandaId: 1,
+        status: "EM_ANDAMENTO",
+        versao: d.versao,
+        ...(numeroProtocolo === undefined ? {} : { numeroProtocolo }),
+      });
+      expect(!r.ok && r.falha).toEqual({ tipo: "requisicaoInvalida", campos: ["numeroProtocolo"] });
+    }
+  });
+
+  it("grava situacao, protocolo aparado, historico com autor e nova versao", async () => {
+    const { repo } = await preparar();
+    const d = valor(await repo.demanda(1));
+    const novo = valor(
+      await repo.alterarSituacao({ demandaId: 1, status: "EM_ANDAMENTO", numeroProtocolo: "  DEMO-0001 ", versao: d.versao }),
+    );
+    expect(novo.status).toBe("EM_ANDAMENTO");
+    expect(novo.numeroProtocolo).toBe("DEMO-0001");
+    expect(novo.versao).not.toBe(d.versao);
+    expect(novo.historico.at(-1)).toMatchObject({ status: "EM_ANDAMENTO", em: AGORA.toISOString() });
+    expect(novo.historico.at(-1)!.gestorNome).toBeDefined();
+    expect(novo.transicoesPermitidas).toEqual(["RESOLVIDA", "REJEITADA"]);
+  });
+
+  it("estado terminal grava encerradoEm, vai para a aba encerradas e nao aceita mais", async () => {
+    const { repo } = await preparar();
+    const d = valor(await repo.demanda(3));
+    const fechada = valor(await repo.alterarSituacao({ demandaId: 3, status: "RESOLVIDA", versao: d.versao }));
+    expect(fechada.encerradoEm).toBe(AGORA.toISOString());
+    expect(fechada.transicoesPermitidas).toEqual([]);
+    expect(await ids(repo, { aba: "encerradas", pagina: 1, tamanho: 50 })).toEqual([3, 5, 6]);
+    const outra = await repo.alterarSituacao({ demandaId: 3, status: "REJEITADA", versao: fechada.versao });
+    expect(tipoDaFalha(outra)).toBe("requisicaoInvalida");
+  });
+
+  it("transicao nao permitida e requisicao invalida", async () => {
+    const { repo } = await preparar();
+    const d = valor(await repo.demanda(1));
+    const r = await repo.alterarSituacao({ demandaId: 1, status: "RESOLVIDA", versao: d.versao });
+    expect(!r.ok && r.falha).toEqual({ tipo: "requisicaoInvalida", campos: ["status"] });
+  });
+
+  it("versao velha e conflito e nada muda", async () => {
+    const { repo } = await preparar();
+    const d = valor(await repo.demanda(2));
+    valor(await repo.alterarSituacao({ demandaId: 2, status: "REJEITADA", versao: d.versao }));
+    // second manager still holds the old version
+    const r = await repo.alterarSituacao({ demandaId: 2, status: "REJEITADA", versao: d.versao });
+    expect(tipoDaFalha(r)).toBe("conflito");
+  });
+
+  it("demanda inexistente e naoEncontrado", async () => {
+    const { repo } = await preparar();
+    expect(tipoDaFalha(await repo.alterarSituacao({ demandaId: 99, status: "REJEITADA", versao: "1" }))).toBe(
+      "naoEncontrado",
+    );
+  });
+});
+
+describe("unir", () => {
+  it("candidatas: mesma categoria, nao encerradas, diferentes da atual, mais proximas primeiro", async () => {
+    const { repo } = await preparar();
+    const lista = valor(await repo.candidatasUniao(1, undefined));
+    expect(lista.map((c) => c.demanda.id)).toEqual([4, 7]);
+    expect(lista[0]!.distanciaMetros).toBeLessThanOrEqual(lista[1]!.distanciaMetros);
+  });
+
+  it("busca por endereco ou numero", async () => {
+    const { repo } = await preparar();
+    expect(valor(await repo.candidatasUniao(1, "140")).map((c) => c.demanda.id)).toEqual([4]);
+    expect(valor(await repo.candidatasUniao(1, "7")).map((c) => c.demanda.id)).toEqual([7]);
+    expect(valor(await repo.candidatasUniao(1, "zzz"))).toEqual([]);
+  });
+
+  it("sem candidatas devolve lista vazia", async () => {
+    const { repo } = await preparar();
+    expect(valor(await repo.candidatasUniao(2, undefined))).toEqual([]);
+  });
+
+  it("une: soma os relatos e a absorvida sai da fila", async () => {
+    const { repo } = await preparar();
+    const d = valor(await repo.demanda(1));
+    valor(await repo.unir({ demandaId: 1, origemId: 4, versao: d.versao }));
+    expect(valor(await repo.demanda(1)).relatos).toBe(4);
+    expect(await ids(repo, ABERTAS)).toEqual([1, 2, 3, 7]);
+    expect(tipoDaFalha(await repo.demanda(4))).toBe("naoEncontrado");
+  });
+
+  it("recusa categorias diferentes, a mesma demanda e versao velha", async () => {
+    const { repo } = await preparar();
+    const d = valor(await repo.demanda(1));
+    expect(tipoDaFalha(await repo.unir({ demandaId: 1, origemId: 2, versao: d.versao }))).toBe("requisicaoInvalida");
+    expect(tipoDaFalha(await repo.unir({ demandaId: 1, origemId: 1, versao: d.versao }))).toBe("requisicaoInvalida");
+    expect(tipoDaFalha(await repo.unir({ demandaId: 1, origemId: 4, versao: "0" }))).toBe("conflito");
+  });
+
+  it("nao une demanda encerrada", async () => {
+    const { repo } = await preparar();
+    const d = valor(await repo.demanda(1));
+    expect(tipoDaFalha(await repo.unir({ demandaId: 1, origemId: 6, versao: d.versao }))).toBe("conflito");
+  });
+});
+
+describe("separar e corrigir categoria", () => {
+  it("separa em nova demanda aberta e a ocorrencia sai da antiga", async () => {
+    const { repo } = await preparar();
+    const { demandaNovaId } = valor(await repo.separar(13));
+    const nova = valor(await repo.demanda(demandaNovaId));
+    expect(nova.status).toBe("ABERTA");
+    expect(nova.relatos).toBe(1);
+    expect(valor(await repo.demanda(1)).relatos).toBe(2);
+    const ocs = valor(await repo.ocorrencias(demandaNovaId, { pagina: 1, tamanho: 10 }));
+    expect(ocs.itens[0]).toMatchObject({ id: 13, origem: "MANUAL" });
+  });
+
+  it("nao separa a unica ocorrencia da demanda (A12) nem de demanda encerrada", async () => {
+    const { repo } = await preparar();
+    expect(tipoDaFalha(await repo.separar(31))).toBe("requisicaoInvalida");
+    expect(tipoDaFalha(await repo.separar(51))).toBe("conflito");
+    expect(tipoDaFalha(await repo.separar(9999))).toBe("naoEncontrado");
+  });
+
+  it("corrige categoria: reagrupa com demanda aberta da nova categoria", async () => {
+    const { repo } = await preparar();
+    valor(await repo.corrigirCategoria(13, 2));
+    expect(valor(await repo.demanda(1)).relatos).toBe(2);
+    expect(valor(await repo.demanda(2)).relatos).toBe(3);
+  });
+
+  it("corrige categoria sem demanda aberta da nova categoria: cria demanda e esvazia a antiga", async () => {
+    const { repo } = await preparar();
+    // d3 (POSTE_CAIDO) has a single occurrence; moving it to DEJETO (no open demanda)
+    valor(await repo.corrigirCategoria(31, 4));
+    expect(tipoDaFalha(await repo.demanda(3))).toBe("naoEncontrado");
+    expect(await ids(repo, ABERTAS)).toEqual([1, 2, 4, 7, 8]);
+  });
+
+  it("corrigir categoria avanca a versao das duas demandas envolvidas", async () => {
+    const { repo } = await preparar();
+    const v1 = valor(await repo.demanda(1)).versao;
+    const v2 = valor(await repo.demanda(2)).versao;
+    valor(await repo.corrigirCategoria(13, 2));
+    expect(valor(await repo.demanda(1)).versao).not.toBe(v1);
+    expect(valor(await repo.demanda(2)).versao).not.toBe(v2);
+  });
+
+  it("recusa a mesma categoria e categoria inexistente", async () => {
+    const { repo } = await preparar();
+    expect(tipoDaFalha(await repo.corrigirCategoria(13, 1))).toBe("requisicaoInvalida");
+    expect(tipoDaFalha(await repo.corrigirCategoria(13, 99))).toBe("naoEncontrado");
+  });
+});
+
+describe("revisao", () => {
+  it("lista as mais antigas primeiro, com 0 e N candidatas por score decrescente", async () => {
+    const { repo } = await preparar();
+    const itens = valor(await repo.revisoes());
+    // 102 arrived 3 h ago, 101 5 h ago: oldest first
+    expect(itens.map((i) => i.ocorrencia.id)).toEqual([101, 102]);
+    const [com, sem] = itens;
+    expect(com!.candidatas.map((c) => c.demanda.id)).toEqual([4, 1]);
+    expect(com!.candidatas[0]!.scoreFinal).toBeGreaterThan(com!.candidatas[1]!.scoreFinal);
+    expect(com!.candidatas[0]!.scoreDescricao).toBeUndefined();
+    expect(sem!.candidatas).toEqual([]);
+    expect(com!.ocorrencia.codigoRastreio).toBe("FAKE0101");
+  });
+
+  it("obtem um item e recusa id desconhecido ou ja decidido", async () => {
+    const { repo } = await preparar();
+    expect(valor(await repo.revisao(102)).ocorrencia.categoria.codigo).toBe("ESGOTO");
+    expect(tipoDaFalha(await repo.revisao(11))).toBe("naoEncontrado");
+  });
+
+  it("ASSOCIAR junta a candidata escolhida e tira o item da fila de revisao", async () => {
+    const { repo } = await preparar();
+    const r = valor(await repo.decidirRevisao({ decisao: "ASSOCIAR", ocorrenciaId: 101, demandaId: 4 }));
+    expect(r).toEqual({ demandaId: 4 });
+    expect(valor(await repo.demanda(4)).relatos).toBe(2);
+    expect(valor(await repo.contadores()).revisoes).toBe(1);
+    const oc = valor(await repo.ocorrencias(4, { pagina: 1, tamanho: 10 })).itens.find((o) => o.id === 101)!;
+    expect(oc.origem).toBe("REVISAO");
+    expect(oc.revisadaPor).toBeDefined();
+  });
+
+  it("NAO_ASSOCIAR cria demanda nova, tambem sem candidatas", async () => {
+    const { repo } = await preparar();
+    const r = valor(await repo.decidirRevisao({ decisao: "NAO_ASSOCIAR", ocorrenciaId: 102 }));
+    const d = valor(await repo.demanda(r.demandaId));
+    expect(d.status).toBe("ABERTA");
+    expect(d.categoria.codigo).toBe("ESGOTO");
+  });
+
+  it("recusa ASSOCIAR a quem nao e candidata e sem candidatas", async () => {
+    const { repo } = await preparar();
+    expect(tipoDaFalha(await repo.decidirRevisao({ decisao: "ASSOCIAR", ocorrenciaId: 101, demandaId: 2 }))).toBe(
+      "requisicaoInvalida",
+    );
+    expect(tipoDaFalha(await repo.decidirRevisao({ decisao: "ASSOCIAR", ocorrenciaId: 102, demandaId: 2 }))).toBe(
+      "requisicaoInvalida",
+    );
+  });
+
+  it("segunda decisao sobre o mesmo item e conflito (outro gestor ja decidiu)", async () => {
+    const { repo } = await preparar();
+    valor(await repo.decidirRevisao({ decisao: "NAO_ASSOCIAR", ocorrenciaId: 101 }));
+    expect(tipoDaFalha(await repo.decidirRevisao({ decisao: "ASSOCIAR", ocorrenciaId: 101, demandaId: 4 }))).toBe(
+      "conflito",
+    );
+    expect(tipoDaFalha(await repo.decidirRevisao({ decisao: "NAO_ASSOCIAR", ocorrenciaId: 9999 }))).toBe(
+      "naoEncontrado",
+    );
+  });
+});
+
+describe("isolamento entre instancias", () => {
+  it("cada instancia comeca do mesmo estado", async () => {
+    const a = await preparar();
+    valor(await a.repo.separar(13));
+    const b = await preparar();
+    expect(valor(await b.repo.demanda(1)).relatos).toBe(3);
+  });
+});

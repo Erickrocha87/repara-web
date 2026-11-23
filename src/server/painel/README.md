@@ -1,0 +1,28 @@
+# src/server/painel
+
+Server-side panel ports (`portas.ts`), domain (`dominio.ts`) and the selection point (`repositorio.ts`).
+
+## Rules
+
+- Only `repositorio.ts` may import `@/server/demo`, statically, with `import()`, with `require()` or with `export ... from` (ESLint `no-restricted-imports` + `no-restricted-syntax`; test: `isolamento-demo.test.ts`). Everything else gets the panel from `obterPainel()`.
+- The demo `import()` sits behind `process.env.NODE_ENV !== "production"` read directly in the function, so the production build drops the demo chunk. Do not move that check into a variable or a parameter.
+- The cached panel lives on `globalThis` (survives dev HMR). It is single-process and not persistent: a restart or a second instance starts again from the fixtures and every demo session is lost.
+
+## Contract: `obterPainel()` needs dynamic data first (`cacheComponents`)
+
+`next.config.ts` enables `cacheComponents`. `obterPainel()` reads `process.env`, so it may only be called after something dynamic was awaited in the same render or action:
+
+```ts
+await connection(); // or: await cookies()
+const painel = await obterPainel();
+```
+
+Every page, layout, route handler and server action that needs the panel already reads the session cookie first, so this holds. Do not call it at module level or inside a `"use cache"` function.
+
+## Configuration errors (AC-1)
+
+`obterPainel()` rejects with `ConfigInvalidaError` (invalid environment, demo in production) or `AdaptadorIndisponivelError` (`api` mode before T15). The error page (T5/T7) calls `descreverErroDeConfiguracao(erro)` from `erro-configuracao.ts`, which returns a pt-BR title, message and variable names (never values), or `undefined` for any other error (rethrow it).
+
+## Login hint in demo mode (T6)
+
+The login screen must not import the demo. In demo mode `Painel.credenciaisDemo` carries the fictional e-mail and password; it is `undefined` in `api` mode. Show the hint only when it is defined, next to the demo banner.

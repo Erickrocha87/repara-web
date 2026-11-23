@@ -1,0 +1,632 @@
+import "server-only";
+
+import { randomUUID } from "node:crypto";
+
+import { falhou, ok, type Resultado } from "@/server/api/falhas";
+import {
+  STATUS_ABERTOS,
+  STATUS_ENCERRADOS,
+  type AlterarSituacao,
+  type Aba,
+  type CandidataRevisao,
+  type CandidataUniao,
+  type Categoria,
+  type DecisaoRevisao,
+  type DemandaDetalhe,
+  type DemandaResumo,
+  type EventoHistorico,
+  type FiltroFila,
+  type ImagemRef,
+  type ItemRevisao,
+  type Ocorrencia,
+  type OrigemOcorrencia,
+  type PaginacaoOcorrencias,
+  type StatusDemanda,
+  type TokenSessao,
+  type UnirDemandas,
+} from "@/server/painel/dominio";
+import type {
+  AutenticacaoGestor,
+  Painel,
+  PainelRepositorio,
+} from "@/server/painel/portas";
+
+import {
+  CATEGORIAS_DEMO,
+  CREDENCIAIS_DEMO,
+  FOTO_DEMO_PNG_BASE64,
+  NOME_GESTOR_DEMO,
+  criarSementeDemo,
+  type CandidataSemente,
+} from "./fixtures";
+
+/**
+ * In-memory demo implementation of the panel ports (spec AC-2, W3). It only
+ * exists for the `demo` mode, which is refused in production. State lives in
+ * the instance, so each `criarPainelDemo` call starts from the same fixtures.
+ * It is single-process and NOT persistent: a restart (or another server
+ * instance) starts again from the fixtures and drops every session.
+ *
+ * Seed dates are stored as offsets from the start (UTC) of the CURRENT day, not
+ * from the moment the process started, so "days open" stays stable on a
+ * long-running process. Dates written by a mutation are absolute.
+ */
+
+const DURACAO_SESSAO_MS = 8 * 60 * 60 * 1000;
+const MS_DIA = 24 * 60 * 60 * 1000;
+const MS_HORA = 60 * 60 * 1000;
+const MAX_PROTOCOLO = 50;
+const MAX_TAMANHO_PAGINA = 100;
+
+// DEMO ASSUMPTION, not a backend fact: the real status transitions (and who may
+// perform them) are UNKNOWN until the backend publishes its contract (B1 to B14).
+const TRANSICOES: Readonly<Record<StatusDemanda, readonly StatusDemanda[]>> = {
+  ABERTA: ["EM_ANDAMENTO", "REJEITADA"],
+  EM_ANDAMENTO: ["RESOLVIDA", "REJEITADA"],
+  RESOLVIDA: [],
+  REJEITADA: [],
+};
+
+/** A seed offset from the start of the current day, or a fixed instant. */
+type Momento = { fixo: Date } | { atrasMs: number };
+
+type EventoEstado = { status: StatusDemanda; em: Momento; gestorNome?: string };
+
+type DemandaEstado = {
+  id: number;
+  categoriaId: number;
+  status: StatusDemanda;
+  criadoEm: Momento;
+  encerradoEm?: Momento;
+  numeroProtocolo?: string;
+  endereco?: string;
+  bairro?: string;
+  raioMetros: number;
+  versao: number;
+  historico: EventoEstado[];
+  /** Absorbed by a merge or emptied: no longer listed. */
+  fora: boolean;
+};
+
+type OcorrenciaEstado = {
+  id: number;
+  demandaId: number | null;
+  categoriaId: number;
+  criadoEm: Momento;
+  descricao: string;
+  precisaoGps?: number;
+  distanciaMetros: number;
+  identificada: boolean;
+  origem: OrigemOcorrencia;
+  revisadaPor?: string;
+  imagens: ImagemRef[];
+  codigoRastreio: string;
+  endereco?: string;
+};
+
+export type OpcoesDemo = { agora?: () => Date };
+
+function paginaValida(pagina: number, tamanho: number): boolean {
+  return (
+    Number.isInteger(pagina) &&
+    pagina >= 1 &&
+    Number.isInteger(tamanho) &&
+    tamanho >= 1 &&
+    tamanho <= MAX_TAMANHO_PAGINA
+  );
+}
+
+function codigoDeBusca(q: string): string {
+  return q
+    .trim()
+    .toUpperCase()
+    .replace(/^RPR[- ]/, "")
+    .replace(/[-\s]/g, "");
+}
+
+export function criarPainelDemo(opcoes: OpcoesDemo = {}): Painel {
+  const agora = opcoes.agora ?? (() => new Date());
+  const semente = criarSementeDemo();
+  const sessoes = new Map<TokenSessao, number>();
+
+  const demandas = new Map<number, DemandaEstado>();
+  const ocorrencias = new Map<number, OcorrenciaEstado>();
+  const candidatasRevisao = new Map<number, CandidataSemente[]>();
+  let proximaDemanda = 1;
+
+  const inicioDoDia = (): number => {
+    const d = agora();
+    return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+  };
+  const quando = (m: Momento): Date =>
+    "fixo" in m ? m.fixo : new Date(inicioDoDia() - m.atrasMs);
+  const instante = (m: Momento): string => quando(m).toISOString();
+
+  for (const s of semente.demandas) {
+    const criadoEm: Momento = { atrasMs: s.diasAtras * MS_DIA };
+    const encerradoEm: Momento | undefined =
+      s.encerradaHaDias === undefined ? undefined : { atrasMs: s.encerradaHaDias * MS_DIA };
+    const historico: EventoEstado[] = [{ status: "ABERTA", em: criadoEm }];
+    if (s.status !== "ABERTA") {
+      historico.push({
+        status: s.status,
+        em: encerradoEm ?? { atrasMs: Math.max(0, s.diasAtras - 1) * MS_DIA },
+        gestorNome: NOME_GESTOR_DEMO,
+      });
+    }
+    demandas.set(s.id, {
+      id: s.id,
+      categoriaId: s.categoriaId,
+      status: s.status,
+      criadoEm,
+      ...(encerradoEm === undefined ? {} : { encerradoEm }),
+      ...(s.numeroProtocolo === undefined ? {} : { numeroProtocolo: s.numeroProtocolo }),
+      ...(s.endereco === undefined ? {} : { endereco: s.endereco }),
+      ...(s.bairro === undefined ? {} : { bairro: s.bairro }),
+      raioMetros: s.raioMetros,
+      versao: 1,
+      historico,
+      fora: false,
+    });
+    proximaDemanda = Math.max(proximaDemanda, s.id + 1);
+  }
+
+  for (const s of semente.ocorrencias) {
+    ocorrencias.set(s.id, {
+      id: s.id,
+      demandaId: s.demandaId,
+      categoriaId: s.categoriaId,
+      criadoEm: { atrasMs: s.horasAtras * MS_HORA },
+      descricao: s.descricao,
+      ...(s.precisaoGps === undefined ? {} : { precisaoGps: s.precisaoGps }),
+      distanciaMetros: s.distanciaMetros,
+      identificada: s.identificada,
+      origem: s.origem,
+      ...(s.revisadaPor === undefined ? {} : { revisadaPor: s.revisadaPor }),
+      imagens: Array.from({ length: s.fotos }, (_, i) => ({ id: `${s.id}-${i + 1}` })),
+      codigoRastreio: s.codigoRastreio,
+      ...(s.endereco === undefined ? {} : { endereco: s.endereco }),
+    });
+  }
+  for (const [id, lista] of Object.entries(semente.candidatas)) {
+    candidatasRevisao.set(Number(id), lista);
+  }
+
+  // --- helpers over the state ---------------------------------------------
+
+  const categoriaPorId = (id: number): Categoria | undefined =>
+    CATEGORIAS_DEMO.find((c) => c.id === id);
+
+  const ocorrenciasDe = (demandaId: number): OcorrenciaEstado[] =>
+    [...ocorrencias.values()].filter((o) => o.demandaId === demandaId);
+
+  function resumo(d: DemandaEstado): DemandaResumo | undefined {
+    const categoria = categoriaPorId(d.categoriaId);
+    if (categoria === undefined) return undefined;
+    return {
+      id: d.id,
+      categoria,
+      status: d.status,
+      relatos: ocorrenciasDe(d.id).length,
+      criadoEm: instante(d.criadoEm),
+      ...(d.encerradoEm === undefined ? {} : { encerradoEm: instante(d.encerradoEm) }),
+      ...(d.numeroProtocolo === undefined ? {} : { numeroProtocolo: d.numeroProtocolo }),
+      ...(d.endereco === undefined ? {} : { endereco: d.endereco }),
+      ...(d.bairro === undefined ? {} : { bairro: d.bairro }),
+    };
+  }
+
+  function detalhe(d: DemandaEstado): DemandaDetalhe | undefined {
+    const base = resumo(d);
+    if (base === undefined) return undefined;
+    return {
+      ...base,
+      raioAgrupamentoMetros: d.raioMetros,
+      historico: d.historico.map(
+        (e): EventoHistorico => ({
+          status: e.status,
+          em: instante(e.em),
+          ...(e.gestorNome === undefined ? {} : { gestorNome: e.gestorNome }),
+        }),
+      ),
+      transicoesPermitidas: TRANSICOES[d.status],
+      versao: String(d.versao),
+      totalOcorrencias: base.relatos,
+    };
+  }
+
+  const demandaVisivel = (id: number): DemandaEstado | undefined => {
+    const d = demandas.get(id);
+    return d === undefined || d.fora ? undefined : d;
+  };
+
+  const encerrada = (d: DemandaEstado): boolean => STATUS_ENCERRADOS.includes(d.status);
+
+  function dominioOcorrencia(o: OcorrenciaEstado): Ocorrencia {
+    return {
+      id: o.id,
+      criadoEm: instante(o.criadoEm),
+      descricao: o.descricao,
+      ...(o.precisaoGps === undefined ? {} : { precisaoGps: o.precisaoGps }),
+      distanciaMetros: o.distanciaMetros,
+      identificada: o.identificada,
+      origem: o.origem,
+      ...(o.revisadaPor === undefined ? {} : { revisadaPor: o.revisadaPor }),
+      imagens: o.imagens.map((i) => ({ ...i })),
+    };
+  }
+
+  function criarDemanda(o: OcorrenciaEstado, raioMetros: number): DemandaEstado {
+    const em: Momento = { fixo: agora() };
+    const nova: DemandaEstado = {
+      id: proximaDemanda++,
+      categoriaId: o.categoriaId,
+      status: "ABERTA",
+      criadoEm: em,
+      ...(o.endereco === undefined ? {} : { endereco: o.endereco }),
+      raioMetros,
+      versao: 1,
+      historico: [{ status: "ABERTA", em, gestorNome: NOME_GESTOR_DEMO }],
+      fora: false,
+    };
+    demandas.set(nova.id, nova);
+    return nova;
+  }
+
+  function itemRevisao(o: OcorrenciaEstado): ItemRevisao | undefined {
+    const categoria = categoriaPorId(o.categoriaId);
+    if (categoria === undefined) return undefined;
+    const candidatas: CandidataRevisao[] = [];
+    for (const c of candidatasRevisao.get(o.id) ?? []) {
+      const d = demandaVisivel(c.demandaId);
+      const r = d === undefined ? undefined : resumo(d);
+      if (r === undefined) continue;
+      candidatas.push({
+        demanda: r,
+        ...(c.scoreLocalizacao === undefined ? {} : { scoreLocalizacao: c.scoreLocalizacao }),
+        ...(c.scoreImagem === undefined ? {} : { scoreImagem: c.scoreImagem }),
+        ...(c.scoreDescricao === undefined ? {} : { scoreDescricao: c.scoreDescricao }),
+        scoreFinal: c.scoreFinal,
+        distanciaMetros: c.distanciaMetros,
+        raioMetros: c.raioMetros,
+        imagens: ocorrenciasDe(c.demandaId)
+          .flatMap((x) => x.imagens)
+          .slice(0, 3)
+          .map((i) => ({ ...i })),
+      });
+    }
+    candidatas.sort((a, b) => b.scoreFinal - a.scoreFinal || a.demanda.id - b.demanda.id);
+    return {
+      ocorrencia: {
+        ...dominioOcorrencia(o),
+        codigoRastreio: o.codigoRastreio,
+        categoria,
+        ...(o.endereco === undefined ? {} : { endereco: o.endereco }),
+      },
+      candidatas,
+    };
+  }
+
+  const emRevisao = (): OcorrenciaEstado[] =>
+    [...ocorrencias.values()]
+      .filter((o) => o.demandaId === null)
+      .sort((a, b) => quando(a.criadoEm).getTime() - quando(b.criadoEm).getTime() || a.id - b.id);
+
+  const contaAba = (aba: Aba): number =>
+    [...demandas.values()].filter(
+      (d) => !d.fora && (aba === "abertas" ? !encerrada(d) : encerrada(d)),
+    ).length;
+
+  // --- authentication ------------------------------------------------------
+
+  const autenticacao: AutenticacaoGestor = {
+    async entrar(credenciais) {
+      if (
+        credenciais.email !== CREDENCIAIS_DEMO.email ||
+        credenciais.senha !== CREDENCIAIS_DEMO.senha
+      ) {
+        return falhou({ tipo: "credenciaisInvalidas" });
+      }
+      const token = `demo-${randomUUID()}`;
+      const expira = agora().getTime() + DURACAO_SESSAO_MS;
+      sessoes.set(token, expira);
+      return ok({
+        token,
+        expiraEm: new Date(expira).toISOString(),
+        gestor: { nome: NOME_GESTOR_DEMO, papel: "SERVIDOR_PUBLICO" },
+      });
+    },
+    async encerrar(token) {
+      if (!sessaoValida(token)) return falhou({ tipo: "naoAutenticado" });
+      sessoes.delete(token);
+      return ok(undefined);
+    },
+    async gestorAtual(token) {
+      if (!sessaoValida(token)) return falhou({ tipo: "naoAutenticado" });
+      return ok({ nome: NOME_GESTOR_DEMO, papel: "SERVIDOR_PUBLICO" });
+    },
+  };
+
+  function sessaoValida(token: TokenSessao): boolean {
+    const expira = sessoes.get(token);
+    if (expira === undefined) return false;
+    if (agora().getTime() >= expira) {
+      sessoes.delete(token);
+      return false;
+    }
+    return true;
+  }
+
+  // --- repository ----------------------------------------------------------
+
+  function repositorioPara(token: TokenSessao): PainelRepositorio {
+    /** Runs `fn` only for a live session. */
+    async function com<T>(fn: () => Resultado<T>): Promise<Resultado<T>> {
+      if (!sessaoValida(token)) return falhou({ tipo: "naoAutenticado" });
+      return fn();
+    }
+    const invalido = <T>(...campos: string[]): Resultado<T> =>
+      falhou({ tipo: "requisicaoInvalida", campos });
+    const naoEncontrado = <T>(): Resultado<T> => falhou({ tipo: "naoEncontrado" });
+    const conflito = <T>(): Resultado<T> => falhou({ tipo: "conflito" });
+
+    return {
+      suportaBairro: true,
+
+      contadores: () =>
+        com(() =>
+          ok({ demandasNaoEncerradas: contaAba("abertas"), revisoes: emRevisao().length }),
+        ),
+
+      categorias: () => com(() => ok(CATEGORIAS_DEMO.map((c) => ({ ...c })))),
+
+      fila: (filtro: FiltroFila) =>
+        com(() => {
+          if (!paginaValida(filtro.pagina, filtro.tamanho)) return invalido("pagina");
+          const statusDaAba = filtro.aba === "abertas" ? STATUS_ABERTOS : STATUS_ENCERRADOS;
+          if (filtro.status !== undefined && !statusDaAba.includes(filtro.status)) {
+            return invalido("status");
+          }
+          const q = filtro.q?.trim() ?? "";
+          const codigo = codigoDeBusca(q);
+          const textoQ = q.toLowerCase();
+
+          const itens = [...demandas.values()]
+            .filter((d) => !d.fora && statusDaAba.includes(d.status))
+            .filter((d) => filtro.status === undefined || d.status === filtro.status)
+            .filter((d) => filtro.categoriaId === undefined || d.categoriaId === filtro.categoriaId)
+            .filter((d) => filtro.bairro === undefined || d.bairro === filtro.bairro)
+            .filter(
+              (d) =>
+                q === "" ||
+                (d.numeroProtocolo?.toLowerCase().includes(textoQ) ?? false) ||
+                (d.endereco?.toLowerCase().includes(textoQ) ?? false) ||
+                ocorrenciasDe(d.id).some((o) => o.codigoRastreio === codigo),
+            );
+
+          const ordenadas =
+            filtro.aba === "abertas"
+              ? itens.sort(
+                  (a, b) =>
+                    ocorrenciasDe(b.id).length - ocorrenciasDe(a.id).length ||
+                    quando(a.criadoEm).getTime() - quando(b.criadoEm).getTime() ||
+                    a.id - b.id,
+                )
+              : itens.sort(
+                  (a, b) =>
+                    (b.encerradoEm === undefined ? 0 : quando(b.encerradoEm).getTime()) -
+                      (a.encerradoEm === undefined ? 0 : quando(a.encerradoEm).getTime()) ||
+                    a.id - b.id,
+                );
+
+          const inicioPagina = (filtro.pagina - 1) * filtro.tamanho;
+          const pagina: DemandaResumo[] = [];
+          for (const d of ordenadas.slice(inicioPagina, inicioPagina + filtro.tamanho)) {
+            const r = resumo(d);
+            if (r !== undefined) pagina.push(r);
+          }
+          return ok({
+            itens: pagina,
+            total: ordenadas.length,
+            totaisPorAba: { abertas: contaAba("abertas"), encerradas: contaAba("encerradas") },
+          });
+        }),
+
+      demandaPorCodigo: (codigo) =>
+        com(() => {
+          const alvo = codigoDeBusca(codigo);
+          for (const o of ocorrencias.values()) {
+            if (o.codigoRastreio === alvo && o.demandaId !== null) {
+              const d = demandaVisivel(o.demandaId);
+              if (d !== undefined) return ok({ id: d.id });
+            }
+          }
+          return naoEncontrado();
+        }),
+
+      demanda: (id) =>
+        com(() => {
+          const d = demandaVisivel(id);
+          const det = d === undefined ? undefined : detalhe(d);
+          return det === undefined ? naoEncontrado() : ok(det);
+        }),
+
+      ocorrencias: (demandaId: number, pag: PaginacaoOcorrencias) =>
+        com(() => {
+          if (demandaVisivel(demandaId) === undefined) return naoEncontrado();
+          if (!paginaValida(pag.pagina, pag.tamanho)) return invalido("pagina");
+          const todas = ocorrenciasDe(demandaId).sort(
+            (a, b) => quando(b.criadoEm).getTime() - quando(a.criadoEm).getTime() || b.id - a.id,
+          );
+          const de = (pag.pagina - 1) * pag.tamanho;
+          return ok({
+            itens: todas.slice(de, de + pag.tamanho).map(dominioOcorrencia),
+            total: todas.length,
+          });
+        }),
+
+      foto: (imagemId) =>
+        com(() => {
+          const existe = [...ocorrencias.values()].some((o) =>
+            o.imagens.some((i) => i.id === imagemId),
+          );
+          if (!existe) return naoEncontrado();
+          return ok({
+            bytes: new Uint8Array(Buffer.from(FOTO_DEMO_PNG_BASE64, "base64")),
+            contentType: "image/png" as const,
+          });
+        }),
+
+      alterarSituacao: (pedido: AlterarSituacao) =>
+        com(() => {
+          const d = demandaVisivel(pedido.demandaId);
+          if (d === undefined) return naoEncontrado();
+          if (pedido.versao !== String(d.versao)) return conflito();
+          if (!TRANSICOES[d.status].includes(pedido.status)) return invalido("status");
+          let protocolo = d.numeroProtocolo;
+          if (pedido.status === "EM_ANDAMENTO") {
+            const texto = pedido.numeroProtocolo?.trim() ?? "";
+            if (texto.length < 1 || texto.length > MAX_PROTOCOLO) {
+              return invalido("numeroProtocolo");
+            }
+            protocolo = texto;
+          }
+          const em: Momento = { fixo: agora() };
+          d.status = pedido.status;
+          if (protocolo !== undefined) d.numeroProtocolo = protocolo;
+          if (STATUS_ENCERRADOS.includes(pedido.status)) d.encerradoEm = em;
+          d.historico.push({ status: pedido.status, em, gestorNome: NOME_GESTOR_DEMO });
+          d.versao += 1;
+          const det = detalhe(d);
+          return det === undefined ? naoEncontrado() : ok(det);
+        }),
+
+      candidatasUniao: (demandaId, q) =>
+        com(() => {
+          const atual = demandaVisivel(demandaId);
+          if (atual === undefined) return naoEncontrado();
+          const texto = q?.trim().toLowerCase() ?? "";
+          const lista: CandidataUniao[] = [];
+          for (const d of demandas.values()) {
+            if (d.fora || d.id === atual.id || encerrada(d)) continue;
+            if (d.categoriaId !== atual.categoriaId) continue;
+            if (
+              texto !== "" &&
+              !(d.endereco?.toLowerCase().includes(texto) ?? false) &&
+              String(d.id) !== texto
+            ) {
+              continue;
+            }
+            const r = resumo(d);
+            if (r === undefined) continue;
+            lista.push({ demanda: r, distanciaMetros: 20 + Math.abs(d.id - atual.id) * 37 });
+          }
+          return ok(
+            lista.sort(
+              (a, b) => a.distanciaMetros - b.distanciaMetros || a.demanda.id - b.demanda.id,
+            ),
+          );
+        }),
+
+      unir: (pedido: UnirDemandas) =>
+        com(() => {
+          const destino = demandaVisivel(pedido.demandaId);
+          const origem = demandaVisivel(pedido.origemId);
+          if (destino === undefined || origem === undefined) return naoEncontrado();
+          if (destino.id === origem.id) return invalido("origemId");
+          if (pedido.versao !== String(destino.versao)) return conflito();
+          if (encerrada(destino) || encerrada(origem)) return conflito();
+          if (destino.categoriaId !== origem.categoriaId) return invalido("origemId");
+          for (const o of ocorrenciasDe(origem.id)) o.demandaId = destino.id;
+          origem.fora = true;
+          destino.versao += 1;
+          return ok(undefined);
+        }),
+
+      separar: (ocorrenciaId) =>
+        com(() => {
+          const o = ocorrencias.get(ocorrenciaId);
+          const d = o?.demandaId == null ? undefined : demandaVisivel(o.demandaId);
+          if (o === undefined || d === undefined) return naoEncontrado();
+          if (encerrada(d)) return conflito();
+          if (ocorrenciasDe(d.id).length < 2) return invalido("ocorrenciaId");
+          const nova = criarDemanda(o, d.raioMetros);
+          o.demandaId = nova.id;
+          o.origem = "MANUAL";
+          d.versao += 1;
+          return ok({ demandaNovaId: nova.id });
+        }),
+
+      corrigirCategoria: (ocorrenciaId, categoriaId) =>
+        com(() => {
+          const o = ocorrencias.get(ocorrenciaId);
+          const d = o?.demandaId == null ? undefined : demandaVisivel(o.demandaId);
+          if (o === undefined || d === undefined) return naoEncontrado();
+          if (categoriaPorId(categoriaId) === undefined) return naoEncontrado();
+          if (categoriaId === o.categoriaId) return invalido("categoriaId");
+          if (encerrada(d)) return conflito();
+          o.categoriaId = categoriaId;
+          o.origem = "MANUAL";
+          const alvo = [...demandas.values()].find(
+            (x) => !x.fora && !encerrada(x) && x.categoriaId === categoriaId,
+          );
+          // Both ends change, so both versions advance (optimistic concurrency).
+          if (alvo !== undefined) alvo.versao += 1;
+          o.demandaId = (alvo ?? criarDemanda(o, d.raioMetros)).id;
+          d.versao += 1;
+          if (ocorrenciasDe(d.id).length === 0) d.fora = true;
+          return ok(undefined);
+        }),
+
+      revisoes: () =>
+        com(() => {
+          const itens: ItemRevisao[] = [];
+          for (const o of emRevisao()) {
+            const item = itemRevisao(o);
+            if (item !== undefined) itens.push(item);
+          }
+          return ok(itens);
+        }),
+
+      revisao: (ocorrenciaId) =>
+        com(() => {
+          const o = ocorrencias.get(ocorrenciaId);
+          if (o === undefined || o.demandaId !== null) return naoEncontrado();
+          const item = itemRevisao(o);
+          return item === undefined ? naoEncontrado() : ok(item);
+        }),
+
+      decidirRevisao: (decisao: DecisaoRevisao) =>
+        com(() => {
+          const o = ocorrencias.get(decisao.ocorrenciaId);
+          if (o === undefined) return naoEncontrado();
+          // Already decided by another manager.
+          if (o.demandaId !== null) return conflito();
+          if (decisao.decisao === "ASSOCIAR") {
+            const candidata = (candidatasRevisao.get(o.id) ?? []).find(
+              (c) => c.demandaId === decisao.demandaId,
+            );
+            const d = demandaVisivel(decisao.demandaId);
+            if (candidata === undefined || d === undefined) return invalido("demandaId");
+            o.demandaId = d.id;
+            o.origem = "REVISAO";
+            o.revisadaPor = NOME_GESTOR_DEMO;
+            d.versao += 1;
+            return ok({ demandaId: d.id });
+          }
+          const nova = criarDemanda(o, 50);
+          o.demandaId = nova.id;
+          o.origem = "REVISAO";
+          o.revisadaPor = NOME_GESTOR_DEMO;
+          return ok({ demandaId: nova.id });
+        }),
+    };
+  }
+
+  return {
+    modo: "demo",
+    credenciaisDemo: { ...CREDENCIAIS_DEMO },
+    autenticacao,
+    repositorioPara,
+  };
+}

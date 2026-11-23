@@ -1,0 +1,164 @@
+/**
+ * Domain of the manager panel. These shapes follow the PROPOSED backend
+ * contract (spec B1 to B14) and are not backend facts: the real adapters (T15)
+ * adjust to the published contract, the screens do not. Dates are ISO-8601 UTC
+ * strings (backend `Instant`). Domain terms keep their Portuguese names.
+ */
+
+export type StatusDemanda = "ABERTA" | "EM_ANDAMENTO" | "RESOLVIDA" | "REJEITADA";
+
+export const STATUS_ABERTOS: readonly StatusDemanda[] = ["ABERTA", "EM_ANDAMENTO"];
+export const STATUS_ENCERRADOS: readonly StatusDemanda[] = ["RESOLVIDA", "REJEITADA"];
+
+export type Papel = "SERVIDOR_PUBLICO" | "USUARIO";
+
+export type Gestor = { nome: string; papel: Papel };
+
+/** Opaque backend session token. Server only; never reaches a Client Component. */
+export type TokenSessao = string;
+
+export type SessaoGestor = {
+  token: TokenSessao;
+  /** Expiry of the backend session, ISO-8601 UTC. */
+  expiraEm: string;
+  gestor: Gestor;
+};
+
+export type CredenciaisGestor = { email: string; senha: string };
+
+export type Categoria = { id: number; codigo: string; nome: string };
+
+export type DemandaResumo = {
+  id: number;
+  categoria: Categoria;
+  status: StatusDemanda;
+  relatos: number;
+  criadoEm: string;
+  encerradoEm?: string;
+  /** Official protocol, filled by a manager. */
+  numeroProtocolo?: string;
+  endereco?: string;
+  bairro?: string;
+};
+
+export type Aba = "abertas" | "encerradas";
+
+export type FiltroFila = {
+  aba: Aba;
+  /** Must belong to the tab. */
+  status?: StatusDemanda;
+  categoriaId?: number;
+  bairro?: string;
+  /** Free text: protocol, address or tracking code. */
+  q?: string;
+  /** 1-based. */
+  pagina: number;
+  tamanho: number;
+};
+
+export type PaginaFila = {
+  itens: readonly DemandaResumo[];
+  /** Total of the current filtered query (all pages). */
+  total: number;
+  totaisPorAba: { abertas: number; encerradas: number };
+};
+
+export type EventoHistorico = {
+  status: StatusDemanda;
+  em: string;
+  /** Absent when the system made the change. */
+  gestorNome?: string;
+};
+
+export type DemandaDetalhe = DemandaResumo & {
+  raioAgrupamentoMetros: number;
+  historico: readonly EventoHistorico[];
+  /** Statuses the manager may move this demanda to; empty when closed. */
+  transicoesPermitidas: readonly StatusDemanda[];
+  /** Optimistic-concurrency token; send it back on every mutation. */
+  versao: string;
+  totalOcorrencias: number;
+};
+
+export type OrigemOcorrencia = "AUTOMATICA" | "REVISAO" | "MANUAL";
+
+export type ImagemRef = { id: string };
+
+export type Ocorrencia = {
+  id: number;
+  criadoEm: string;
+  /** Free text from a citizen: render as text only. */
+  descricao: string;
+  precisaoGps?: number;
+  distanciaMetros: number;
+  /** Whether the author has an account. The identity is never exposed (A3). */
+  identificada: boolean;
+  origem: OrigemOcorrencia;
+  revisadaPor?: string;
+  imagens: readonly ImagemRef[];
+};
+
+export type PaginaOcorrencias = {
+  itens: readonly Ocorrencia[];
+  total: number;
+};
+
+export type PaginacaoOcorrencias = { pagina: number; tamanho: number };
+
+export type AlterarSituacao = {
+  demandaId: number;
+  status: StatusDemanda;
+  /** Required (1 to 50 chars) when `status` is `EM_ANDAMENTO`. */
+  numeroProtocolo?: string;
+  versao: string;
+};
+
+export type CandidataUniao = {
+  demanda: DemandaResumo;
+  distanciaMetros: number;
+};
+
+export type UnirDemandas = {
+  /** Demanda that stays. */
+  demandaId: number;
+  /** Demanda absorbed. */
+  origemId: number;
+  versao: string;
+};
+
+export type OcorrenciaEmRevisao = Ocorrencia & {
+  /** Canonical tracking code (8 Crockford characters). */
+  codigoRastreio: string;
+  categoria: Categoria;
+  endereco?: string;
+};
+
+export type CandidataRevisao = {
+  demanda: DemandaResumo;
+  /** Signals in 0..1; an absent signal means "Sem dado". */
+  scoreLocalizacao?: number;
+  scoreImagem?: number;
+  scoreDescricao?: number;
+  scoreFinal: number;
+  distanciaMetros: number;
+  raioMetros: number;
+  imagens: readonly ImagemRef[];
+};
+
+export type ItemRevisao = {
+  ocorrencia: OcorrenciaEmRevisao;
+  /** 0 to N candidates, highest `scoreFinal` first. */
+  candidatas: readonly CandidataRevisao[];
+};
+
+export type DecisaoRevisao =
+  | { decisao: "ASSOCIAR"; ocorrenciaId: number; demandaId: number }
+  | { decisao: "NAO_ASSOCIAR"; ocorrenciaId: number };
+
+export type Contadores = { demandasNaoEncerradas: number; revisoes: number };
+
+export type FotoBytes = {
+  bytes: Uint8Array;
+  /** Allow-list: `image/jpeg` or `image/png`. */
+  contentType: "image/jpeg" | "image/png";
+};
