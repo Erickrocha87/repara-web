@@ -1,0 +1,245 @@
+import { render, screen, within } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { falhou, ok } from "@/server/api/falhas";
+import type { DemandaDetalhe, Ocorrencia, PaginaOcorrencias } from "@/server/painel/dominio";
+
+import { DetalheDemanda } from "./DetalheDemanda";
+
+const mocks = vi.hoisted(() => ({
+  sessaoOuTela: vi.fn(),
+  demanda: vi.fn(),
+  ocorrencias: vi.fn(),
+  notFound: vi.fn(),
+}));
+
+vi.mock("@/features/shell/sessao-ou-tela", () => ({ sessaoOuTela: mocks.sessaoOuTela }));
+vi.mock("next/navigation", () => ({ notFound: mocks.notFound }));
+
+const DETALHE: DemandaDetalhe = {
+  id: 42,
+  categoria: { id: 1, codigo: "BURACO", nome: "Buraco" },
+  status: "ABERTA",
+  relatos: 2,
+  criadoEm: "2026-11-12T15:00:00Z",
+  endereco: "Rua A, 10",
+  raioAgrupamentoMetros: 40,
+  historico: [{ status: "ABERTA", em: "2026-11-12T15:00:00Z" }],
+  transicoesPermitidas: ["EM_ANDAMENTO"],
+  versao: "versao-secreta",
+  totalOcorrencias: 2,
+};
+
+function ocorrencia(id: number, extra: Partial<Ocorrencia> = {}): Ocorrencia {
+  return {
+    id,
+    criadoEm: "2026-11-01T15:05:00Z",
+    descricao: `Relato ${id}`,
+    distanciaMetros: 5,
+    identificada: false,
+    origem: "AUTOMATICA",
+    imagens: [{ id: `${id}-1` }],
+    ...extra,
+  };
+}
+
+const PAGINA: PaginaOcorrencias = { itens: [ocorrencia(2), ocorrencia(1)], total: 2 };
+
+function sessao() {
+  return {
+    ok: true,
+    sessao: {
+      gestor: { nome: "G", papel: "SERVIDOR_PUBLICO" },
+      modo: "demo",
+      repositorio: { demanda: mocks.demanda, ocorrencias: mocks.ocorrencias },
+    },
+  };
+}
+
+async function renderizar(id = "42", busca: Record<string, string | string[] | undefined> = {}) {
+  render(
+    await DetalheDemanda({ params: Promise.resolve({ id }), searchParams: Promise.resolve(busca) }),
+  );
+}
+
+beforeEach(() => {
+  mocks.sessaoOuTela.mockReset().mockResolvedValue(sessao());
+  mocks.demanda.mockReset().mockResolvedValue(ok(DETALHE));
+  mocks.ocorrencias.mockReset().mockResolvedValue(ok(PAGINA));
+  mocks.notFound.mockReset().mockImplementation(() => {
+    throw new Error("NEXT_NOT_FOUND");
+  });
+});
+
+describe("DetalheDemanda: session", () => {
+  it("checks the session first and asks the repository of that session", async () => {
+    await renderizar();
+
+    expect(mocks.sessaoOuTela).toHaveBeenCalledTimes(1);
+    expect(mocks.demanda).toHaveBeenCalledWith(42);
+  });
+
+  it("renders the failure screen and calls no repository when the session check fails", async () => {
+    mocks.sessaoOuTela.mockResolvedValue({ ok: false, tela: <p role="alert">falha de sessao</p> });
+
+    await renderizar();
+
+    expect(screen.getByRole("alert").textContent).toBe("falha de sessao");
+    expect(mocks.demanda).not.toHaveBeenCalled();
+    expect(mocks.ocorrencias).not.toHaveBeenCalled();
+  });
+
+  it("does not swallow a redirect thrown by the DAL", async () => {
+    mocks.sessaoOuTela.mockRejectedValue(new Error("NEXT_REDIRECT"));
+
+    await expect(
+      DetalheDemanda({ params: Promise.resolve({ id: "42" }), searchParams: Promise.resolve({}) }),
+    ).rejects.toThrow("NEXT_REDIRECT");
+  });
+
+  it("lets an exception of the repository reach the error boundary", async () => {
+    mocks.demanda.mockRejectedValue(new Error("boom"));
+
+    await expect(
+      DetalheDemanda({ params: Promise.resolve({ id: "42" }), searchParams: Promise.resolve({}) }),
+    ).rejects.toThrow("boom");
+  });
+});
+
+describe("DetalheDemanda: success", () => {
+  it("shows header, occurrences with photos from the proxy, and the side column", async () => {
+    await renderizar();
+
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Buraco");
+    expect(screen.getAllByRole("article")).toHaveLength(2);
+    expect(screen.getAllByRole("img", { name: "Foto 1 do relato de 01/11/2026 12:05" })).toHaveLength(2);
+    expect(document.querySelectorAll('img[src^="/api/fotos/"]')).toHaveLength(2);
+    const lateral = screen.getByRole("complementary", { name: "Resumo da demanda" });
+    expect(within(lateral).getByRole("heading", { name: "Ciclo de vida" })).toBeTruthy();
+    expect(within(lateral).getByRole("heading", { name: "Histórico de situação" })).toBeTruthy();
+    expect(within(lateral).getByText("40 m")).toBeTruthy();
+  });
+
+  it("asks for the first page of 10 by default and for 10 x N when the URL says 'mais=N'", async () => {
+    await renderizar();
+    expect(mocks.ocorrencias).toHaveBeenLastCalledWith(42, { pagina: 1, tamanho: 10 });
+
+    await renderizar("42", { mais: "3" });
+    expect(mocks.ocorrencias).toHaveBeenLastCalledWith(42, { pagina: 1, tamanho: 30 });
+  });
+
+  it("ignores an invalid 'mais'", async () => {
+    await renderizar("42", { mais: "999" });
+
+    expect(mocks.ocorrencias).toHaveBeenLastCalledWith(42, { pagina: 1, tamanho: 10 });
+  });
+
+  it("never shows the concurrency token, a citizen identity or the tracking code", async () => {
+    await renderizar();
+
+    expect(document.body.textContent).not.toContain("versao-secreta");
+    expect(document.body.textContent).not.toMatch(/@|RPR-/);
+  });
+
+  it("a closed demanda has no action area, only the notice", async () => {
+    mocks.demanda.mockResolvedValue(ok({ ...DETALHE, status: "RESOLVIDA", encerradoEm: "2026-11-20T15:00:00Z", transicoesPermitidas: [] }));
+
+    await renderizar();
+
+    expect(screen.getByText("Demanda encerrada.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Alterar situação|Unir|Separar|Corrigir/ })).toBeNull();
+  });
+});
+
+describe("DetalheDemanda: empty occurrences", () => {
+  it("says there is nothing to list and keeps the rest of the page", async () => {
+    mocks.ocorrencias.mockResolvedValue(ok({ itens: [], total: 0 }));
+
+    await renderizar();
+
+    expect(screen.getByText("Nenhuma ocorrência para mostrar.")).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Buraco");
+  });
+});
+
+describe("DetalheDemanda: not found", () => {
+  it.each(["abc", "0", "-1", "1.5", "01", "1e3", "../1", "9".repeat(20)])(
+    "an invalid id (%s) goes to not-found and never reaches the repository",
+    async (id) => {
+      await expect(renderizar(id)).rejects.toThrow("NEXT_NOT_FOUND");
+
+      expect(mocks.notFound).toHaveBeenCalledTimes(1);
+      expect(mocks.demanda).not.toHaveBeenCalled();
+    },
+  );
+
+  it("still checks the session before looking at an invalid id", async () => {
+    mocks.sessaoOuTela.mockResolvedValue({ ok: false, tela: <p role="alert">falha de sessao</p> });
+
+    await renderizar("abc");
+
+    expect(mocks.notFound).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert").textContent).toBe("falha de sessao");
+  });
+
+  it.each(["naoEncontrado", "requisicaoInvalida"] as const)(
+    "a %s from the repository goes to not-found",
+    async (tipo) => {
+      mocks.demanda.mockResolvedValue(
+        falhou(tipo === "naoEncontrado" ? { tipo } : { tipo, campos: ["id"] }),
+      );
+
+      await expect(renderizar("99999")).rejects.toThrow("NEXT_NOT_FOUND");
+      expect(mocks.ocorrencias).not.toHaveBeenCalled();
+    },
+  );
+});
+
+describe("DetalheDemanda: errors", () => {
+  it("a backend 401 on the demanda shows the way out and no retry", async () => {
+    mocks.demanda.mockResolvedValue(falhou({ tipo: "naoAutenticado" }));
+
+    await renderizar();
+
+    const alerta = screen.getByRole("alert");
+    expect(within(alerta).getByRole("link", { name: "Entrar novamente" }).getAttribute("href")).toBe(
+      "/sessao/expirada",
+    );
+    expect(within(alerta).queryByRole("button", { name: "Tentar novamente" })).toBeNull();
+    expect(mocks.ocorrencias).not.toHaveBeenCalled();
+  });
+
+  it("another failure shows app-owned text with a retry button, never the server's", async () => {
+    mocks.demanda.mockResolvedValue(
+      falhou({ tipo: "desconhecida", status: 418, message: "SEGREDO do servidor" } as never),
+    );
+
+    await renderizar();
+
+    const alerta = screen.getByRole("alert");
+    expect(alerta.textContent).toContain("Não foi possível carregar a demanda.");
+    expect(alerta.textContent).toContain("Não foi possível concluir a ação.");
+    expect(within(alerta).getByRole("button", { name: "Tentar novamente" })).toBeTruthy();
+    expect(document.body.textContent).not.toContain("SEGREDO");
+  });
+
+  it("a failure only on the occurrences keeps the header and shows the error in their place", async () => {
+    mocks.ocorrencias.mockResolvedValue(falhou({ tipo: "semConexao" }));
+
+    await renderizar();
+
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Buraco");
+    const alerta = screen.getByRole("alert");
+    expect(alerta.textContent).toContain("Não foi possível carregar as ocorrências.");
+    expect(alerta.textContent).toContain("Sem conexão com o servidor. Tente novamente.");
+    expect(screen.queryByRole("article")).toBeNull();
+  });
+
+  it("a backend 401 on the occurrences also offers to sign in again", async () => {
+    mocks.ocorrencias.mockResolvedValue(falhou({ tipo: "naoAutenticado" }));
+
+    await renderizar();
+
+    expect(screen.getByRole("link", { name: "Entrar novamente" }).getAttribute("href")).toBe("/sessao/expirada");
+  });
+});

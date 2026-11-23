@@ -1,0 +1,92 @@
+import Link from "next/link";
+
+import { formatarDiaMes } from "@/lib/format/datas";
+import { diasEmAberto } from "@/lib/format/dias";
+import { STATUS_ENCERRADOS, type DemandaDetalhe } from "@/server/painel/dominio";
+import { CategoriaIcon } from "@/ui/CategoriaBadge";
+import { StatusPill } from "@/ui/StatusPill";
+
+/** Closed by status or by `encerradoEm`: either one is enough (the repository may send only one). */
+export function estaEncerrada(demanda: DemandaDetalhe): boolean {
+  return STATUS_ENCERRADOS.includes(demanda.status) || demanda.encerradoEm !== undefined;
+}
+
+/** "N dias em aberto, desde D mmm" or "Encerrada em D mmm" (spec AC-17). */
+export function textoPeriodo(demanda: DemandaDetalhe, agora: Date): string {
+  const desde = formatarDiaMes(demanda.criadoEm);
+  if (estaEncerrada(demanda)) {
+    const em = demanda.encerradoEm === undefined ? undefined : formatarDiaMes(demanda.encerradoEm);
+    return em === undefined ? "Encerrada" : `Encerrada em ${em}`;
+  }
+  const dias = diasEmAberto(demanda.criadoEm, agora);
+  if (dias === undefined || desde === undefined) return "Data de abertura indisponível";
+  if (dias === 0) return `Aberta hoje, desde ${desde}`;
+  return `${dias === 1 ? "1 dia" : `${dias} dias`} em aberto, desde ${desde}`;
+}
+
+/**
+ * Header of the demanda (spec AC-17): breadcrumb, category, status pill, address and the
+ * three indicators. `agora` is injected (the Server Component reads the clock after the
+ * session check). Shows no citizen data.
+ */
+export function CabecalhoDemanda({ demanda, agora }: { demanda: DemandaDetalhe; agora: Date }) {
+  return (
+    <header className="flex flex-col gap-4">
+      <nav aria-label="Trilha">
+        <ol className="flex items-center gap-2 text-[14px] text-ink-3">
+          <li>
+            <Link href="/demandas" className="font-bold text-brand hover:underline">
+              Fila de demandas
+            </Link>
+          </li>
+          <li aria-hidden="true">/</li>
+          <li aria-current="page" className="text-ink-2">
+            Demanda {demanda.id}
+          </li>
+        </ol>
+      </nav>
+
+      <div className="flex flex-wrap items-center gap-3">
+        <CategoriaIcon codigo={demanda.categoria.codigo} size={44} />
+        <div className="flex flex-col gap-1">
+          <div className="flex flex-wrap items-center gap-3">
+            <h1 className="text-[28px] font-extrabold tracking-[-0.03em] text-ink">
+              {demanda.categoria.nome}
+            </h1>
+            <StatusPill status={demanda.status} />
+          </div>
+          <p className="text-[14.5px] text-ink-2">
+            {demanda.endereco ? (
+              <>
+                {demanda.endereco}
+                {demanda.bairro ? ` · ${demanda.bairro}` : ""}
+              </>
+            ) : (
+              "Endereço indisponível"
+            )}
+          </p>
+        </div>
+      </div>
+
+      <ul className="flex flex-wrap gap-x-8 gap-y-2 text-[14.5px] text-ink-2">
+        <li>
+          <span className="font-bold text-ink">{demanda.relatos}</span>{" "}
+          {demanda.relatos === 1 ? "relato" : "relatos"}
+        </li>
+        <li>{textoPeriodo(demanda, agora)}</li>
+        <li>
+          Protocolo oficial:{" "}
+          {demanda.numeroProtocolo ? (
+            <span className="font-bold text-ink">{demanda.numeroProtocolo}</span>
+          ) : (
+            <span className="text-ink-3">Não informado</span>
+          )}
+        </li>
+      </ul>
+
+      {estaEncerrada(demanda) ? (
+        <p className="text-[14.5px] font-bold text-ink-2">Demanda encerrada.</p>
+      ) : null}
+    </header>
+  );
+}
