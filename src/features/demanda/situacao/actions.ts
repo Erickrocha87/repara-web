@@ -11,6 +11,7 @@ import { rotuloSituacao } from "@/ui/StatusPill";
 import {
   mensagemDeSucesso,
   MSG_CONFLITO,
+  MSG_ENCERRADA,
   MSG_NAO_ENCONTRADA,
   MSG_PROTOCOLO_OBRIGATORIO,
   MSG_REVISE,
@@ -85,7 +86,7 @@ export async function alterarSituacao(
   formData: FormData,
 ): Promise<EstadoSituacao> {
   // Filled inside the session callback; an object so the assignment is visible to the compiler.
-  const lido: { demandaId?: number } = {};
+  const lido: { demandaId?: number; encerrada?: boolean } = {};
 
   const resposta = await executarComSessao<DemandaDetalhe>(async ({ repositorio }) => {
     const leitura = lerPedidoSituacao(formData);
@@ -96,6 +97,11 @@ export async function alterarSituacao(
     const atual = await repositorio.demanda(pedido.demandaId);
     if (!atual.ok) return atual;
     if (atual.valor.versao !== pedido.versao) return falhou({ tipo: "conflito" });
+    if (atual.valor.transicoesPermitidas.length === 0) {
+      // Closed (no way out): say so instead of the generic "invalid status".
+      lido.encerrada = true;
+      return falhou({ tipo: "requisicaoInvalida", campos: ["status"] });
+    }
     if (!atual.valor.transicoesPermitidas.includes(pedido.status)) {
       return falhou({ tipo: "requisicaoInvalida", campos: ["status"] });
     }
@@ -112,12 +118,17 @@ export async function alterarSituacao(
     };
   }
 
-  // The data on screen is stale (changed or gone): refresh it so the user sees the truth.
+  // The data on screen is stale (changed, closed or gone): refresh it so the user sees the truth.
   if (
     lido.demandaId !== undefined &&
-    (resposta.falha.tipo === "conflito" || resposta.falha.tipo === "naoEncontrado")
+    (lido.encerrada === true ||
+      resposta.falha.tipo === "conflito" ||
+      resposta.falha.tipo === "naoEncontrado")
   ) {
     revalidarDemanda(lido.demandaId);
+  }
+  if (lido.encerrada === true) {
+    return { tipo: "erro", causa: "geral", mensagem: MSG_ENCERRADA, campos: {} };
   }
   return estadoDeFalha(resposta.falha);
 }

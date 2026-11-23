@@ -30,6 +30,7 @@ export const ESTADO_SITUACAO_INICIAL: EstadoSituacao = { tipo: "inicial" };
 export const MAX_PROTOCOLO = 50;
 
 export const MSG_CONFLITO = "Esta demanda mudou enquanto você editava.";
+export const MSG_ENCERRADA = "Demanda encerrada.";
 export const MSG_NAO_ENCONTRADA = "Demanda não encontrada.";
 export const MSG_STATUS_INVALIDO = "Escolha uma das situações disponíveis.";
 export const MSG_PROTOCOLO_OBRIGATORIO = "Informe o protocolo oficial (1 a 50 caracteres).";

@@ -42,6 +42,9 @@ From the T9 security review (M1/M2). They bind the real `foto(imagemId)` and are
 
 9. **Occurrences page size (T10 review).** The detail page asks `ocorrencias(id, { pagina: 1, tamanho: 10 * N })` with `N` up to 10 (`?mais=N`), so `tamanho` reaches 100. Confirm the backend's page-size limit for the occurrences listing (B3); if it is smaller than 100, the adapter must fetch pages `1..k` sequentially (each of the allowed size) and join them in order, still returning one `PaginaOcorrencias` with the real `total`. Test it with a fake backend that caps the size.
 
+10. **Mutations: the backend is the authority on concurrency and transitions (T11 review, M1/B5).** The app pre-checks `versao` and `transicoesPermitidas` before every mutation (`alterarSituacao`, `unirDemandas`), but that read-then-write is UX only: it is not atomic and the check can be stale by the time the write happens. The real backend must (a) compare `versao` atomically with the write (compare-and-set, or an `UPDATE ... WHERE versao = ?` whose row count decides), answering `409 CONFLITO` for a stale one, and (b) validate the status transition itself on write (B5), never trusting the client. The adapter maps that `409` to `conflito`. Test it with a fake backend that answers `409` after an app pre-check that passed.
+11. **Protocol length unit (T11 review, L1).** The app limits `numeroProtocolo` to 50 Unicode code points (`Array.from(...).length`). The backend column and validator must count the same unit (code points, not UTF-16 units or bytes), or a value the app accepts can be refused (or truncated) on write. Align it when B5 is published; until then it is UNKNOWN.
+
 `/sessao/expirada` (same review): it does not clear the cookie when the browser marks the request `Sec-Fetch-Site: cross-site` or `same-site`; it answers 303 to `/demandas`.
 
 ## Configuration errors (AC-1)

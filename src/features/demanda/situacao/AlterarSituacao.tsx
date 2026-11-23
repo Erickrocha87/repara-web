@@ -31,9 +31,9 @@ import { protocoloValido } from "./validacao";
  *   a summary that takes focus. A 409 says the demanda changed; the refreshed props reset
  *   the choice if it is no longer allowed.
  *
- * Hook for T12 and T13: "Unir", "Separar" and "Corrigir categoria" are NOT here; they will
- * sit beside this button in the header slot (`acoes` of `CabecalhoDemanda`) and share the
- * same closed rule (AC-20).
+ * "Unir" (T12) sits beside this button in the header slot (`acoes` of `CabecalhoDemanda`);
+ * "Separar" and "Corrigir categoria" (T13) will too. All share the same closed rule (AC-20):
+ * `aria-disabled` rather than `disabled`, so focus is kept when the demanda becomes closed.
  */
 
 export type AlterarSituacaoProps = {
@@ -73,7 +73,9 @@ export function AlterarSituacao({
     <div className="flex flex-col items-end gap-1">
       <Button
         variant="primary"
-        disabled={desabilitado}
+        // Not `disabled`: after a terminal status the refreshed props close the demanda while this
+        // button holds focus; a `disabled` button would drop focus to the body.
+        softDisabled={desabilitado}
         aria-describedby={semOpcoes ? idSemOpcoes : encerrada ? descritoPor : undefined}
         onClick={() => {
           setAviso("");
@@ -132,6 +134,14 @@ function FormularioSituacao({
 }) {
   const [escolhida, setEscolhida] = useState<StatusDemanda | undefined>(undefined);
   const [protocolo, setProtocolo] = useState(numeroProtocolo ?? "");
+  // Refreshed data (after a 409, say) brings a new `versao` and maybe a new protocol: the typed
+  // value is replaced by the fresh one. State is adjusted during render (not an effect, not a
+  // `key`) so the error summary of the conflict stays on screen.
+  const [vista, setVista] = useState({ versao, numeroProtocolo });
+  if (vista.versao !== versao || vista.numeroProtocolo !== numeroProtocolo) {
+    setVista({ versao, numeroProtocolo });
+    setProtocolo(numeroProtocolo ?? "");
+  }
   // Counts submissions: a repeated identical error is a new live-region content.
   const [tentativa, setTentativa] = useState(0);
   const emEnvio = useRef(false);

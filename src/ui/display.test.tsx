@@ -104,6 +104,25 @@ describe("Button", () => {
     expect(document.activeElement).toBe(button);
   });
 
+  it("softDisabled keeps focus, is aria-disabled and ignores clicks", async () => {
+    const onClick = vi.fn();
+    render(
+      <Button softDisabled onClick={onClick}>
+        Salvar
+      </Button>,
+    );
+    const button = screen.getByRole("button", { name: "Salvar" }) as HTMLButtonElement;
+
+    await userEvent.click(button);
+
+    expect(button.disabled).toBe(false);
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    expect(button.getAttribute("aria-busy")).toBeNull();
+    expect(onClick).not.toHaveBeenCalled();
+    button.focus();
+    expect(document.activeElement).toBe(button);
+  });
+
   it("calls onClick when enabled", async () => {
     const onClick = vi.fn();
     render(<Button onClick={onClick}>Ok</Button>);

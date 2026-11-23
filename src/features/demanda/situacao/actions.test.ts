@@ -9,6 +9,7 @@ import { alterarSituacao } from "./actions";
 import {
   ESTADO_SITUACAO_INICIAL,
   MSG_CONFLITO,
+  MSG_ENCERRADA,
   MSG_NAO_ENCONTRADA,
   MSG_PROTOCOLO_OBRIGATORIO,
   MSG_REVISE,
@@ -203,13 +204,15 @@ describe("alterarSituacao: input and transitions", () => {
     expect(mocks.alterarSituacao).not.toHaveBeenCalled();
   });
 
-  it("a closed demanda (no transitions) refuses any status", async () => {
+  it("a closed demanda (no transitions) says 'Demanda encerrada.' and refreshes the page", async () => {
     mocks.demanda.mockResolvedValue(ok({ ...ATUAL, status: "RESOLVIDA", transicoesPermitidas: [] }));
 
     const estado = await enviar();
 
-    expect(estado).toMatchObject({ causa: "campo", campos: { status: MSG_STATUS_INVALIDO } });
+    expect(estado).toEqual({ tipo: "erro", causa: "geral", mensagem: MSG_ENCERRADA, campos: {} });
+    expect(MSG_ENCERRADA).toBe("Demanda encerrada.");
     expect(mocks.alterarSituacao).not.toHaveBeenCalled();
+    expect(mocks.revalidatePath).toHaveBeenCalledWith("/demandas/42");
   });
 
   it.each(["", "0", "-3", "1.5", "abc"])("a forged id (%j) is a generic error and calls nothing", async (id) => {

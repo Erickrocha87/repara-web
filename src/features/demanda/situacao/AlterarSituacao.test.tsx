@@ -53,19 +53,45 @@ describe("AlterarSituacao: trigger", () => {
     render(<AlterarSituacao {...PROPS} encerrada transicoes={[]} descritoPor="aviso" />);
 
     const gatilho = screen.getByRole("button", { name: "Alterar situação" }) as HTMLButtonElement;
-    expect(gatilho.disabled).toBe(true);
+    expect(gatilho.getAttribute("aria-disabled")).toBe("true");
     expect(gatilho.getAttribute("aria-describedby")).toBe("aviso");
     await user.click(gatilho);
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("is disabled with a reason when an open demanda has no allowed transition", () => {
+  it("is disabled with a reason when an open demanda has no allowed transition", async () => {
+    const user = userEvent.setup();
     render(<AlterarSituacao {...PROPS} transicoes={[]} />);
 
     const gatilho = screen.getByRole("button", { name: "Alterar situação" }) as HTMLButtonElement;
-    expect(gatilho.disabled).toBe(true);
+    expect(gatilho.getAttribute("aria-disabled")).toBe("true");
     const motivo = screen.getByText("Nenhuma alteração de situação disponível.");
     expect(gatilho.getAttribute("aria-describedby")).toBe(motivo.id);
+    await user.click(gatilho);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("stays focusable (not `disabled`) so focus survives the demanda becoming closed", async () => {
+    mocks.alterarSituacao.mockResolvedValue({
+      tipo: "sucesso",
+      status: "RESOLVIDA",
+      mensagem: "Situação alterada para Resolvida.",
+    });
+    const { user, gatilho, rerender } = await abrir();
+    await user.click(screen.getByRole("radio", { name: /Resolvida/ }));
+    await user.click(salvar());
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(document.activeElement).toBe(gatilho);
+
+    // The page data is refreshed by the action: the demanda is now closed.
+    rerender(<AlterarSituacao {...PROPS} status="RESOLVIDA" versao="v2" transicoes={[]} encerrada />);
+
+    const depois = screen.getByRole("button", { name: "Alterar situação" }) as HTMLButtonElement;
+    expect(depois).toBe(gatilho);
+    expect(depois.disabled).toBe(false);
+    expect(depois.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(depois);
+    expect(screen.getByRole("status").textContent).toBe("Situação alterada para Resolvida.");
   });
 });
 
@@ -158,6 +184,30 @@ describe("AlterarSituacao: form", () => {
 
     expect((screen.getAllByRole("radio") as HTMLInputElement[]).some((o) => o.checked)).toBe(false);
     expect(salvar().disabled).toBe(true);
+  });
+
+  it("after a conflict, a refreshed protocol replaces the typed one and the conflict message stays", async () => {
+    mocks.alterarSituacao.mockResolvedValue({
+      tipo: "erro",
+      causa: "conflito",
+      mensagem: "Esta demanda mudou enquanto você editava.",
+      campos: {},
+    });
+    const { user, rerender } = await abrir({ numeroProtocolo: "2026/1" });
+    await user.click(screen.getByRole("radio", { name: /Em andamento/ }));
+    const campo = screen.getByLabelText("Protocolo oficial") as HTMLInputElement;
+    await user.clear(campo);
+    await user.type(campo, "DIGITADO");
+    await user.click(salvar());
+    await screen.findByRole("alert");
+
+    rerender(<AlterarSituacao {...PROPS} numeroProtocolo="2026/99" versao="v2" />);
+
+    expect((screen.getByLabelText("Protocolo oficial") as HTMLInputElement).value).toBe("2026/99");
+    expect(screen.getByRole("alert").textContent).toContain("Esta demanda mudou enquanto você editava.");
+    expect((screen.getByRole("radio", { name: /Em andamento/ }) as HTMLInputElement).checked).toBe(true);
+    const enviado = (screen.getByRole("dialog").querySelector('input[name="versao"]') as HTMLInputElement).value;
+    expect(enviado).toBe("v2");
   });
 
   it("starts clean every time it opens (no old error, no old choice)", async () => {
