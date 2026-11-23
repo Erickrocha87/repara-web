@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { sessaoOuTela } from "@/features/shell/sessao-ou-tela";
 import { mensagemDaFalha } from "@/server/api/falhas";
 
-import { CabecalhoDemanda } from "./CabecalhoDemanda";
+import { CabecalhoDemanda, estaEncerrada, ID_AVISO_ENCERRADA } from "./CabecalhoDemanda";
 import { CicloDeVida, HistoricoSituacao, RaioAgrupamento } from "./ColunaLateral";
 import { ErroDaDemanda } from "./ErroDaDemanda";
 import { ListaOcorrencias } from "./ListaOcorrencias";
@@ -12,6 +12,7 @@ import {
   lerPaginasVisiveis,
   TAMANHO_PAGINA_OCORRENCIAS,
 } from "./parametros";
+import { AlterarSituacao } from "./situacao/AlterarSituacao";
 
 /**
  * Demanda detail, read only (spec T10, AC-17 to AC-20). Server Component mounted by the
@@ -25,10 +26,10 @@ import {
  * apart. A backend 401 shows "Entrar novamente"; other failures show app-owned text. A
  * repository that throws goes to `error.tsx`.
  *
- * For the actions of T11 to T13: `demanda.versao` (optimistic-concurrency token) and
- * `demanda.transicoesPermitidas` are on the `DemandaDetalhe` loaded here and are NOT
- * rendered in the page; the action components must receive them from this component as
- * props and send `versao` back on every mutation. No action exists yet.
+ * Actions: `demanda.versao` (optimistic-concurrency token) and `transicoesPermitidas` are
+ * passed as props to the action components, never rendered as text; each action sends
+ * `versao` back and the server compares it. T11 ("Alterar situação") is mounted in the
+ * header's `acoes` slot; T12 and T13 (Unir, Separar, Corrigir categoria) are not yet.
  */
 export async function DetalheDemanda({
   params,
@@ -73,7 +74,21 @@ export async function DetalheDemanda({
 
   return (
     <main className="flex flex-col gap-6 p-8">
-      <CabecalhoDemanda demanda={demanda.valor} agora={agora} />
+      <CabecalhoDemanda
+        demanda={demanda.valor}
+        agora={agora}
+        acoes={
+          <AlterarSituacao
+            demandaId={demanda.valor.id}
+            status={demanda.valor.status}
+            numeroProtocolo={demanda.valor.numeroProtocolo}
+            versao={demanda.valor.versao}
+            transicoes={demanda.valor.transicoesPermitidas}
+            encerrada={estaEncerrada(demanda.valor)}
+            descritoPor={ID_AVISO_ENCERRADA}
+          />
+        }
+      />
 
       <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
         {ocorrencias.ok ? (

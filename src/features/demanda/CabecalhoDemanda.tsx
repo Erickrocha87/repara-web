@@ -1,10 +1,14 @@
 import Link from "next/link";
+import type { ReactNode } from "react";
 
 import { formatarDiaMes } from "@/lib/format/datas";
 import { diasEmAberto } from "@/lib/format/dias";
 import { STATUS_ENCERRADOS, type DemandaDetalhe } from "@/server/painel/dominio";
 import { CategoriaIcon } from "@/ui/CategoriaBadge";
 import { StatusPill } from "@/ui/StatusPill";
+
+/** Id of the "Demanda encerrada." notice, referenced by the disabled action buttons (AC-20). */
+export const ID_AVISO_ENCERRADA = "aviso-demanda-encerrada";
 
 /** Closed by status or by `encerradoEm`: either one is enough (the repository may send only one). */
 export function estaEncerrada(demanda: DemandaDetalhe): boolean {
@@ -29,7 +33,19 @@ export function textoPeriodo(demanda: DemandaDetalhe, agora: Date): string {
  * three indicators. `agora` is injected (the Server Component reads the clock after the
  * session check). Shows no citizen data.
  */
-export function CabecalhoDemanda({ demanda, agora }: { demanda: DemandaDetalhe; agora: Date }) {
+export function CabecalhoDemanda({
+  demanda,
+  agora,
+  acoes,
+}: {
+  demanda: DemandaDetalhe;
+  agora: Date;
+  /**
+   * Action buttons of the demanda (spec AC-20). T11 puts "Alterar situação" here; T12 adds
+   * "Unir". Each one follows the closed rule and points `aria-describedby` at `ID_AVISO_ENCERRADA`.
+   */
+  acoes?: ReactNode;
+}) {
   return (
     <header className="flex flex-col gap-4">
       <nav aria-label="Trilha">
@@ -66,6 +82,7 @@ export function CabecalhoDemanda({ demanda, agora }: { demanda: DemandaDetalhe; 
             )}
           </p>
         </div>
+        {acoes ? <div className="ml-auto flex flex-wrap items-start gap-3">{acoes}</div> : null}
       </div>
 
       <ul className="flex flex-wrap gap-x-8 gap-y-2 text-[14.5px] text-ink-2">
@@ -85,7 +102,9 @@ export function CabecalhoDemanda({ demanda, agora }: { demanda: DemandaDetalhe; 
       </ul>
 
       {estaEncerrada(demanda) ? (
-        <p className="text-[14.5px] font-bold text-ink-2">Demanda encerrada.</p>
+        <p id={ID_AVISO_ENCERRADA} className="text-[14.5px] font-bold text-ink-2">
+          Demanda encerrada.
+        </p>
       ) : null}
     </header>
   );

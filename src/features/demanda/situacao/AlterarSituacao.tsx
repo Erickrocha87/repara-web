@@ -1,0 +1,255 @@
+"use client";
+
+import { useActionState, useEffect, useRef, useState } from "react";
+
+import type { StatusDemanda } from "@/server/painel/dominio";
+import { Button } from "@/ui/Button";
+import { Dialog } from "@/ui/Dialog";
+import { TextField } from "@/ui/Field";
+import { RadioCard } from "@/ui/RadioCard";
+import { rotuloSituacao, StatusPill } from "@/ui/StatusPill";
+
+import { alterarSituacao } from "./actions";
+import { ESTADO_SITUACAO_INICIAL, MAX_PROTOCOLO, type EstadoSituacao } from "./estado";
+import { protocoloValido } from "./validacao";
+
+/**
+ * "Alterar situação" (spec AC-21, AC-20). A button in the header of the demanda that opens
+ * a dialog. The Server Component hands over only what the form needs (id, status, protocol,
+ * concurrency token `versao`, `transicoesPermitidas`); the token is sent back as a hidden
+ * field and the server compares it with the repository's, so a forged value gains nothing.
+ *
+ * - Closed demanda (or no allowed transition): the button is disabled; "Demanda encerrada."
+ *   is the header's own text (`descritoPor` points at it).
+ * - The dialog offers only the allowed transitions, none preselected. "Em andamento" shows
+ *   the required "Protocolo oficial" (prefilled with the existing one). "Salvar situação" is
+ *   disabled while the form is invalid and blocks a second submit while sending.
+ * - Success closes the dialog; the page data is refreshed by the action; this component
+ *   keeps a live region (`role="status"`, mounted from the start so the text is announced)
+ *   with "Situação alterada para X.". Focus goes back to the button (the `Dialog` does it).
+ * - Failure stays in the dialog: field errors on the field (focus moves to it), others in
+ *   a summary that takes focus. A 409 says the demanda changed; the refreshed props reset
+ *   the choice if it is no longer allowed.
+ *
+ * Hook for T12 and T13: "Unir", "Separar" and "Corrigir categoria" are NOT here; they will
+ * sit beside this button in the header slot (`acoes` of `CabecalhoDemanda`) and share the
+ * same closed rule (AC-20).
+ */
+
+export type AlterarSituacaoProps = {
+  demandaId: number;
+  /** Current status, shown in the dialog. */
+  status: StatusDemanda;
+  numeroProtocolo?: string;
+  versao: string;
+  transicoes: readonly StatusDemanda[];
+  encerrada: boolean;
+  /** Id of the element that explains why the button is disabled (the header's "Demanda encerrada."). */
+  descritoPor?: string;
+};
+
+export function AlterarSituacao({
+  demandaId,
+  status,
+  numeroProtocolo,
+  versao,
+  transicoes,
+  encerrada,
+  descritoPor,
+}: AlterarSituacaoProps) {
+  const [aberto, setAberto] = useState(false);
+  const [aviso, setAviso] = useState("");
+  // True while the action runs: the dialog must not unmount (and lose the answer) meanwhile.
+  const ocupado = useRef(false);
+
+  const semOpcoes = !encerrada && transicoes.length === 0;
+  const desabilitado = encerrada || semOpcoes;
+  const idSemOpcoes = "alterar-situacao-sem-opcoes";
+  const fechar = () => {
+    if (!ocupado.current) setAberto(false);
+  };
+
+  return (
+    <div className="flex flex-col items-end gap-1">
+      <Button
+        variant="primary"
+        disabled={desabilitado}
+        aria-describedby={semOpcoes ? idSemOpcoes : encerrada ? descritoPor : undefined}
+        onClick={() => {
+          setAviso("");
+          setAberto(true);
+        }}
+      >
+        Alterar situação
+      </Button>
+      {semOpcoes ? (
+        <p id={idSemOpcoes} className="text-[13.5px] text-ink-3">
+          Nenhuma alteração de situação disponível.
+        </p>
+      ) : null}
+      <p role="status" className={aviso === "" ? "sr-only" : "text-[13.5px] font-bold text-brand"}>
+        {aviso}
+      </p>
+
+      <Dialog
+        open={aberto && !desabilitado}
+        onClose={fechar}
+        title="Alterar situação"
+      >
+        <FormularioSituacao
+          demandaId={demandaId}
+          status={status}
+          numeroProtocolo={numeroProtocolo}
+          versao={versao}
+          transicoes={transicoes}
+          onOcupado={(valor) => {
+            ocupado.current = valor;
+          }}
+          onSucesso={(mensagem) => {
+            setAviso(mensagem);
+            setAberto(false);
+          }}
+          onCancelar={fechar}
+        />
+      </Dialog>
+    </div>
+  );
+}
+
+function FormularioSituacao({
+  demandaId,
+  status,
+  numeroProtocolo,
+  versao,
+  transicoes,
+  onOcupado,
+  onSucesso,
+  onCancelar,
+}: Pick<AlterarSituacaoProps, "demandaId" | "status" | "numeroProtocolo" | "versao" | "transicoes"> & {
+  onOcupado: (ocupado: boolean) => void;
+  onSucesso: (mensagem: string) => void;
+  onCancelar: () => void;
+}) {
+  const [escolhida, setEscolhida] = useState<StatusDemanda | undefined>(undefined);
+  const [protocolo, setProtocolo] = useState(numeroProtocolo ?? "");
+  // Counts submissions: a repeated identical error is a new live-region content.
+  const [tentativa, setTentativa] = useState(0);
+  const emEnvio = useRef(false);
+  const formulario = useRef<HTMLFormElement>(null);
+  const resumo = useRef<HTMLDivElement>(null);
+
+  const [estado, acao, pendente] = useActionState(
+    async (anterior: EstadoSituacao, dados: FormData): Promise<EstadoSituacao> => {
+      // Same-tick guard: `pendente` only changes on the next render.
+      if (emEnvio.current) return anterior;
+      emEnvio.current = true;
+      setTentativa((n) => n + 1);
+      onOcupado(true);
+      try {
+        const novo = await alterarSituacao(anterior, dados);
+        if (novo.tipo === "sucesso") onSucesso(novo.mensagem);
+        return novo;
+      } finally {
+        emEnvio.current = false;
+        onOcupado(false);
+      }
+    },
+    ESTADO_SITUACAO_INICIAL,
+  );
+
+  // A refreshed list (after a 409) may no longer allow the choice: it is dropped, not sent.
+  const atual = escolhida !== undefined && transicoes.includes(escolhida) ? escolhida : undefined;
+  const pedeProtocolo = atual === "EM_ANDAMENTO";
+  const valido = atual !== undefined && (!pedeProtocolo || protocoloValido(protocolo));
+
+  const erro = estado.tipo === "erro" && !pendente ? estado : undefined;
+  const erroDoCampo = erro?.causa === "campo" ? erro.campos : undefined;
+
+  useEffect(() => {
+    if (estado.tipo !== "erro") return;
+    if (estado.causa === "campo") {
+      const nome = estado.campos.status !== undefined ? "status" : "numeroProtocolo";
+      const campo = formulario.current?.querySelector<HTMLElement>(`[name="${nome}"]`);
+      if (campo) {
+        campo.focus();
+        return;
+      }
+    }
+    resumo.current?.focus();
+  }, [estado]);
+
+  return (
+    <form ref={formulario} action={acao} className="flex flex-col gap-4">
+      <input type="hidden" name="demandaId" value={demandaId} />
+      <input type="hidden" name="versao" value={versao} />
+
+      {erro ? (
+        <div
+          key={tentativa}
+          ref={resumo}
+          role="alert"
+          tabIndex={-1}
+          className="rounded-10 border border-warn bg-white p-3 text-[14px] font-semibold text-warn"
+        >
+          <p>{erro.mensagem}</p>
+          {erro.causa === "conflito" ? (
+            <p className="font-normal">Os dados foram atualizados. Revise e tente de novo.</p>
+          ) : null}
+        </div>
+      ) : null}
+
+      <p className="flex items-center gap-2 text-[14.5px] text-ink-2">
+        Situação atual: <StatusPill status={status} />
+      </p>
+
+      <fieldset className="flex flex-col gap-2">
+        <legend className="mb-2 text-[14px] font-bold">Nova situação</legend>
+        {transicoes.map((opcao) => (
+          <RadioCard
+            key={opcao}
+            name="status"
+            value={opcao}
+            title={rotuloSituacao(opcao)}
+            checked={atual === opcao}
+            onChange={() => setEscolhida(opcao)}
+            required
+            aria-invalid={erroDoCampo?.status === undefined ? undefined : true}
+            aria-describedby={erroDoCampo?.status === undefined ? undefined : "erro-status"}
+          />
+        ))}
+        {erroDoCampo?.status === undefined ? null : (
+          <p id="erro-status" className="text-[13.5px] font-semibold text-warn">
+            {erroDoCampo.status}
+          </p>
+        )}
+      </fieldset>
+
+      {pedeProtocolo ? (
+        <TextField
+          label="Protocolo oficial"
+          name="numeroProtocolo"
+          value={protocolo}
+          onChange={(evento) => setProtocolo(evento.target.value)}
+          required
+          maxLength={MAX_PROTOCOLO}
+          autoComplete="off"
+          hint="Obrigatório para Em andamento. De 1 a 50 caracteres."
+          error={erroDoCampo?.numeroProtocolo}
+        />
+      ) : null}
+
+      <p className="text-[13.5px] text-ink-3">
+        Quem acompanha esta demanda passa a ver a nova situação.
+      </p>
+
+      <div className="flex justify-end gap-3 border-t border-line pt-4">
+        <Button variant="secondary" onClick={onCancelar}>
+          Cancelar
+        </Button>
+        <Button type="submit" variant="primary" disabled={!valido} pending={pendente}>
+          Salvar situação
+        </Button>
+      </div>
+    </form>
+  );
+}

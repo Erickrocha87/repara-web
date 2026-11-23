@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/features/shell/sessao-ou-tela", () => ({ sessaoOuTela: mocks.sessaoOuTela }));
 vi.mock("next/navigation", () => ({ notFound: mocks.notFound }));
+vi.mock("./situacao/actions", () => ({ alterarSituacao: vi.fn() }));
 
 const DETALHE: DemandaDetalhe = {
   id: 42,
@@ -141,13 +142,25 @@ describe("DetalheDemanda: success", () => {
     expect(document.body.textContent).not.toMatch(/@|RPR-/);
   });
 
-  it("a closed demanda has no action area, only the notice", async () => {
+  it("an open demanda offers 'Alterar situação' enabled in the header", async () => {
+    await renderizar();
+
+    const botao = screen.getByRole("button", { name: "Alterar situação" }) as HTMLButtonElement;
+    expect(botao.disabled).toBe(false);
+    expect(screen.queryByText("Demanda encerrada.")).toBeNull();
+  });
+
+  it("a closed demanda (AC-20) shows the notice and a disabled 'Alterar situação' that points at it", async () => {
     mocks.demanda.mockResolvedValue(ok({ ...DETALHE, status: "RESOLVIDA", encerradoEm: "2026-11-20T15:00:00Z", transicoesPermitidas: [] }));
 
     await renderizar();
 
-    expect(screen.getByText("Demanda encerrada.")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /Alterar situação|Unir|Separar|Corrigir/ })).toBeNull();
+    const aviso = screen.getByText("Demanda encerrada.");
+    const botao = screen.getByRole("button", { name: "Alterar situação" }) as HTMLButtonElement;
+    expect(botao.disabled).toBe(true);
+    expect(botao.getAttribute("aria-describedby")).toBe(aviso.id);
+    // T12 and T13 own the other actions; they are not rendered yet.
+    expect(screen.queryByRole("button", { name: /Unir|Separar|Corrigir/ })).toBeNull();
   });
 });
 
