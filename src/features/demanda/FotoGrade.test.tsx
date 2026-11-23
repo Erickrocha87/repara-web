@@ -31,10 +31,22 @@ describe("FotoGrade", () => {
     await userEvent.click(screen.getByRole("button", { name: `Ampliar foto 2 do relato de ${DATA}` }));
 
     const dialogo = screen.getByRole("dialog", { name: `Foto 2 do relato de ${DATA}` });
-    expect(within(dialogo).getByRole("img").getAttribute("src")).toBe("/api/fotos/11-2");
+    const ampliada = dialogo.querySelector("img");
+    expect(ampliada?.getAttribute("src")).toBe("/api/fotos/11-2");
 
     await userEvent.keyboard("{Escape}");
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("the enlarged picture has an empty alt: the dialog title already names it", async () => {
+    render(<FotoGrade fotos={[{ id: "11-1" }]} data={DATA} />);
+
+    await userEvent.click(screen.getByRole("button", { name: `Ampliar foto 1 do relato de ${DATA}` }));
+
+    const dialogo = screen.getByRole("dialog", { name: `Foto 1 do relato de ${DATA}` });
+    expect(dialogo.querySelector("img")?.getAttribute("alt")).toBe("");
+    // Only the thumbnail is announced as a named image.
+    expect(screen.getAllByRole("img", { name: `Foto 1 do relato de ${DATA}` })).toHaveLength(1);
   });
 
   it("shows 'Foto indisponível' instead of a broken thumbnail", () => {
@@ -45,5 +57,33 @@ describe("FotoGrade", () => {
     expect(screen.getByText("Foto indisponível")).toBeTruthy();
     expect(screen.queryByRole("img", { name: `Foto 1 do relato de ${DATA}` })).toBeNull();
     expect(screen.getByRole("img", { name: `Foto 2 do relato de ${DATA}` })).toBeTruthy();
+  });
+
+  it("keeps the trigger mounted when the enlarged picture breaks, so focus returns to it on close", async () => {
+    render(<FotoGrade fotos={[{ id: "11-1" }]} data={DATA} />);
+    const gatilho = screen.getByRole("button", { name: `Ampliar foto 1 do relato de ${DATA}` });
+
+    await userEvent.click(gatilho);
+    const dialogo = screen.getByRole("dialog");
+    fireEvent.error(dialogo.querySelector("img") as HTMLImageElement);
+
+    expect(within(dialogo).getByText("Foto indisponível.")).toBeTruthy();
+    // The same DOM element (not a replacement) is still in the page, now marked unavailable.
+    expect(gatilho.isConnected).toBe(true);
+
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(gatilho);
+    expect(gatilho.getAttribute("aria-disabled")).toBe("true");
+  });
+
+  it("a broken thumbnail stays focusable and does not open the dialog", async () => {
+    render(<FotoGrade fotos={[{ id: "11-1" }]} data={DATA} />);
+    fireEvent.error(screen.getByRole("img"));
+
+    const botao = screen.getByRole("button", { name: `Foto 1 do relato de ${DATA} indisponível` });
+    await userEvent.click(botao);
+
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });

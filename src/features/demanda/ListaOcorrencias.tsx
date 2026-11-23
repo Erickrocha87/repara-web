@@ -54,7 +54,7 @@ export function ListaOcorrencias({
             </Link>
           ) : null}
           {restantes > 0 && noTeto ? (
-            <p role="status" className="text-[14px] text-ink-2">
+            <p className="text-[14px] text-ink-2">
               Mostrando as {pagina.itens.length} ocorrências mais recentes de {pagina.total}.
             </p>
           ) : null}

@@ -35,10 +35,17 @@ export function FotoGrade({
       <ul className="flex flex-wrap gap-2">
         {fotos.map((foto, indice) => (
           <li key={foto.id}>
+            {/* The button stays mounted even when the picture breaks: the dialog gives focus
+                back to it on close, and a replaced element would lose that focus. */}
             {quebradas.has(foto.id) ? (
-              <span className="flex h-24 w-24 items-center justify-center rounded-10 border border-line bg-canvas p-2 text-center text-[12.5px] text-ink-3">
+              <button
+                type="button"
+                aria-disabled="true"
+                aria-label={`Foto ${indice + 1} do relato de ${data} indisponível`}
+                className="flex h-24 w-24 cursor-not-allowed items-center justify-center rounded-10 border border-line bg-canvas p-2 text-center text-[12.5px] text-ink-3"
+              >
                 Foto indisponível
-              </span>
+              </button>
             ) : (
               <button
                 type="button"
@@ -74,7 +81,8 @@ export function FotoGrade({
           // eslint-disable-next-line @next/next/no-img-element -- spec "Fotos de cidadãos": same-origin proxy, next/image forbidden
           <img
             src={rotaDaFoto(aberto.id)}
-            alt={aberta === undefined ? "" : alt(aberta)}
+            // Decorative on purpose: the dialog title already names the photo.
+            alt=""
             referrerPolicy="no-referrer"
             onError={() => marcarQuebrada(aberto.id)}
             className="mx-auto max-h-[70vh] w-auto max-w-full object-contain"

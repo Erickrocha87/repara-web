@@ -51,7 +51,9 @@ describe("ListaOcorrencias", () => {
     render(<ListaOcorrencias demandaId={7} pagina={{ itens: itens(100), total: 120 }} paginasVisiveis={10} />);
 
     expect(screen.queryByRole("link", { name: /Mostrar mais/ })).toBeNull();
-    expect(screen.getByRole("status").textContent).toBe("Mostrando as 100 ocorrências mais recentes de 120.");
+    expect(screen.getByText("Mostrando as 100 ocorrências mais recentes de 120.")).toBeTruthy();
+    // A static message, not a live region.
+    expect(screen.queryByRole("status")).toBeNull();
   });
 
   it("shows an empty state when there is nothing to list", () => {

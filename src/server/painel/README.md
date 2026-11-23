@@ -40,6 +40,8 @@ From the T9 security review (M1/M2). They bind the real `foto(imagemId)` and are
 7. **Upstream errors become `PainelFailure`** (401 `naoAutenticado`, 403 `acessoNegado`, 404 `naoEncontrado`, 429 `limiteExcedido`, others `servidor`/`servicoIndisponivel`/`semConexao`/`tempoEsgotado`), never the upstream message, URL or body.
 8. **Test: a foreign or unknown id.** With a fake `fetch`, an id the backend answers 404 or 403 for must reach the caller as 404 or 403 and never as bytes; the test also asserts method, URL, headers (bearer present, nothing forwarded) and `redirect: "error"`.
 
+9. **Occurrences page size (T10 review).** The detail page asks `ocorrencias(id, { pagina: 1, tamanho: 10 * N })` with `N` up to 10 (`?mais=N`), so `tamanho` reaches 100. Confirm the backend's page-size limit for the occurrences listing (B3); if it is smaller than 100, the adapter must fetch pages `1..k` sequentially (each of the allowed size) and join them in order, still returning one `PaginaOcorrencias` with the real `total`. Test it with a fake backend that caps the size.
+
 `/sessao/expirada` (same review): it does not clear the cookie when the browser marks the request `Sec-Fetch-Site: cross-site` or `same-site`; it answers 303 to `/demandas`.
 
 ## Configuration errors (AC-1)
