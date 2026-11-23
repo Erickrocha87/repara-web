@@ -32,9 +32,12 @@ afterEach(() => {
   Object.assign(process.env, ambienteAntes);
 });
 
+const chamar = (cabecalhos: Record<string, string> = {}) =>
+  GET(new Request(`${ORIGEM}/sessao/expirada`, { headers: cabecalhos }));
+
 describe("GET /sessao/expirada", () => {
   it("clears the __Host- cookie with its attributes and redirects (303) to /entrar?expirou=1", async () => {
-    const resposta = await GET();
+    const resposta = await chamar();
 
     expect(resposta.status).toBe(303);
     expect(resposta.headers.get("location")).toBe("/entrar?expirou=1");
@@ -48,17 +51,36 @@ describe("GET /sessao/expirada", () => {
   });
 
   it("is never cached, and is request-time (connection) so Next does not prerender it", async () => {
-    const resposta = await GET();
+    const resposta = await chamar();
 
     expect(resposta.headers.get("cache-control")).toBe("no-store");
     expect(mocks.connection).toHaveBeenCalledTimes(1);
   });
 
   it("does nothing else: no body", async () => {
-    const resposta = await GET();
+    const resposta = await chamar();
 
     expect(await resposta.text()).toBe("");
   });
+
+  it.each(["same-origin", "none"])("still ends the session for Sec-Fetch-Site: %s", async (valor) => {
+    const resposta = await chamar({ "sec-fetch-site": valor });
+
+    expect(resposta.headers.get("location")).toBe("/entrar?expirou=1");
+    expect(resposta.headers.get("set-cookie") ?? "").toMatch(/Max-Age=0/i);
+  });
+
+  it.each(["cross-site", "same-site"])(
+    "does NOT clear the cookie for Sec-Fetch-Site: %s (forced logout): 303 to /demandas",
+    async (valor) => {
+      const resposta = await chamar({ "sec-fetch-site": valor, "sec-fetch-mode": "navigate" });
+
+      expect(resposta.status).toBe(303);
+      expect(resposta.headers.get("location")).toBe("/demandas");
+      expect(resposta.headers.get("set-cookie")).toBeNull();
+      expect(resposta.headers.get("cache-control")).toBe("no-store");
+    },
+  );
 });
 
 describe("proxy.ts and /sessao/expirada", () => {

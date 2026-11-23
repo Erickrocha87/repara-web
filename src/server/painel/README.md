@@ -27,6 +27,21 @@ Every panel page, Server Action and Route Handler must call the session DAL itse
 
 `src/app/api/fotos/[id]/route.ts` (GET only) delegates to `servirFoto` in `fotos.ts`. The DAL (`executarComSessao`) runs first, then the id must match `ID_FOTO`, then `repositorio.foto(id)` is called with a 10 s limit; the answer is checked again (type allow-list, signature, size cap) because the repository is not trusted. Replies carry no body on failure (401, 403, 404, 429, 502). An HTTP adapter (T15) must build the backend path only by appending the validated id to its own fixed route and must enforce its own timeout (the port has no `AbortSignal`). The one Route Handler that does not call the DAL is `src/app/sessao/expirada/route.ts` (clears the caller's own cookie, no data); see its comment.
 
+## Requirements for the HTTP adapter (T15)
+
+From the T9 security review (M1/M2). They bind the real `foto(imagemId)` and are not met by the demo; each needs a test in T15.
+
+1. **Authorization is the backend's, per photo, with the manager's own token.** The adapter sends the session token of the caller. No service credential, and no pre-signed or storage URL fetched without that token (B4). A manager of one scope must not read a photo outside it just because the proxy is trusted.
+2. **Fixed path, fixed origin.** Build the URL as `<fixed origin from config> + <fixed route prefix> + encodeURIComponent(id)`. Never accept a URL, host or path from the repository result, from the id or from a redirect. `ID_FOTO` already limits the id; the encoding is a second layer.
+3. **`redirect: "error"`.** A redirect from the backend is a failure, never followed (it could send the bearer token to another host).
+4. **Forward nothing from the browser request.** No `Range`, `Host`, `Cookie`, `Authorization` or any other incoming header; the adapter builds its own headers (bearer, `Accept: image/jpeg, image/png`).
+5. **Time and size limits before buffering.** `AbortSignal.timeout(...)` on the fetch (the port has no signal, so the `Promise.race` in `fotos.ts` does not cancel the request), and a streaming byte cap (`MAX_BYTES_FOTO`) that aborts while reading the body, not after `arrayBuffer()`. Reject a declared `Content-Length` above the cap early, but do not trust it.
+6. **The upstream is not trusted.** Never pass its `Content-Type`, headers or body through: return only `{ bytes, contentType }` with `contentType` from the allow-list and bytes that match it (`servirFoto` checks again).
+7. **Upstream errors become `PainelFailure`** (401 `naoAutenticado`, 403 `acessoNegado`, 404 `naoEncontrado`, 429 `limiteExcedido`, others `servidor`/`servicoIndisponivel`/`semConexao`/`tempoEsgotado`), never the upstream message, URL or body.
+8. **Test: a foreign or unknown id.** With a fake `fetch`, an id the backend answers 404 or 403 for must reach the caller as 404 or 403 and never as bytes; the test also asserts method, URL, headers (bearer present, nothing forwarded) and `redirect: "error"`.
+
+`/sessao/expirada` (same review): it does not clear the cookie when the browser marks the request `Sec-Fetch-Site: cross-site` or `same-site`; it answers 303 to `/demandas`.
+
 ## Configuration errors (AC-1)
 
 `obterPainel()` rejects with `ConfigInvalidaError` (invalid environment, demo in production) or `AdaptadorIndisponivelError` (`api` mode before T15). The error page (T5/T7) calls `descreverErroDeConfiguracao(erro)` from `erro-configuracao.ts`, which returns a pt-BR title, message and variable names (never values), or `undefined` for any other error (rethrow it).

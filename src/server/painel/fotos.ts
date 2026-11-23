@@ -35,6 +35,8 @@ const TIPOS_PERMITIDOS: ReadonlySet<string> = new Set(["image/jpeg", "image/png"
 const CABECALHOS_BASE = {
   "Cache-Control": "private, no-store",
   "X-Content-Type-Options": "nosniff",
+  // The answer depends on the session cookie; a shared cache must never reuse it for another caller.
+  Vary: "Cookie",
 } as const;
 
 function vazia(status: number, extra: Record<string, string> = {}): Response {

@@ -54,6 +54,13 @@ describe("servirFoto: success", () => {
     expect(resposta.headers.get("cross-origin-resource-policy")).toBe("same-origin");
   });
 
+  it("varies on the cookie, on success and on failure", async () => {
+    expect((await pedir("11-1")).headers.get("vary")).toBe("Cookie");
+
+    mocks.foto.mockResolvedValue(falhou({ tipo: "servidor" }));
+    expect((await pedir("11-1")).headers.get("vary")).toBe("Cookie");
+  });
+
   it("serves a JPEG too", async () => {
     mocks.foto.mockResolvedValue(foto({ bytes: JPEG, contentType: "image/jpeg" }));
 
