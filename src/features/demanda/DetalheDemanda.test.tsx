@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   sessaoOuTela: vi.fn(),
   demanda: vi.fn(),
   ocorrencias: vi.fn(),
+  categorias: vi.fn(),
   notFound: vi.fn(),
 }));
 
@@ -17,6 +18,10 @@ vi.mock("@/features/shell/sessao-ou-tela", () => ({ sessaoOuTela: mocks.sessaoOu
 vi.mock("next/navigation", () => ({ notFound: mocks.notFound }));
 vi.mock("./situacao/actions", () => ({ alterarSituacao: vi.fn() }));
 vi.mock("./unir/actions", () => ({ unirDemandas: vi.fn(), buscarCandidatasUniao: vi.fn() }));
+vi.mock("./ocorrencia/actions", () => ({
+  separarOcorrencia: vi.fn(),
+  corrigirCategoriaOcorrencia: vi.fn(),
+}));
 
 const DETALHE: DemandaDetalhe = {
   id: 42,
@@ -53,7 +58,11 @@ function sessao() {
     sessao: {
       gestor: { nome: "G", papel: "SERVIDOR_PUBLICO" },
       modo: "demo",
-      repositorio: { demanda: mocks.demanda, ocorrencias: mocks.ocorrencias },
+      repositorio: {
+        demanda: mocks.demanda,
+        ocorrencias: mocks.ocorrencias,
+        categorias: mocks.categorias,
+      },
     },
   };
 }
@@ -68,6 +77,12 @@ beforeEach(() => {
   mocks.sessaoOuTela.mockReset().mockResolvedValue(sessao());
   mocks.demanda.mockReset().mockResolvedValue(ok(DETALHE));
   mocks.ocorrencias.mockReset().mockResolvedValue(ok(PAGINA));
+  mocks.categorias.mockReset().mockResolvedValue(
+    ok([
+      { id: 1, codigo: "BURACO", nome: "Buraco" },
+      { id: 2, codigo: "ESGOTO", nome: "Esgoto" },
+    ]),
+  );
   mocks.notFound.mockReset().mockImplementation(() => {
     throw new Error("NEXT_NOT_FOUND");
   });
@@ -165,8 +180,48 @@ describe("DetalheDemanda: success", () => {
     const unir = screen.getByRole("button", { name: "Unir" });
     expect(unir.getAttribute("aria-disabled")).toBe("true");
     expect(unir.getAttribute("aria-describedby")).toBe(aviso.id);
-    // T13 owns the other actions; they are not rendered yet.
-    expect(screen.queryByRole("button", { name: /Separar|Corrigir/ })).toBeNull();
+    // AC-20: the per-occurrence actions are disabled too, pointing at the same notice.
+    for (const botao of [
+      ...screen.getAllByRole("button", { name: "Separar em nova demanda" }),
+      ...screen.getAllByRole("button", { name: "Corrigir categoria" }),
+    ]) {
+      expect(botao.getAttribute("aria-disabled")).toBe("true");
+      expect(botao.getAttribute("aria-describedby")).toBe(aviso.id);
+    }
+  });
+
+  it("an open demanda with several occurrences offers both actions on every card", async () => {
+    await renderizar();
+
+    const separar = screen.getAllByRole("button", { name: "Separar em nova demanda" });
+    const corrigir = screen.getAllByRole("button", { name: "Corrigir categoria" });
+    expect(separar).toHaveLength(2);
+    expect(corrigir).toHaveLength(2);
+    for (const botao of [...separar, ...corrigir]) expect(botao.getAttribute("aria-disabled")).toBeNull();
+  });
+
+  it("a demanda with a single occurrence disables Separar with its own reason, not Corrigir", async () => {
+    mocks.demanda.mockResolvedValue(ok({ ...DETALHE, totalOcorrencias: 1 }));
+    mocks.ocorrencias.mockResolvedValue(ok({ itens: [ocorrencia(1)], total: 1 }));
+
+    await renderizar();
+
+    const separar = screen.getByRole("button", { name: "Separar em nova demanda" });
+    expect(separar.getAttribute("aria-disabled")).toBe("true");
+    expect(separar.getAttribute("aria-describedby")).toBe(screen.getByText("Única ocorrência da demanda.").id);
+    expect(screen.getByRole("button", { name: "Corrigir categoria" }).getAttribute("aria-disabled")).toBeNull();
+  });
+
+  it("when the categories cannot be listed the page still renders and Corrigir says it is unavailable", async () => {
+    mocks.categorias.mockResolvedValue(falhou({ tipo: "semConexao" }));
+
+    await renderizar();
+
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Buraco");
+    const corrigir = screen.getAllByRole("button", { name: "Corrigir categoria" })[0];
+    expect(corrigir.getAttribute("aria-disabled")).toBe("true");
+    expect(screen.getAllByText("Categorias indisponíveis no momento.")).toHaveLength(2);
+    expect(screen.getAllByRole("button", { name: "Separar em nova demanda" })[0].getAttribute("aria-disabled")).toBeNull();
   });
 });
 

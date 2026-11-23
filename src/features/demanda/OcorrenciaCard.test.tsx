@@ -62,6 +62,16 @@ describe("OcorrenciaCard", () => {
     expect(screen.queryByRole("img")).toBeNull();
   });
 
+  it("renders the actions slot inside the card, and nothing when there is none", () => {
+    const { rerender } = render(
+      <OcorrenciaCard ocorrencia={ocorrencia()} acoes={<button type="button">Ação</button>} />,
+    );
+    expect(screen.getByRole("article").contains(screen.getByRole("button", { name: "Ação" }))).toBe(true);
+
+    rerender(<OcorrenciaCard ocorrencia={ocorrencia()} />);
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
   it("says the date is unavailable for an invalid one instead of showing 'Invalid Date'", () => {
     render(<OcorrenciaCard ocorrencia={ocorrencia({ criadoEm: "lixo", imagens: [{ id: "1-1" }] })} />);
 

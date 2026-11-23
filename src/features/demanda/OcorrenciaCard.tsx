@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+
 import { formatarDataHora } from "@/lib/format/datas";
 import type { Ocorrencia } from "@/server/painel/dominio";
 import { Icon } from "@/ui/Icon";
@@ -24,7 +26,14 @@ export function rotuloOrigem(ocorrencia: Ocorrencia): string | undefined {
  * `Ocorrencia` carries it. The description is free text from a citizen and is rendered
  * as text only (React escapes it; no HTML).
  */
-export function OcorrenciaCard({ ocorrencia }: { ocorrencia: Ocorrencia }) {
+export function OcorrenciaCard({
+  ocorrencia,
+  acoes,
+}: {
+  ocorrencia: Ocorrencia;
+  /** Per-occurrence actions (T13: "Separar em nova demanda", "Corrigir categoria"). */
+  acoes?: ReactNode;
+}) {
   const data = formatarDataHora(ocorrencia.criadoEm);
   const origem = rotuloOrigem(ocorrencia);
   return (
@@ -56,6 +65,8 @@ export function OcorrenciaCard({ ocorrencia }: { ocorrencia: Ocorrencia }) {
         <span>A {Math.round(ocorrencia.distanciaMetros)} m do centro da demanda</span>
         {origem === undefined ? null : <span className="font-bold text-ink-2">{origem}</span>}
       </p>
+
+      {acoes}
     </article>
   );
 }

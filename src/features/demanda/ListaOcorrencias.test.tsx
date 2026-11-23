@@ -1,9 +1,14 @@
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { Ocorrencia } from "@/server/painel/dominio";
 
 import { ListaOcorrencias } from "./ListaOcorrencias";
+
+vi.mock("./ocorrencia/actions", () => ({
+  separarOcorrencia: vi.fn(),
+  corrigirCategoriaOcorrencia: vi.fn(),
+}));
 
 function ocorrencia(id: number): Ocorrencia {
   return {
@@ -54,6 +59,18 @@ describe("ListaOcorrencias", () => {
     expect(screen.getByText("Mostrando as 100 ocorrências mais recentes de 120.")).toBeTruthy();
     // A static message, not a live region.
     expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("shows no per-occurrence action without the actions context", () => {
+    render(<ListaOcorrencias demandaId={7} pagina={{ itens: itens(2), total: 2 }} paginasVisiveis={1} />);
+
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("shows no notice before any action succeeded", () => {
+    render(<ListaOcorrencias demandaId={7} pagina={{ itens: itens(2), total: 2 }} paginasVisiveis={1} />);
+
+    expect(screen.queryByRole("group", { name: "Aviso" })).toBeNull();
   });
 
   it("shows an empty state when there is nothing to list", () => {

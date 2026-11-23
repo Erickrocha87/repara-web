@@ -30,7 +30,8 @@ import { UnirDemandas } from "./unir/UnirDemandas";
  * Actions: `demanda.versao` (optimistic-concurrency token) and `transicoesPermitidas` are
  * passed as props to the action components, never rendered as text; each action sends
  * `versao` back and the server compares it. T11 ("Alterar situação") is mounted in the
- * header's `acoes` slot, with T12 ("Unir"); T13 (Separar, Corrigir categoria) is not yet.
+ * header's `acoes` slot, with T12 ("Unir"); T13 (Separar, Corrigir categoria) acts per
+ * occurrence, inside each card of the list.
  */
 export async function DetalheDemanda({
   params,
@@ -70,6 +71,9 @@ export async function DetalheDemanda({
     pagina: 1,
     tamanho: TAMANHO_PAGINA_OCORRENCIAS * paginasVisiveis,
   });
+  // The category list serves "Corrigir categoria" only. A failure does not break the page: the
+  // list is empty and that action says it is unavailable (the server re-validates the category).
+  const categorias = await repositorio.categorias();
   // Read after the awaits above (request-time work), so it is allowed under `cacheComponents`.
   const agora = new Date();
 
@@ -106,6 +110,14 @@ export async function DetalheDemanda({
             demandaId={id}
             pagina={ocorrencias.valor}
             paginasVisiveis={paginasVisiveis}
+            acoes={{
+              versao: demanda.valor.versao,
+              encerrada: estaEncerrada(demanda.valor),
+              totalOcorrencias: demanda.valor.totalOcorrencias,
+              categoriaAtualId: demanda.valor.categoria.id,
+              categorias: categorias.ok ? categorias.valor : [],
+              descritoPor: ID_AVISO_ENCERRADA,
+            }}
           />
         ) : (
           <ErroDaDemanda
