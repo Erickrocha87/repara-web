@@ -1,0 +1,167 @@
+// @vitest-environment node
+import { describe, expect, it } from "vitest";
+
+import {
+  ConfigInvalidaError,
+  lerConfig,
+  NOME_ORGAO_PADRAO,
+  obterConfig,
+  type Ambiente,
+} from "./config";
+
+const SEGREDO_OK = Buffer.alloc(32, 7).toString("base64");
+
+function ambiente(extra: Ambiente = {}): Ambiente {
+  return {
+    REPARA_API_BASE_URL: "https://api.exemplo.test",
+    PAINEL_SESSION_SECRET: SEGREDO_OK,
+    ...extra,
+  };
+}
+
+function variaveisComErro(env: Ambiente, nodeEnv = "development"): string[] {
+  const r = lerConfig(env, nodeEnv);
+  return r.ok ? [] : r.erros.map((e) => e.variavel);
+}
+
+describe("lerConfig", () => {
+  it("aceita api com valores validos e usa os padroes", () => {
+    const r = lerConfig(ambiente(), "production");
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.config.modo).toBe("api");
+      expect(r.config.apiBaseUrl).toBe("https://api.exemplo.test");
+      expect(r.config.chaveSessao).toHaveLength(32);
+      expect(r.config.nomeOrgao).toBe(NOME_ORGAO_PADRAO);
+    }
+  });
+
+  it("trata variavel vazia como ausente e le o nome do orgao", () => {
+    const r = lerConfig(ambiente({ PAINEL_MODO: "", PAINEL_NOME_ORGAO: "Prefeitura X" }), "production");
+    expect(r.ok && r.config.modo).toBe("api");
+    expect(r.ok && r.config.nomeOrgao).toBe("Prefeitura X");
+  });
+
+  it("remove a barra final da base", () => {
+    const r = lerConfig(ambiente({ REPARA_API_BASE_URL: "https://api.exemplo.test/" }), "production");
+    expect(r.ok && r.config.apiBaseUrl).toBe("https://api.exemplo.test");
+  });
+
+  describe("PAINEL_MODO", () => {
+    it.each(["API", "mock", "demo ", "1"])("recusa %j", (modo) => {
+      expect(variaveisComErro(ambiente({ PAINEL_MODO: modo }))).toEqual(["PAINEL_MODO"]);
+    });
+
+    it("demo em desenvolvimento nao exige base e nao a devolve", () => {
+      const r = lerConfig({ PAINEL_MODO: "demo", PAINEL_SESSION_SECRET: SEGREDO_OK }, "development");
+      expect(r.ok).toBe(true);
+      expect(r.ok && r.config.apiBaseUrl).toBeUndefined();
+    });
+
+    it("demo em producao e erro de configuracao (AC-2)", () => {
+      expect(
+        variaveisComErro({ PAINEL_MODO: "demo", PAINEL_SESSION_SECRET: SEGREDO_OK }, "production"),
+      ).toEqual(["PAINEL_MODO"]);
+    });
+  });
+
+  describe("REPARA_API_BASE_URL", () => {
+    it("e obrigatoria em api", () => {
+      expect(variaveisComErro({ PAINEL_SESSION_SECRET: SEGREDO_OK })).toEqual(["REPARA_API_BASE_URL"]);
+    });
+
+    it.each([
+      "nao e url",
+      "ftp://api.exemplo.test",
+      "https://user:pass@api.exemplo.test",
+      "https://api.exemplo.test?x=1",
+      "https://api.exemplo.test?",
+      "https://api.exemplo.test/#frag",
+      "http://api.exemplo.test",
+    ])("recusa %j", (url) => {
+      expect(variaveisComErro(ambiente({ REPARA_API_BASE_URL: url }))).toEqual(["REPARA_API_BASE_URL"]);
+    });
+
+    it.each(["http://localhost:8090", "http://127.0.0.1:8090"])(
+      "aceita %s fora de producao",
+      (url) => {
+        expect(variaveisComErro(ambiente({ REPARA_API_BASE_URL: url }), "development")).toEqual([]);
+      },
+    );
+
+    it("recusa http ate para localhost em producao", () => {
+      expect(
+        variaveisComErro(ambiente({ REPARA_API_BASE_URL: "http://localhost:8090" }), "production"),
+      ).toEqual(["REPARA_API_BASE_URL"]);
+    });
+  });
+
+  describe("PAINEL_SESSION_SECRET", () => {
+    it("e obrigatorio", () => {
+      expect(variaveisComErro({ REPARA_API_BASE_URL: "https://a.test" })).toEqual(["PAINEL_SESSION_SECRET"]);
+    });
+
+    it("recusa 31 bytes e aceita 32", () => {
+      expect(
+        variaveisComErro(ambiente({ PAINEL_SESSION_SECRET: Buffer.alloc(31, 1).toString("base64") })),
+      ).toEqual(["PAINEL_SESSION_SECRET"]);
+      expect(
+        variaveisComErro(ambiente({ PAINEL_SESSION_SECRET: Buffer.alloc(32, 1).toString("base64") })),
+      ).toEqual([]);
+    });
+
+    it("recusa texto fora de base64", () => {
+      expect(variaveisComErro(ambiente({ PAINEL_SESSION_SECRET: "isto nao é base64!!".repeat(5) }))).toEqual([
+        "PAINEL_SESSION_SECRET",
+      ]);
+    });
+  });
+
+  it("recusa variaveis com prefixo NEXT_PUBLIC_", () => {
+    expect(variaveisComErro(ambiente({ NEXT_PUBLIC_PAINEL_SESSION_SECRET: "x" }))).toEqual([
+      "NEXT_PUBLIC_PAINEL_SESSION_SECRET",
+    ]);
+  });
+
+  it("acumula erros e nunca inclui valores nas mensagens", () => {
+    const valorSentinela = "VALOR-SENTINELA-SECRETO";
+    const r = lerConfig(
+      {
+        PAINEL_MODO: valorSentinela,
+        REPARA_API_BASE_URL: `http://${valorSentinela}.test`,
+        PAINEL_SESSION_SECRET: valorSentinela,
+      },
+      "production",
+    );
+    expect(r.ok).toBe(false);
+    if (!r.ok) {
+      expect(r.erros.map((e) => e.variavel)).toEqual(["PAINEL_MODO", "REPARA_API_BASE_URL", "PAINEL_SESSION_SECRET"]);
+      expect(JSON.stringify(r.erros)).not.toContain(valorSentinela);
+    }
+  });
+});
+
+describe("obterConfig", () => {
+  it("lanca ConfigInvalidaError que cita so os nomes", () => {
+    const antes = { ...process.env };
+    try {
+      delete process.env.REPARA_API_BASE_URL;
+      process.env.PAINEL_SESSION_SECRET = "curto-SENTINELA";
+      delete process.env.PAINEL_MODO;
+      let erro: unknown;
+      try {
+        obterConfig();
+      } catch (e) {
+        erro = e;
+      }
+      expect(erro).toBeInstanceOf(ConfigInvalidaError);
+      const mensagem = (erro as ConfigInvalidaError).message;
+      expect(mensagem).toContain("REPARA_API_BASE_URL");
+      expect(mensagem).toContain("PAINEL_SESSION_SECRET");
+      expect(mensagem).not.toContain("SENTINELA");
+    } finally {
+      for (const k of Object.keys(process.env)) delete process.env[k];
+      Object.assign(process.env, antes);
+    }
+  });
+});

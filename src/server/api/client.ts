@@ -1,0 +1,236 @@
+import "server-only";
+
+import { lerEnvelope, mapearErro } from "./erros";
+import { falhou, ok, type PainelFailure, type Resultado } from "./falhas";
+
+/**
+ * Server-side HTTP client for the Repara backend (spec ADR-W1, AC-5).
+ * `fetch` is injected so tests never touch the network. Mutations are never
+ * retried here. Only routes documented in the backend contract may be passed
+ * in `caminho`; this module does not know any route.
+ */
+
+export const TIMEOUT_LEITURA_MS = 15_000;
+export const TIMEOUT_MUTACAO_MS = 30_000;
+/** Largest response body read (1 MiB); above it the response is invalid. */
+export const LIMITE_CORPO_BYTES = 1_048_576;
+export const ROTA_NAO_REGISTRADA = "(sem rota registrada)";
+
+export type Metodo = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+
+export type EventoDeLog = {
+  metodo: Metodo;
+  /** Route template from `rotaLog` (never a raw path with ids or codes). */
+  rota: string;
+  status?: number;
+  internalCode?: string;
+  duracaoMs: number;
+};
+
+export type OpcoesDoCliente = {
+  /** Validated base URL (see `config.ts`), without trailing slash. */
+  baseUrl: string;
+  fetch: typeof fetch;
+  /** Receives route, status, internalCode and duration only (spec "Logs"). */
+  registrar?: (evento: EventoDeLog) => void;
+  /** Monotonic clock in ms, injectable for tests. */
+  agora?: () => number;
+};
+
+export type ValorDeConsulta = string | number | boolean;
+
+type Base = {
+  metodo: Metodo;
+  /**
+   * Absolute path starting with a single `/`, only `[A-Za-z0-9/_\-.]`, no `.`
+   * or `..` segments. Callers must pass already validated ids.
+   */
+  caminho: string;
+  /** Route template for logs, e.g. `/demandas/:id`. Never put ids in it. */
+  rotaLog?: string;
+  consulta?: Readonly<Record<string, ValorDeConsulta | readonly ValorDeConsulta[] | undefined>>;
+  /** JSON body. */
+  corpo?: unknown;
+  /** Backend bearer token, sent only from the server. */
+  token?: string;
+};
+
+export type RequisicaoSemLeitura = Base & { ler?: undefined };
+export type RequisicaoComLeitura<T> = Base & {
+  /** Validates the success JSON. Return `undefined` (or throw) when invalid. */
+  ler: (json: unknown) => T | undefined;
+};
+
+export type ClienteBackend = {
+  requisitar(requisicao: RequisicaoSemLeitura): Promise<Resultado<undefined>>;
+  requisitar<T>(requisicao: RequisicaoComLeitura<T>): Promise<Resultado<T>>;
+};
+
+const CARACTERES_DO_CAMINHO = /^\/[A-Za-z0-9/_\-.]*$/;
+
+function caminhoSeguro(caminho: string): boolean {
+  if (caminho.startsWith("//") || !CARACTERES_DO_CAMINHO.test(caminho)) {
+    return false;
+  }
+  return !caminho.split("/").some((s) => s === "." || s === "..");
+}
+
+/** Reads the body as text; `null` when it exceeds `LIMITE_CORPO_BYTES`. */
+async function lerCorpoLimitado(resposta: Response): Promise<string | null> {
+  if (resposta.body === null) return "";
+  const leitor = resposta.body.getReader();
+  const decodificador = new TextDecoder();
+  let total = 0;
+  let texto = "";
+  for (;;) {
+    const { done, value } = await leitor.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > LIMITE_CORPO_BYTES) {
+      await leitor.cancel().catch(() => undefined);
+      return null;
+    }
+    texto += decodificador.decode(value, { stream: true });
+  }
+  return texto + decodificador.decode();
+}
+
+function montarUrl(
+  baseUrl: string,
+  caminho: string,
+  consulta: Base["consulta"],
+): string {
+  const params = new URLSearchParams();
+  for (const [chave, valor] of Object.entries(consulta ?? {})) {
+    if (valor === undefined) continue;
+    const valores = Array.isArray(valor) ? valor : [valor];
+    for (const item of valores) params.append(chave, String(item));
+  }
+  const texto = params.toString();
+  return `${baseUrl.replace(/\/+$/, "")}${caminho}${texto === "" ? "" : `?${texto}`}`;
+}
+
+function ehTimeout(erro: unknown): boolean {
+  return erro instanceof DOMException && erro.name === "TimeoutError";
+}
+
+export function criarClienteBackend(opcoes: OpcoesDoCliente): ClienteBackend {
+  const agora = opcoes.agora ?? (() => Date.now());
+
+  function requisitar(
+    requisicao: RequisicaoSemLeitura,
+  ): Promise<Resultado<undefined>>;
+  function requisitar<T>(
+    requisicao: RequisicaoComLeitura<T>,
+  ): Promise<Resultado<T>>;
+  async function requisitar(
+    requisicao: RequisicaoSemLeitura | RequisicaoComLeitura<unknown>,
+  ): Promise<Resultado<unknown>> {
+    const inicio = agora();
+    const registrar = (
+      parcial: Pick<EventoDeLog, "status" | "internalCode">,
+    ): void => {
+      try {
+        opcoes.registrar?.({
+          metodo: requisicao.metodo,
+          rota: requisicao.rotaLog ?? ROTA_NAO_REGISTRADA,
+          duracaoMs: agora() - inicio,
+          ...parcial,
+        });
+      } catch {
+        // Logging must never break the client, which never throws.
+      }
+    };
+    const terminar = (
+      falha: PainelFailure,
+      parcial: Pick<EventoDeLog, "status" | "internalCode"> = {},
+    ): Resultado<never> => {
+      registrar(parcial);
+      return falhou(falha);
+    };
+
+    if (!caminhoSeguro(requisicao.caminho)) {
+      // Programming error, never user input: do not echo the path.
+      return terminar({ tipo: "desconhecida" });
+    }
+
+    const ehLeitura = requisicao.metodo === "GET";
+    const cabecalhos: Record<string, string> = { Accept: "application/json" };
+    if (requisicao.corpo !== undefined) {
+      cabecalhos["Content-Type"] = "application/json";
+    }
+    if (requisicao.token !== undefined) {
+      cabecalhos.Authorization = `Bearer ${requisicao.token}`;
+    }
+
+    let texto: string | null;
+    let status: number;
+    let retryAfter: string | null;
+    try {
+      const resposta = await opcoes.fetch(
+        montarUrl(opcoes.baseUrl, requisicao.caminho, requisicao.consulta),
+        {
+          method: requisicao.metodo,
+          headers: cabecalhos,
+          body:
+            requisicao.corpo === undefined
+              ? undefined
+              : JSON.stringify(requisicao.corpo),
+          cache: "no-store",
+          // A redirect would forward the bearer token to another host.
+          redirect: "error",
+          signal: AbortSignal.timeout(
+            ehLeitura ? TIMEOUT_LEITURA_MS : TIMEOUT_MUTACAO_MS,
+          ),
+        },
+      );
+      status = resposta.status;
+      retryAfter = resposta.headers.get("Retry-After");
+      texto = await lerCorpoLimitado(resposta);
+    } catch (erro) {
+      return terminar({ tipo: ehTimeout(erro) ? "tempoEsgotado" : "semConexao" });
+    }
+
+    if (texto === null) return terminar({ tipo: "respostaInvalida" }, { status });
+
+    let json: unknown;
+    let jsonValido = false;
+    if (texto !== "") {
+      try {
+        json = JSON.parse(texto);
+        jsonValido = true;
+      } catch {
+        jsonValido = false;
+      }
+    }
+
+    if (status < 200 || status > 299) {
+      const envelope = jsonValido ? lerEnvelope(json) : null;
+      return terminar(mapearErro(status, envelope, retryAfter), {
+        status,
+        ...(envelope?.internalCode === undefined
+          ? {}
+          : { internalCode: envelope.internalCode }),
+      });
+    }
+
+    if (requisicao.ler === undefined) {
+      registrar({ status });
+      return ok(undefined);
+    }
+    if (!jsonValido) return terminar({ tipo: "respostaInvalida" }, { status });
+    let valor: unknown;
+    try {
+      valor = requisicao.ler(json);
+    } catch {
+      valor = undefined;
+    }
+    if (valor === undefined) {
+      return terminar({ tipo: "respostaInvalida" }, { status });
+    }
+    registrar({ status });
+    return ok(valor);
+  }
+
+  return { requisitar };
+}
