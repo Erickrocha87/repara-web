@@ -7,6 +7,12 @@ O dono se ausentou e pediu: decidir pelo que for recomendado, sem pedir autoriza
 - Nada de `git push`, deploy ou ação externa.
 - T15 (adaptadores HTTP reais) não foi feito: o backend não tem as rotas (B1 a B14). Nada foi inventado como contrato.
 
+## Respostas do dono (2026-11-23)
+- Sem E2E: a T16 (Playwright, D3) está cancelada, não só pendente.
+- As duas supressões de lint `no-img-element` (decisão 17) ficam: aprovadas.
+- Decisões 7 e 10 (limite de tentativas de login e revogação no logout) viraram o spec `../repara/docs/specs/2026-11-23-backend-login-servidor-limite-e-revogacao.md` (status draft, aguarda aprovação; precisa de migration e rota pública nova no backend).
+- Decisão 13 (fallback de busca por texto) e decisão 20 (união compara só a versão da demanda atual): explicadas ao dono, mantidas.
+
 ## Decisões
 | # | Decisão | Motivo | Como reverter |
 |---|---|---|---|
