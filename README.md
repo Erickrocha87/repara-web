@@ -1,36 +1,51 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# repara-web
 
-## Getting Started
+Manager panel ("painel do servidor") of Repara, the urban-problem reporting service. Municipal staff work one queue of demandas, read the occurrences and photos, change a demanda's status with the official protocol, merge or split demandas, fix a category and decide the occurrences the system could not group (review). UI copy is pt-BR; code and docs are English.
 
-First, run the development server:
+This repository is only the panel (Next.js 16, React 19, TypeScript, Tailwind 4, npm). The citizen app is `../repara` (Flutter) and the backend is a separate Spring project. The browser never calls the backend: Next's server does (ADR-001).
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
+**Current state.** The backend has no staff login and no panel routes yet, so the only mode that runs today is **demo**, which uses fictional data kept in memory. The demo is refused when `NODE_ENV=production`. The real adapters (task T15) wait for the backend. Nothing here has run against real data.
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Run it in demo mode
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+1. Install: `npm ci`.
+2. Copy `.env.example` to `.env.local` and fill the variables (names only are listed in `.env.example`):
+   - `PAINEL_MODO=demo`
+   - `PAINEL_SESSION_SECRET`: a base64 secret of at least 32 bytes, for example the output of `openssl rand -base64 32`. Do not commit it.
+   - `REPARA_API_BASE_URL`: not needed in demo mode.
+   - `PAINEL_NOME_ORGAO`: optional agency name.
+3. Start: `npm run dev`, then open <http://localhost:3000> (use `localhost`: the session cookie is `__Host-` and `Secure`, which browsers accept on `localhost` but not on another plain-http host).
+4. Sign in with the documented demo credentials, shown on the login screen in demo mode: e-mail `gestor@demo.invalid`, password `senha-de-demonstracao` (fictional, defined in `src/server/demo/fixtures.ts`).
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+Demo state lives in the memory of the server process: a restart (or a second instance) starts again from the fixtures and ends every session.
 
-## Learn More
+All variables are server-only and must not use the `NEXT_PUBLIC_` prefix (that is a configuration error). An invalid configuration shows an error screen that names the variables, never their values.
 
-To learn more about Next.js, take a look at the following resources:
+## Tests and quality gates
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+| What | Command |
+|---|---|
+| Lint | `npm run lint` |
+| Typecheck | `npm run typecheck` (`npx next typegen && npx tsc --noEmit`) |
+| Tests (Vitest 4, Testing Library, jsdom; no network) | `npm test` |
+| Build | `npm run build` |
+| All gates (commands live in `.harness/quality.conf`, logs in `.harness/logs/`) | `bash .claude/harness/quality.sh` |
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+There is no formatter configured. There are no end-to-end tests yet.
 
-## Deploy on Vercel
+## Where things are
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+- `src/app/`: thin routes (`/entrar`, `/demandas`, `/demandas/[id]`, `/revisao`, `/revisao/[ocorrenciaId]`, `/api/fotos/[id]`, `/sessao/expirada`).
+- `src/features/<screen>/`: components, Server Actions, validation and tests per screen.
+- `src/server/`: server-only code: configuration, backend client, sealed session and data access layer, ports and the isolated demo implementation.
+- `src/ui/`, `src/lib/format/`: design system and formatting helpers.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## Documentation
+
+- `AGENTS.md`, `CLAUDE.md`: rules for agents working in this repository.
+- `docs/PROJECT_CONTEXT.md`: current state, architecture map, commands, risks and unknowns.
+- `docs/DECISIONS.md`: architecture decisions (ADR-001 to ADR-009).
+- `docs/API_CONTRACT.md`: the backend contract the panel needs. Every panel route is still a proposal.
+- `docs/RELATORIO_DECISOES.md`: decisions taken in the autonomous sessions, with the reason and how to revert each (pt-BR).
+- `src/server/session/README.md`: session, cookie and deploy notes. `src/server/painel/README.md`: ports, demo isolation, photo proxy and the requirements for the future HTTP adapter.
+- Spec: `../repara/docs/specs/2026-11-22-painel-gestor-web.md` (in the mobile repository).

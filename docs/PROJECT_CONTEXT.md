@@ -7,9 +7,20 @@ packs: [stack-nextjs]
 # Project context
 
 ## Summary
-Repara manager panel ("painel do servidor"): a desktop web app where municipal staff work a single queue of demandas, see occurrences with photos, change status with the official protocol, and fix groupings (merge, split, change category, review `EM_REVISAO`). This repository holds only the panel. The citizen mobile app is in `../repara` (Flutter); the backend is a separate Spring app (`C:\repara\backend\repara-backend`). The backend has no staff login and no panel routes yet, so nothing here runs against real data (NOT RUN). Done so far: T0 (foundation: design tokens, Figtree, pt-BR layout, security headers, placeholder `/demandas`) and T1 (test runner). No panel features exist yet.
+Repara manager panel ("painel do servidor"): a desktop web app where municipal staff work a single queue of demandas, see occurrences with photos, change status with the official protocol, and fix groupings (merge, split, change category, review `EM_REVISAO`). This repository holds only the panel. The citizen mobile app is in `../repara` (Flutter); the backend is a separate Spring app (`C:\repara\backend\repara-backend`). The backend has no staff login and no panel routes yet (gaps B1 to B14), so the panel runs only in demo mode against isolated fixtures and nothing here has run against real data (NOT RUN). In production the demo is refused, so there is no production-capable mode until the HTTP adapters (T15) exist.
 
-Spec (approved by the owner on 2026-11-22, P0 and D1 approved too): `../repara/docs/specs/2026-11-22-painel-gestor-web.md`. UI copy is pt-BR; code and docs are English.
+Spec (approved by the owner on 2026-11-22; P0 and D1 approved too): `../repara/docs/specs/2026-11-22-painel-gestor-web.md`. UI copy is pt-BR; code and docs are English.
+
+## Task status (spec tasks)
+| Task | State |
+|---|---|
+| T0 foundation, T1 test runner, T2 server config and API client, T3 design system | done |
+| T4 domain, ports, demo repository, T5 sealed session and DAL, T6 login screen, T7 shell | done |
+| T8 queue, T9 photo proxy, T10 demanda detail | done |
+| T11 change status, T12 merge, T13 split and change category, T14 review | done (T14 review fixes applied) |
+| T17 docs (README, this file, ADRs, contract) | done |
+| T15 HTTP adapters | pending, BLOCKED by backend B1 to B14 (no routes, no published contract) |
+| T16 Playwright E2E | not started, needs the owner's approval of the dependency D3 (`@playwright/test`) |
 
 ## Areas
 | Area | Path | Stack (version) | Build / package tool | Pack |
@@ -17,38 +28,59 @@ Spec (approved by the owner on 2026-11-22, P0 and D1 approved too): `../repara/d
 | web | `.` | Next 16.4.6, React 19.3.0, TypeScript ^5, Tailwind 4.3.3 (`package.json`) | npm (`package-lock.json`) | stack-nextjs |
 
 ## Architecture
-- App Router, code under `src/app/` (`layout.tsx`, `page.tsx`, `globals.css`); alias `@/*` (`tsconfig.json`). Turbopack with `@tailwindcss/turbopack` (`next.config.ts`); `cacheComponents: true` and `partialPrefetching: true` are on, so rendering and caching follow the Cache Components rules.
-- Planned (spec, not implemented): server-only backend client, sealed httpOnly session cookie, repository interfaces with an isolated demo implementation, panel shell, queue, demanda detail, status change, merge, split, review.
-- Next ships version-matched docs in `node_modules/next/dist/docs/`; read them before writing Next code (`AGENTS.md`).
+- App Router, alias `@/*` (`tsconfig.json`). Turbopack with `@tailwindcss/turbopack` (`next.config.ts`); `cacheComponents: true` and `partialPrefetching: true` are on, so rendering and caching follow the Cache Components rules (ADR-009). Security headers `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff` on every path. Next ships version-matched docs in `node_modules/next/dist/docs/`; read them before writing Next code (`AGENTS.md`).
+- Routes (`src/app/`): `/` (redirects to the queue), `/entrar` (public login), `(painel)/demandas` (queue), `(painel)/demandas/[id]` (detail), `(painel)/revisao` and `(painel)/revisao/[ocorrenciaId]` (review), `api/fotos/[id]` (photo proxy, GET), `sessao/expirada` (clears the caller's cookie on a backend 401). Routes are thin: they mount a feature component.
+- `src/features/<screen>/` (components, Server Actions, validation, tests): `entrar` (login form and action), `shell` (sidebar, menu with counters, gestor badge, sign-out, demo banner, session and configuration failure screens, `sessaoOuTela`), `demandas` (queue: tabs, filters, search by text or tracking code, pagination), `demanda` (detail; sub-folders `situacao`, `unir`, `ocorrencia` for the mutations), `revisao` (review queue, candidates, decision, notices).
+- `src/server/` (all `server-only`): `config.ts` (environment validation, names only in errors), `api/` (backend client, error envelope parsing, `PainelFailure` and pt-BR messages), `session/` (AES-256-GCM seal, cookie, DAL; see its `README.md`), `painel/` (ports `portas.ts`, domain `dominio.ts`, selection point `repositorio.ts`, photo proxy `fotos.ts`, configuration error text; see its `README.md` including the T15 adapter requirements), `demo/` (fixtures and the in-memory demo repository, imported only by `repositorio.ts`).
+- `src/ui/` (design system: Button, Dialog, Field, Table, Tabs, Toast, StatusPill, CategoriaBadge, States, ...), `src/lib/format/` (dates, days open, tracking code `RPR-XXXX-XXXX`), `src/proxy.ts` (optimistic redirect only; never the security boundary).
+- Decisions: `docs/DECISIONS.md` (ADR-001 to ADR-009). Autonomous-session decisions with reasons and how to revert: `docs/RELATORIO_DECISOES.md`.
 
 ## Conventions to preserve
-- pt-BR UI strings; no secrets in `NEXT_PUBLIC_*`; browser never calls the backend.
-- Demo data must never be shown as real (spec W3).
+- pt-BR UI strings; code, identifiers and docs in English (domain words keep Portuguese names).
+- No secrets in `NEXT_PUBLIC_*`; the browser never calls the backend (ADR-001).
+- Demo data must never be shown as real: demo is refused in production, isolated behind one import point, and always bannered (ADR-006).
+- Every page, Server Action and Route Handler calls the session DAL itself; layout and `proxy.ts` are not boundaries (ADR-005).
+- Mutations: DAL, own validation, fresh read, then the port; the backend is the authority on concurrency (ADR-008).
+- Messages for failures are app-owned pt-BR text chosen by failure type, never the server's text, URL, body or token (ADR-004).
+- Focused notice groups are named by their message (`aria-labelledby`), not by a bare label, and are not also live regions (one announcement).
+- Tests mirror the code next to it (`*.test.ts(x)`); assert by role, label or text content (`jest-dom` is not installed).
 
 ## Commands
 | Area | Purpose | Command | Defined in |
 |---|---|---|---|
 | web | install | `npm ci` | `package-lock.json` |
-| web | run | `npm run dev` | `package.json` |
+| web | run (demo) | `npm run dev` with `PAINEL_MODO=demo` (see `README.md`) | `package.json` |
 | web | lint | `npm run lint` | `.harness/quality.conf` |
-| web | typecheck | `npx next typegen && npx tsc --noEmit` | `.harness/quality.conf` |
+| web | typecheck | `npx next typegen && npx tsc --noEmit` (also `npm run typecheck`) | `.harness/quality.conf` |
 | web | test | `npm test` | `.harness/quality.conf` |
 | web | build | `npm run build` | `.harness/quality.conf` |
 | repo | gates | `bash .claude/harness/quality.sh` | `.claude/harness/` |
 
+There is no `format` gate (no formatter configured).
+
 ## Testing
-Vitest 4 + Testing Library with jsdom (`vitest.config.ts`, `vitest.setup.ts`; tests are `src/**/*.test.{ts,tsx}`, run with `npm test`). Dependencies approved as D1 by the owner on 2026-11-22. `vitest` is pinned to major 4 because vitest 5 requires `@types/node` 22 or newer and the project has 20; `jest-dom` is not installed (assert on `textContent`/roles). One smoke test exists (`src/app/(painel)/demandas/page.test.tsx`).
+Vitest 4 + Testing Library with jsdom (`vitest.config.ts`, `vitest.setup.ts`; tests are `src/**/*.test.{ts,tsx}`, run with `npm test`). Dependencies approved as D1 by the owner on 2026-11-22. `vitest` is pinned to major 4 because vitest 5 requires `@types/node` 22 or newer and the project has 20; `jest-dom` is not installed. `vitest.setup.ts` polyfills `CSS.escape` (jsdom lacks it). Tests use an injected `fetch` and mocked server modules, no MSW (A16), and make no network request. Last full run on 2026-11-23: 67 test files, 1244 tests, all passing; lint, typecheck and build pass (see Risks for the lint warning). Not covered: a real browser (no E2E; T16 is pending), a screen reader, the `__Host-` cookie in Safari or on a non-localhost http host, the real backend.
 
 ## Environments and configuration
-None yet. Planned in T0/T2: server-only variables for the backend base URL and the session secret (names in `.env.example`, never values).
+Server-only variables, names in `.env.example` (never values); a variable with the `NEXT_PUBLIC_` prefix and a panel name is a configuration error.
+- `PAINEL_MODO`: `api` (default) or `demo`. `demo` is refused when `NODE_ENV=production`.
+- `REPARA_API_BASE_URL`: backend base URL, required in `api` mode; `https`, or `http` only for `localhost`/`127.0.0.1` outside production; no userinfo, query or fragment.
+- `PAINEL_SESSION_SECRET`: base64, at least 32 bytes after decoding, seals the session cookie. Changing it ends every session.
+- `PAINEL_NOME_ORGAO`: optional agency name shown in the panel (default "Painel da prefeitura").
+An invalid configuration renders a pt-BR error screen that names the variables, never their values (AC-1). `api` mode has no adapter yet and answers `AdaptadorIndisponivelError`.
 
 ## Risks and known issues
-- Gates pass (lint, typecheck, build) on the bare scaffold as of 2026-11-22. No `format` gate (no formatter configured).
-- The backend lacks every route the panel needs (spec section "Gaps", B1 to B14). Real adapters (T15) wait for them.
+- Nothing runs against real data: every backend route is a proposal (`docs/API_CONTRACT.md`). T15 waits for B1 to B14 and for the contract to be published in the backend's `API_CONTRACT.md`.
+- The mutations' concurrency and ownership checks in the app are UX only; they depend on the backend rules recorded as requirements 10 to 15 for the T15 adapter (`src/server/painel/README.md`).
+- Session: logout revocation is best effort (stateless seal), no key rotation, no BFF login rate limit (backend lockout B1 is required), `X-Forwarded-Host` must reach Next behind a proxy, `next dev` must never be exposed (`src/server/session/README.md`). Not verified in a real browser.
+- Photos: the proxy protects the app side only; per-photo authorization is the backend's (B4). Two `eslint-disable-next-line @next/next/no-img-element` in `FotoGrade.tsx` await the owner's confirmation (ADR-007).
+- Demo state is in the memory of one process and is lost on restart (ADR-006).
+- Lint reports one warning, existing before T17: `src/features/demanda/unir/navegar.ts` uses `window.location.assign()` to go to `/entrar?expirou=1` (chosen so no `redirect()` is thrown inside the dialog's `try`; report decision 20).
+- Known UX limits recorded in the decision report: queue page changes are not announced by a live region (decision 14), merge and split text about what happens to the absorbed demanda's protocol and status is UNKNOWN (Q3), correcting the only occurrence of a demanda empties it (decision 21), the occurrence ownership check scans the demanda's occurrences up to 2000 (decision 22).
 - `repara-web` has its own git repository (created by `create-next-app`), separate from `../repara`.
 
 ## Unknowns and questions
-See Q1 to Q12 in the spec (roles, allowed status transitions, merge rules, address source, staff account creation, citizen identity visibility).
+See Q1 to Q12 in the spec: roles (Q1), allowed status transitions and protocol format (Q2), merge rules (Q3), review with zero candidates (Q4), address source (Q5), citizen identity visibility (Q6), independent reports (Q7), "people follow" definition (Q8), staff account creation and session lifetimes (Q9), tracking-code visibility (Q10), single or multi-agency (Q11), hosting, domain and TLS (Q12). The real internalCode for refusing an association to a closed demanda (B11) is UNKNOWN.
 
 <!-- keep: everything below this line survives /harness-init refresh -->
 ## Team notes
