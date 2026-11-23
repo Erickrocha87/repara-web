@@ -19,6 +19,10 @@ const painel = await obterPainel();
 
 Every page, layout, route handler and server action that needs the panel already reads the session cookie first, so this holds. Do not call it at module level or inside a `"use cache"` function.
 
+## Session and deploy (T5)
+
+Every panel page, Server Action and Route Handler must call the session DAL itself (`getGestorAtual()` / `sessaoOuTela()` for pages, `executarComSessao()` for actions and handlers); never rely on the layout or on `proxy.ts`. A test enforces it for pages. Deploy requirements (`NODE_ENV=production`, `X-Forwarded-Host` through the reverse proxy, no BFF login rate limit, best-effort logout revocation, no key rotation, no `next dev` exposed) are in `../session/README.md`, "Deploy notes and residual risks".
+
 ## Configuration errors (AC-1)
 
 `obterPainel()` rejects with `ConfigInvalidaError` (invalid environment, demo in production) or `AdaptadorIndisponivelError` (`api` mode before T15). The error page (T5/T7) calls `descreverErroDeConfiguracao(erro)` from `erro-configuracao.ts`, which returns a pt-BR title, message and variable names (never values), or `undefined` for any other error (rethrow it).
