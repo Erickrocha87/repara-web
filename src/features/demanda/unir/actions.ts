@@ -30,7 +30,9 @@ import { lerBusca, lerPedidoUniao } from "./validacao";
  * 2. the input, with own code (`lerPedidoUniao`): ids, version, no merge into itself;
  * 3. BOTH demandas as the repository has them now: the surviving one must exist, match the
  *    `versao` the user saw (otherwise a conflict) and be open; the absorbed one must exist, be
- *    open and have the same category (the browser's candidate list is not trusted);
+ *    open and have the same category (the browser's candidate list is not trusted), and must be
+ *    one of the candidates the repository offers for the current demanda (same search text as
+ *    the list on screen), so a forged id outside the offered list is refused;
  * 4. the merge, with the `versao` the user saw. The port (B6) carries one `versao`, the
  *    surviving demanda's; the absorbed one is only re-read here (docs/RELATORIO_DECISOES.md, 20).
  *
@@ -122,6 +124,18 @@ export async function unirDemandas(
       return falhou({ tipo: "requisicaoInvalida", campos: ["origemId"] });
     }
 
+    // The choice must be one the dialog could have offered: a result of the candidates search
+    // for the current demanda (the same search text the user saw). A forged id of some other,
+    // far-away demanda is refused even if it is open and of the same category.
+    const oferecidas = await repositorio.candidatasUniao(
+      pedido.demandaId,
+      leitura.busca === "" ? undefined : leitura.busca,
+    );
+    if (!oferecidas.ok) return oferecidas;
+    if (!oferecidas.valor.some((candidata) => candidata.demanda.id === pedido.origemId)) {
+      return falhou({ tipo: "requisicaoInvalida", campos: ["origemId"] });
+    }
+
     return repositorio.unir(pedido);
   });
 
@@ -154,7 +168,9 @@ export async function unirDemandas(
  * Candidates of "Unir demandas" (same category, open, other than the current one, nearest
  * first; text search by address or number done by the repository, i.e. on the server). Called
  * by the dialog as a function, so every argument is validated again here; the session comes
- * first. Only display fields go back to the browser.
+ * first. Only display fields go back to the browser. The search text is passed to the
+ * repository as a separate argument (the HTTP adapter must bind it as a query parameter, never
+ * concatenate it: `src/server/painel/README.md`, requirement 13).
  */
 export async function buscarCandidatasUniao(
   demandaId: number,
@@ -176,7 +192,6 @@ export async function buscarCandidatasUniao(
           (candidata): CandidataVista => ({
             id: candidata.demanda.id,
             ...(candidata.demanda.endereco === undefined ? {} : { endereco: candidata.demanda.endereco }),
-            ...(candidata.demanda.bairro === undefined ? {} : { bairro: candidata.demanda.bairro }),
             distanciaMetros: candidata.distanciaMetros,
             relatos: candidata.demanda.relatos,
             status: candidata.demanda.status,
@@ -189,7 +204,9 @@ export async function buscarCandidatasUniao(
 
   switch (resposta.falha.tipo) {
     case "naoAutenticado":
-      return redirect("/entrar?expirou=1");
+      // No `redirect()`: the dialog calls this as a function inside a `try` and would show a
+      // thrown redirect as "could not search". The client navigates (see `ResultadoBusca`).
+      return { tipo: "sessaoExpirada" };
     case "naoEncontrado":
       return { tipo: "erro", mensagem: MSG_NAO_ENCONTRADA };
     case "requisicaoInvalida":

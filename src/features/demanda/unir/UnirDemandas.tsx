@@ -14,9 +14,11 @@ import {
   ESTADO_UNIAO_INICIAL,
   MAX_BUSCA,
   MSG_BUSCA_FALHOU,
+  MSG_ENCERRADA,
   type CandidataVista,
   type EstadoUniao,
 } from "./estado";
+import { irParaEntrar } from "./navegar";
 
 /**
  * "Unir demandas" (spec AC-22, AC-20). A button in the header of the demanda that opens a
@@ -25,14 +27,17 @@ import {
  * it with the repository's.
  *
  * - Closed demanda: the button is `aria-disabled` (still focusable) and points at the header's
- *   "Demanda encerrada." (`descritoPor`).
+ *   "Demanda encerrada." (`descritoPor`). If the demanda becomes closed while the dialog is
+ *   open (refreshed props), the dialog stays open, says "Demanda encerrada." in the summary
+ *   (which takes focus) and the merge button turns `aria-disabled`; the user closes it.
  * - The dialog loads the candidates through a Server Action when it opens (loading, empty, error
  *   and list states) and searches again, on the server, by address or number. Choosing one shows
  *   "Resultado: demanda N com M relatos" and the text that the merge cannot be undone here.
  * - "Unir demandas" is disabled until a candidate is chosen and blocks a second submit while
  *   sending. Success closes the dialog and announces it in a live region mounted from the start.
- *   Failure stays in the dialog (field error on the choice, or a summary that takes focus); a
- *   conflict or a stale choice also reloads the candidates.
+ *   Failure stays in the dialog: a summary takes focus (the one announcement; it is a focused
+ *   group, not an alert) and a field error is also shown on the choice. A conflict or a stale
+ *   choice also reloads the candidates; picking another candidate clears the field error.
  */
 
 export type UnirDemandasProps = {
@@ -78,11 +83,12 @@ export function UnirDemandas({
         {aviso}
       </p>
 
-      <Dialog open={aberto && !encerrada} onClose={fechar} title="Unir demandas">
+      <Dialog open={aberto} onClose={fechar} title="Unir demandas">
         <ConteudoUniao
           demandaId={demandaId}
           relatos={relatos}
           versao={versao}
+          encerrada={encerrada}
           onOcupado={(valor) => {
             ocupado.current = valor;
           }}
@@ -102,10 +108,14 @@ type Carga =
   | { tipo: "pronto"; candidatas: readonly CandidataVista[] }
   | { tipo: "erro"; mensagem: string };
 
-/** One search. A thrown error (network) becomes the error state; it is not swallowed silently. */
-async function buscar(demandaId: number, busca: string): Promise<Carga> {
+/**
+ * One search. A thrown error (network) becomes the error state; it is not swallowed silently.
+ * A refused session is a typed answer, not an error: the caller navigates to the login screen.
+ */
+async function buscar(demandaId: number, busca: string): Promise<Carga | "sessaoExpirada"> {
   try {
     const resposta = await buscarCandidatasUniao(demandaId, busca);
+    if (resposta.tipo === "sessaoExpirada") return "sessaoExpirada";
     return resposta.tipo === "ok"
       ? { tipo: "pronto", candidatas: resposta.candidatas }
       : { tipo: "erro", mensagem: resposta.mensagem };
@@ -118,10 +128,11 @@ function ConteudoUniao({
   demandaId,
   relatos,
   versao,
+  encerrada,
   onOcupado,
   onSucesso,
   onCancelar,
-}: Pick<UnirDemandasProps, "demandaId" | "relatos" | "versao"> & {
+}: Pick<UnirDemandasProps, "demandaId" | "relatos" | "versao" | "encerrada"> & {
   onOcupado: (ocupado: boolean) => void;
   onSucesso: (mensagem: string) => void;
   onCancelar: () => void;
@@ -135,26 +146,33 @@ function ConteudoUniao({
   // Only the latest search may write the list; an older answer arriving late is dropped.
   const requisicao = useRef(0);
   const [escolhidaId, setEscolhidaId] = useState<number | undefined>(undefined);
-  // Counts submissions: a repeated identical error is a new live-region content.
+  // The submission result whose field error the user already answered by choosing again.
+  const [dispensado, setDispensado] = useState<EstadoUniao | undefined>(undefined);
+  // Counts submissions: a repeated identical error is a new summary (and a new focus).
   const [tentativa, setTentativa] = useState(0);
   const emEnvio = useRef(false);
-  const formulario = useRef<HTMLFormElement>(null);
   const resumo = useRef<HTMLDivElement>(null);
+
+  function aplicar(nova: Carga | "sessaoExpirada", minha: number): void {
+    if (minha !== requisicao.current) return;
+    if (nova === "sessaoExpirada") irParaEntrar();
+    else setCarga(nova);
+  }
 
   function pesquisar(busca: string): void {
     const minha = ++requisicao.current;
     consulta.current = busca;
     setConsultaVista(busca);
     setCarga({ tipo: "carregando" });
-    void buscar(demandaId, busca).then((nova) => {
-      if (minha === requisicao.current) setCarga(nova);
-    });
+    void buscar(demandaId, busca).then((nova) => aplicar(nova, minha));
   }
 
   useEffect(() => {
     const minha = ++requisicao.current;
     void buscar(demandaId, "").then((nova) => {
-      if (minha === requisicao.current) setCarga(nova);
+      if (minha !== requisicao.current) return;
+      if (nova === "sessaoExpirada") irParaEntrar();
+      else setCarga(nova);
     });
     return () => {
       // Invalidates a search still in flight when the dialog closes.
@@ -187,20 +205,26 @@ function ConteudoUniao({
   // A refreshed list may no longer hold the choice: it is dropped, not sent.
   const escolhida = candidatas.find((candidata) => candidata.id === escolhidaId);
 
-  const erro = estado.tipo === "erro" && !pendente ? estado : undefined;
+  // A field error is answered once the user chooses again: it is hidden, not left to mislead.
+  const erro =
+    estado.tipo === "erro" && !pendente && !(estado.causa === "campo" && dispensado === estado)
+      ? estado
+      : undefined;
   const erroDaEscolha = erro?.causa === "campo" ? erro.campos.origemId : undefined;
+  // The demanda closed while the dialog was open: say so, whatever else happened.
+  const mensagemDoResumo = encerrada ? MSG_ENCERRADA : erro?.mensagem;
 
+  // One announcement: the summary is a focused group, not also a live region. Focus goes to
+  // the summary (not to the radio): a stale choice reloads the list, which would unmount the
+  // radio and drop focus to the page.
   useEffect(() => {
-    if (estado.tipo !== "erro") return;
-    if (estado.causa === "campo") {
-      const campo = formulario.current?.querySelector<HTMLElement>('[name="origemId"]');
-      if (campo) {
-        campo.focus();
-        return;
-      }
-    }
-    resumo.current?.focus();
-  }, [estado]);
+    if (estado.tipo === "erro" || encerrada) resumo.current?.focus();
+  }, [estado, encerrada]);
+
+  function escolher(id: number): void {
+    setEscolhidaId(id);
+    setDispensado(estado);
+  }
 
   function aoBuscar(evento: FormEvent<HTMLFormElement>): void {
     evento.preventDefault();
@@ -225,20 +249,23 @@ function ConteudoUniao({
         </Button>
       </form>
 
-      <form ref={formulario} action={acao} className="flex flex-col gap-4">
+      <form action={acao} className="flex flex-col gap-4">
         <input type="hidden" name="demandaId" value={demandaId} />
         <input type="hidden" name="versao" value={versao} />
+        {/* The search of the list on screen: the server checks the choice was offered by it. */}
+        <input type="hidden" name="busca" value={consultaVista} />
 
-        {erro ? (
+        {mensagemDoResumo !== undefined ? (
           <div
-            key={tentativa}
+            key={`${tentativa}-${encerrada}`}
             ref={resumo}
-            role="alert"
+            role="group"
+            aria-label="Aviso"
             tabIndex={-1}
             className="rounded-10 border border-warn bg-white p-3 text-[14px] font-semibold text-warn"
           >
-            <p>{erro.mensagem}</p>
-            {erro.causa === "conflito" ? (
+            <p>{mensagemDoResumo}</p>
+            {!encerrada && erro?.causa === "conflito" ? (
               <p className="font-normal">Os dados foram atualizados. Revise e tente de novo.</p>
             ) : null}
           </div>
@@ -249,7 +276,7 @@ function ConteudoUniao({
           filtrada={consultaVista !== ""}
           escolhidaId={escolhida?.id}
           erro={erroDaEscolha}
-          onEscolher={setEscolhidaId}
+          onEscolher={escolher}
           onTentarDeNovo={() => pesquisar(consultaVista)}
         />
 
@@ -269,7 +296,14 @@ function ConteudoUniao({
           <Button variant="secondary" onClick={onCancelar}>
             Cancelar
           </Button>
-          <Button type="submit" variant="primary" disabled={escolhida === undefined} pending={pendente}>
+          <Button
+            type="submit"
+            variant="primary"
+            disabled={escolhida === undefined && !encerrada}
+            // Not `disabled` once closed: the button may hold focus, which must not fall to the page.
+            softDisabled={encerrada}
+            pending={pendente}
+          >
             Unir demandas
           </Button>
         </div>

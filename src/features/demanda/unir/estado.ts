@@ -29,7 +29,6 @@ export const ESTADO_UNIAO_INICIAL: EstadoUniao = { tipo: "inicial" };
 export type CandidataVista = {
   id: number;
   endereco?: string;
-  bairro?: string;
   distanciaMetros: number;
   relatos: number;
   status: StatusDemanda;
@@ -37,7 +36,13 @@ export type CandidataVista = {
 
 export type ResultadoBusca =
   | { tipo: "ok"; candidatas: readonly CandidataVista[] }
-  | { tipo: "erro"; mensagem: string };
+  | { tipo: "erro"; mensagem: string }
+  /**
+   * The backend refused the session. The action does not `redirect()` here: the client calls it
+   * as a function inside a `try`, which would report the redirect as a failed search. The client
+   * navigates itself (`navegar.ts`).
+   */
+  | { tipo: "sessaoExpirada" };
 
 /** The search text is bounded (code points). */
 export const MAX_BUSCA = 100;

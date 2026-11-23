@@ -64,7 +64,8 @@ beforeEach(() => {
   mocks.demanda.mockReset();
   repositorioPorId(ok(ATUAL), ok(ORIGEM));
   mocks.unir.mockReset().mockResolvedValue(ok(undefined));
-  mocks.candidatasUniao.mockReset().mockResolvedValue(ok([]));
+  // By default the repository offers the chosen demanda (7) for the current one.
+  mocks.candidatasUniao.mockReset().mockResolvedValue(ok([candidata(7)]));
   mocks.revalidatePath.mockReset();
   mocks.executarComSessao.mockReset().mockImplementation(
     (fn: (sessao: SessaoPainel) => Promise<Resultado<unknown>>) =>
@@ -262,6 +263,60 @@ describe("unirDemandas: repository rules", () => {
     expect(mocks.unir).not.toHaveBeenCalled();
   });
 
+  it("a forged far-away origin that exists, is open and of the same category but was never offered is refused", async () => {
+    repositorioPorId(ok(ATUAL), ok({ ...ORIGEM, id: 7777 }));
+    mocks.candidatasUniao.mockResolvedValue(ok([candidata(7), candidata(9)]));
+
+    const estado = await enviar({ ...PEDIDO, origemId: "7777" });
+
+    expect(estado).toEqual({
+      tipo: "erro",
+      causa: "campo",
+      mensagem: MSG_REVISE,
+      campos: { origemId: MSG_ORIGEM_INVALIDA },
+    });
+    expect(mocks.candidatasUniao).toHaveBeenCalledWith(42, undefined);
+    expect(mocks.unir).not.toHaveBeenCalled();
+  });
+
+  it("asks the repository for the candidates of the same search the user saw", async () => {
+    await enviar({ ...PEDIDO, busca: "  Rua B " });
+
+    expect(mocks.candidatasUniao).toHaveBeenCalledWith(42, "Rua B");
+    expect(mocks.unir).toHaveBeenCalledTimes(1);
+  });
+
+  it("a choice only offered by a different search is refused when that search is not sent", async () => {
+    mocks.candidatasUniao.mockImplementation((_id: number, q?: string) =>
+      Promise.resolve(ok(q === "Rua B" ? [candidata(7)] : [])),
+    );
+
+    expect(await enviar()).toMatchObject({ causa: "campo", campos: { origemId: MSG_ORIGEM_INVALIDA } });
+    expect(mocks.unir).not.toHaveBeenCalled();
+  });
+
+  it("an invalid search text is a field error and calls nothing", async () => {
+    const estado = await enviar({ ...PEDIDO, busca: "a\nb" });
+
+    expect(estado).toMatchObject({ causa: "campo", campos: { origemId: MSG_ORIGEM_INVALIDA } });
+    expect(mocks.demanda).not.toHaveBeenCalled();
+    expect(mocks.unir).not.toHaveBeenCalled();
+  });
+
+  it("a failure while listing the offered candidates becomes app text and no merge happens", async () => {
+    mocks.candidatasUniao.mockResolvedValue(falhou({ tipo: "servidor" }));
+
+    const estado = await enviar();
+
+    expect(estado).toEqual({
+      tipo: "erro",
+      causa: "geral",
+      mensagem: "Erro no servidor. Tente novamente.",
+      campos: {},
+    });
+    expect(mocks.unir).not.toHaveBeenCalled();
+  });
+
   it("a current demanda that no longer exists is 'not found' and refreshes the page", async () => {
     repositorioPorId(falhou({ tipo: "naoEncontrado" }), ok(ORIGEM));
 
@@ -385,14 +440,14 @@ describe("buscarCandidatasUniao", () => {
     expect(mocks.candidatasUniao).toHaveBeenCalledWith(42, undefined);
     expect(resposta).toEqual({
       tipo: "ok",
-      candidatas: [
-        { id: 7, endereco: "Rua B, 5", bairro: "Centro", distanciaMetros: 120, relatos: 3, status: "ABERTA" },
-      ],
+      candidatas: [{ id: 7, endereco: "Rua B, 5", distanciaMetros: 120, relatos: 3, status: "ABERTA" }],
     });
     expect(JSON.stringify(resposta)).not.toContain("SEGREDO");
+    expect(JSON.stringify(resposta)).not.toContain("Centro");
   });
 
   it("sends the trimmed search to the repository (the search runs on the server)", async () => {
+    mocks.candidatasUniao.mockResolvedValue(ok([]));
     await buscarCandidatasUniao(42, "  Rua B  ");
 
     expect(mocks.candidatasUniao).toHaveBeenCalledWith(42, "Rua B");
@@ -407,14 +462,22 @@ describe("buscarCandidatasUniao", () => {
   });
 
   it("an empty list is a success with no candidates", async () => {
+    mocks.candidatasUniao.mockResolvedValue(ok([]));
+
     expect(await buscarCandidatasUniao(42, "")).toEqual({ tipo: "ok", candidatas: [] });
   });
 
-  it("runs inside the session and answers naoAutenticado with a redirect, calling nothing", async () => {
+  it("runs inside the session and answers naoAutenticado with a typed result, not a redirect", async () => {
     mocks.executarComSessao.mockResolvedValue(falhou({ tipo: "naoAutenticado" }));
 
-    await expect(buscarCandidatasUniao(42, "")).rejects.toHaveProperty("destino", "/entrar?expirou=1");
+    expect(await buscarCandidatasUniao(42, "")).toEqual({ tipo: "sessaoExpirada" });
     expect(mocks.candidatasUniao).not.toHaveBeenCalled();
+  });
+
+  it("a backend 401 while listing is the same typed result", async () => {
+    mocks.candidatasUniao.mockResolvedValue(falhou({ tipo: "naoAutenticado" }));
+
+    expect(await buscarCandidatasUniao(42, "")).toEqual({ tipo: "sessaoExpirada" });
   });
 
   it.each([0, -1, 1.5, Number.NaN, 1e21])("a forged id (%j) is refused and calls nothing", async (id) => {

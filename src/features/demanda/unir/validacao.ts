@@ -17,7 +17,12 @@ const MAX_VERSAO = 256;
 const CARACTERE_INVISIVEL = /[\p{Cc}\p{Cf}]/u;
 
 export type LeituraUniao =
-  | { ok: true; pedido: UnirDemandas }
+  | {
+      ok: true;
+      pedido: UnirDemandas;
+      /** Trimmed search text of the list shown to the user ("" = no filter). */
+      busca: string;
+    }
   /**
    * `campos`: form fields to flag. Empty when the problem is not something the user can fix
    * (a forged or missing demanda id or version).
@@ -45,7 +50,13 @@ export function lerPedidoUniao(formData: FormData): LeituraUniao {
   const origemId = brutoOrigem === undefined ? undefined : lerIdDemanda(brutoOrigem);
   if (origemId === undefined || origemId === demandaId) return { ok: false, campos: ["origemId"] };
 
-  return { ok: true, pedido: { demandaId, origemId, versao } };
+  // The search text of the list the user chose from; the action asks the repository for the
+  // candidates of that same search to confirm the choice was offered. Absent means no filter.
+  const brutaBusca = formData.get("busca");
+  const busca = brutaBusca === null ? "" : lerBusca(brutaBusca);
+  if (busca === undefined) return { ok: false, campos: ["origemId"] };
+
+  return { ok: true, pedido: { demandaId, origemId, versao }, busca };
 }
 
 /** The trimmed search text, or `undefined` when it is not acceptable. Empty is valid (no filter). */

@@ -5,12 +5,19 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CandidataVista, EstadoUniao, ResultadoBusca } from "./estado";
 import { UnirDemandas, type UnirDemandasProps } from "./UnirDemandas";
 
-const mocks = vi.hoisted(() => ({ unirDemandas: vi.fn(), buscarCandidatasUniao: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  unirDemandas: vi.fn(),
+  buscarCandidatasUniao: vi.fn(),
+  irParaEntrar: vi.fn(),
+}));
 
 vi.mock("./actions", () => ({
   unirDemandas: mocks.unirDemandas,
   buscarCandidatasUniao: mocks.buscarCandidatasUniao,
 }));
+vi.mock("./navegar", () => ({ irParaEntrar: mocks.irParaEntrar }));
+
+const aviso = () => screen.getByRole("group", { name: "Aviso" });
 
 const PROPS: UnirDemandasProps = { demandaId: 42, relatos: 2, versao: "v1", encerrada: false };
 
@@ -34,6 +41,7 @@ const lista = (...candidatas: CandidataVista[]): ResultadoBusca => ({ tipo: "ok"
 beforeEach(() => {
   mocks.buscarCandidatasUniao.mockReset().mockResolvedValue(lista(A, B));
   mocks.unirDemandas.mockReset().mockResolvedValue(SUCESSO);
+  mocks.irParaEntrar.mockReset();
 });
 
 async function abrir(props: Partial<UnirDemandasProps> = {}) {
@@ -158,6 +166,27 @@ describe("UnirDemandas: candidates", () => {
     const alerta = await screen.findByRole("alert");
     expect(alerta.textContent).toContain("Não foi possível buscar as demandas. Tente novamente.");
     expect(alerta.textContent).not.toContain("rede");
+    expect(mocks.irParaEntrar).not.toHaveBeenCalled();
+  });
+
+  it("a refused session navigates to the login screen and is NOT shown as a failed search", async () => {
+    mocks.buscarCandidatasUniao.mockResolvedValueOnce({ tipo: "sessaoExpirada" });
+    await abrir();
+
+    await waitFor(() => expect(mocks.irParaEntrar).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(document.body.textContent).not.toContain("Não foi possível buscar as demandas");
+  });
+
+  it("a refused session on a later search also navigates", async () => {
+    const { user } = await abrir();
+    await screen.findAllByRole("radio");
+    mocks.buscarCandidatasUniao.mockResolvedValueOnce({ tipo: "sessaoExpirada" });
+
+    await user.type(screen.getByLabelText("Buscar por endereço ou número"), "9{Enter}");
+
+    await waitFor(() => expect(mocks.irParaEntrar).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("searching sends the trimmed text to the server and shows the answer", async () => {
@@ -263,8 +292,25 @@ describe("UnirDemandas: submit", () => {
     expect(Object.fromEntries(dados.entries())).toEqual({
       demandaId: "42",
       versao: "v1",
+      busca: "",
       origemId: "7",
     });
+  });
+
+  it("sends the search text of the list the choice came from, so the server can check it was offered", async () => {
+    const { user } = await abrir();
+    await screen.findAllByRole("radio");
+    mocks.buscarCandidatasUniao.mockResolvedValue(lista(B));
+    await user.type(screen.getByLabelText("Buscar por endereço ou número"), "9{Enter}");
+    await waitFor(() => expect(screen.getAllByRole("radio")).toHaveLength(1));
+    await user.click(screen.getByRole("radio"));
+
+    await user.click(unir());
+
+    await waitFor(() => expect(mocks.unirDemandas).toHaveBeenCalledTimes(1));
+    const dados = mocks.unirDemandas.mock.calls[0][1] as FormData;
+    expect(dados.get("busca")).toBe("9");
+    expect(dados.get("origemId")).toBe("9");
   });
 
   it("success closes the dialog, announces it in a live region and refocuses the trigger", async () => {
@@ -278,7 +324,7 @@ describe("UnirDemandas: submit", () => {
     expect(document.activeElement).toBe(gatilho);
   });
 
-  it("a conflict stays in the dialog, focused in an alert, and reloads the candidates", async () => {
+  it("a conflict stays in the dialog, focused in the summary, and reloads the candidates", async () => {
     mocks.unirDemandas.mockResolvedValue({
       tipo: "erro",
       causa: "conflito",
@@ -290,16 +336,34 @@ describe("UnirDemandas: submit", () => {
 
     await user.click(unir());
 
-    const alerta = await screen.findByRole("alert");
-    expect(alerta.textContent).toContain("Esta demanda mudou enquanto você editava.");
-    expect(alerta.textContent).toContain("Os dados foram atualizados.");
-    await waitFor(() => expect(document.activeElement).toBe(alerta));
+    const resumo = await screen.findByRole("group", { name: "Aviso" });
+    expect(resumo.textContent).toContain("Esta demanda mudou enquanto você editava.");
+    expect(resumo.textContent).toContain("Os dados foram atualizados.");
+    await waitFor(() => expect(document.activeElement).toBe(resumo));
     expect(screen.getByRole("dialog")).toBeTruthy();
     await waitFor(() => expect(mocks.buscarCandidatasUniao).toHaveBeenCalledTimes(2));
     expect(screen.queryByText(/Demandas unidas/)).toBeNull();
   });
 
-  it("a stale choice shows on the choice, wired for assistive tech, takes focus and reloads", async () => {
+  it("an error summary is announced once: it takes focus and is not also a live alert", async () => {
+    mocks.unirDemandas.mockResolvedValue({
+      tipo: "erro",
+      causa: "geral",
+      mensagem: "Erro no servidor. Tente novamente.",
+      campos: {},
+    });
+    const { user } = await abrir();
+    await escolher(user, /Rua B, 5/);
+
+    await user.click(unir());
+
+    const resumo = await screen.findByRole("group", { name: "Aviso" });
+    await waitFor(() => expect(document.activeElement).toBe(resumo));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(resumo.closest("[aria-live]")).toBeNull();
+  });
+
+  it("a stale choice keeps focus on the summary (not lost with the reloaded list) and marks the choice", async () => {
     mocks.unirDemandas.mockResolvedValue({
       tipo: "erro",
       causa: "campo",
@@ -315,8 +379,58 @@ describe("UnirDemandas: submit", () => {
     const primeira = (await screen.findAllByRole("radio"))[0];
     await waitFor(() => expect(primeira.getAttribute("aria-invalid")).toBe("true"));
     expect(primeira.getAttribute("aria-describedby")).toBe(erro.id);
-    await waitFor(() => expect(document.activeElement).toBe(primeira));
-    expect(mocks.buscarCandidatasUniao).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(mocks.buscarCandidatasUniao).toHaveBeenCalledTimes(2));
+    const resumo = aviso();
+    expect(resumo.textContent).toContain("Revise o campo indicado.");
+    // Real focus: after the reload (which unmounts and remounts the radios) it is still on the summary.
+    expect(document.activeElement).toBe(resumo);
+    expect(document.activeElement?.isConnected).toBe(true);
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
+  it("choosing another candidate clears the field error and its summary", async () => {
+    mocks.unirDemandas.mockResolvedValue({
+      tipo: "erro",
+      causa: "campo",
+      mensagem: "Revise o campo indicado.",
+      campos: { origemId: "Escolha uma das demandas da lista." },
+    });
+    const { user } = await abrir();
+    await escolher(user, /Rua B, 5/);
+    await user.click(unir());
+    await screen.findByText("Escolha uma das demandas da lista.");
+    await waitFor(() => expect(mocks.buscarCandidatasUniao).toHaveBeenCalledTimes(2));
+    await screen.findAllByRole("radio");
+
+    await user.click(screen.getByRole("radio", { name: /Demanda 9/ }));
+
+    expect(screen.queryByText("Escolha uma das demandas da lista.")).toBeNull();
+    expect(screen.queryByRole("group", { name: "Aviso" })).toBeNull();
+    for (const radio of screen.getAllByRole("radio")) {
+      expect(radio.getAttribute("aria-invalid")).toBeNull();
+    }
+  });
+
+  it("a demanda that becomes closed while the dialog is open keeps it open and says 'Demanda encerrada.'", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(<UnirDemandas {...PROPS} />);
+    await user.click(screen.getByRole("button", { name: "Unir" }));
+    await escolher(user, /Rua B, 5/);
+
+    rerender(<UnirDemandas {...PROPS} encerrada descritoPor="aviso" />);
+
+    expect(screen.getByRole("dialog", { name: "Unir demandas" })).toBeTruthy();
+    const resumo = await screen.findByRole("group", { name: "Aviso" });
+    expect(resumo.textContent).toBe("Demanda encerrada.");
+    await waitFor(() => expect(document.activeElement).toBe(resumo));
+    const enviar = unir();
+    expect(enviar.disabled).toBe(false);
+    expect(enviar.getAttribute("aria-disabled")).toBe("true");
+    await user.click(enviar);
+    expect(mocks.unirDemandas).not.toHaveBeenCalled();
+    // The user can still close it.
+    await user.click(screen.getByRole("button", { name: "Cancelar" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("a closed demanda answer is shown as the text the action returned, without reloading", async () => {
@@ -331,7 +445,7 @@ describe("UnirDemandas: submit", () => {
 
     await user.click(unir());
 
-    expect((await screen.findByRole("alert")).textContent).toBe("Demanda encerrada.");
+    expect((await screen.findByRole("group", { name: "Aviso" })).textContent).toBe("Demanda encerrada.");
     expect(mocks.buscarCandidatasUniao).toHaveBeenCalledTimes(1);
   });
 
@@ -351,7 +465,7 @@ describe("UnirDemandas: submit", () => {
     await user.click(screen.getByRole("button", { name: "Unir" }));
 
     await screen.findAllByRole("radio");
-    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("group", { name: "Aviso" })).toBeNull();
     expect((screen.getAllByRole("radio") as HTMLInputElement[]).some((o) => o.checked)).toBe(false);
   });
 });

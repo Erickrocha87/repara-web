@@ -14,7 +14,28 @@ describe("lerPedidoUniao", () => {
   it("reads the ids and the version, ignoring forged extra fields", () => {
     const leitura = lerPedidoUniao(formulario({ ...PEDIDO, categoriaId: "9", gestorNome: "X" }));
 
-    expect(leitura).toEqual({ ok: true, pedido: { demandaId: 42, origemId: 7, versao: "v1" } });
+    expect(leitura).toEqual({
+      ok: true,
+      pedido: { demandaId: 42, origemId: 7, versao: "v1" },
+      busca: "",
+    });
+  });
+
+  it("reads the trimmed search text of the list the choice came from", () => {
+    const leitura = lerPedidoUniao(formulario({ ...PEDIDO, busca: "  Rua B " }));
+
+    expect(leitura).toMatchObject({ ok: true, busca: "Rua B" });
+  });
+
+  it.each(["a".repeat(101), "a\nb"])("an invalid search text (%j) flags the choice", (busca) => {
+    expect(lerPedidoUniao(formulario({ ...PEDIDO, busca }))).toEqual({ ok: false, campos: ["origemId"] });
+  });
+
+  it("a file as the search text flags the choice", () => {
+    expect(lerPedidoUniao(formulario({ ...PEDIDO, busca: new File(["x"], "x.txt") }))).toEqual({
+      ok: false,
+      campos: ["origemId"],
+    });
   });
 
   it("refuses to merge a demanda into itself, flagging the choice", () => {
