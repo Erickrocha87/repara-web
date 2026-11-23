@@ -1,0 +1,64 @@
+"use client";
+
+import { useActionState } from "react";
+
+import { Button } from "@/ui/Button";
+import { Icon } from "@/ui/Icon";
+
+import { buscarDemanda } from "./actions";
+import { ESTADO_BUSCA_INICIAL, type EstadoBusca } from "./estado-busca";
+import type { ParametrosFila } from "./parametros";
+
+/**
+ * Search box of the queue (spec AC-15): tracking code, official protocol or address.
+ * Works without JavaScript (a form posting to the Server Action). The current
+ * filters travel as hidden fields; only plain values cross into this Client
+ * Component, never the repository or the session.
+ */
+export function BuscaDemanda({ parametros }: { parametros: ParametrosFila }) {
+  const [estado, acao, pendente] = useActionState<EstadoBusca, FormData>(
+    buscarDemanda,
+    ESTADO_BUSCA_INICIAL,
+  );
+  const valor = estado.tipo === "erro" ? estado.q : (parametros.q ?? "");
+  const mensagem = estado.tipo === "erro" && !pendente ? estado.mensagem : undefined;
+
+  return (
+    <form action={acao} role="search" aria-label="Buscar demanda" className="flex flex-col gap-1.5">
+      {parametros.aba === "encerradas" ? <input type="hidden" name="aba" value="encerradas" /> : null}
+      {parametros.situacao ? <input type="hidden" name="situacao" value={parametros.situacao} /> : null}
+      {parametros.categoria !== undefined ? (
+        <input type="hidden" name="categoria" value={parametros.categoria} />
+      ) : null}
+      {parametros.bairro ? <input type="hidden" name="bairro" value={parametros.bairro} /> : null}
+
+      <div className="flex gap-2">
+        <div className="relative">
+          <span className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-ink-3">
+            <Icon name="search" />
+          </span>
+          <input
+            key={valor}
+            type="search"
+            name="q"
+            aria-label="Buscar por código, protocolo ou endereço"
+            placeholder="Código, protocolo ou endereço"
+            defaultValue={valor}
+            maxLength={100}
+            aria-invalid={mensagem ? true : undefined}
+            aria-describedby={mensagem ? "busca-erro" : undefined}
+            className="w-80 rounded-10 border border-line-2 bg-white py-2.5 pr-3 pl-10 text-[15px] text-ink"
+          />
+        </div>
+        <Button type="submit" variant="secondary" pending={pendente}>
+          Buscar
+        </Button>
+      </div>
+      {mensagem ? (
+        <p id="busca-erro" role="alert" className="text-[13.5px] font-semibold text-warn">
+          {mensagem}
+        </p>
+      ) : null}
+    </form>
+  );
+}

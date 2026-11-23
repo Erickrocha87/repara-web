@@ -1,19 +1,121 @@
+import Link from "next/link";
+
 import { sessaoOuTela } from "@/features/shell/sessao-ou-tela";
+import { mensagemDaFalha } from "@/server/api/falhas";
+import { EmptyState } from "@/ui/States";
+
+import { AbasSituacao } from "./AbasSituacao";
+import { BuscaDemanda } from "./BuscaDemanda";
+import { ErroDaFila } from "./ErroDaFila";
+import { FiltrosFila } from "./FiltrosFila";
+import { Paginacao } from "./Paginacao";
+import {
+  hrefDaFila,
+  lerParametrosFila,
+  paraFiltro,
+  TAMANHO_PAGINA,
+  temFiltros,
+  type ParametrosBrutos,
+} from "./parametros";
+import { TabelaFila } from "./TabelaFila";
 
 /**
- * Placeholder until the fila de demandas is built (T8). No data here. It calls
- * the DAL itself (`sessaoOuTela` wraps `getGestorAtual`): the layout is not
- * re-rendered on client navigations, so it is never the only check. Server
- * Component: the page mounts it behind Suspense (`cacheComponents`).
+ * Fila de demandas (RF21, spec AC-13 to AC-16). Server Component: the page mounts it
+ * behind Suspense (`cacheComponents`) and passes `searchParams` as a promise, so
+ * nothing request-time is read outside the boundary. It calls the DAL itself
+ * (`sessaoOuTela`): the layout is not re-rendered on client navigations, so it is
+ * never the only check. Data comes only from the repository of the session
+ * (`sessao.repositorio`); the order is the repository's (AC-14).
+ *
+ * A repository that throws goes to `error.tsx`; a typed failure shows the error state
+ * with app-owned text (never the server's).
  */
-export async function FilaDemandas() {
+export async function FilaDemandas({ searchParams }: { searchParams: Promise<ParametrosBrutos> }) {
   const resultado = await sessaoOuTela();
   if (!resultado.ok) return resultado.tela;
+  const { repositorio } = resultado.sessao;
+
+  const bruto = await searchParams;
+  const categorias = await repositorio.categorias();
+  const listaDeCategorias = categorias.ok ? categorias.valor : [];
+  const parametros = lerParametrosFila(bruto, {
+    suportaBairro: repositorio.suportaBairro,
+    categoriaIds: listaDeCategorias.map((categoria) => categoria.id),
+  });
+  const fila = await repositorio.fila(paraFiltro(parametros));
+  // Read after the awaits above (request-time work), so it is allowed under `cacheComponents`.
+  const agora = new Date();
+
   return (
-    <main className="p-8">
-      <h1 className="text-[28px] font-extrabold tracking-[-0.03em] text-ink">
-        Fila de demandas
-      </h1>
+    <main className="flex flex-col gap-6 p-8">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <h1 className="text-[28px] font-extrabold tracking-[-0.03em] text-ink">Fila de demandas</h1>
+        <BuscaDemanda parametros={parametros} />
+      </div>
+
+      {fila.ok ? (
+        <>
+          <AbasSituacao parametros={parametros} totais={fila.valor.totaisPorAba} />
+          <FiltrosFila
+            parametros={parametros}
+            categorias={listaDeCategorias}
+            suportaBairro={repositorio.suportaBairro}
+          />
+          {fila.valor.itens.length > 0 ? (
+            <>
+              <p className="text-[14.5px] text-ink-2">
+                {fila.valor.total} {fila.valor.total === 1 ? "demanda" : "demandas"}
+              </p>
+              <TabelaFila
+                itens={fila.valor.itens}
+                inicio={(parametros.pagina - 1) * TAMANHO_PAGINA}
+                agora={agora}
+              />
+              <Paginacao parametros={parametros} total={fila.valor.total} tamanho={TAMANHO_PAGINA} />
+            </>
+          ) : fila.valor.total > 0 ? (
+            <EmptyState
+              title="Esta página não tem demandas."
+              action={
+                <Link
+                  href={hrefDaFila(parametros, { pagina: 1 })}
+                  className="text-[14.5px] font-bold text-brand underline"
+                >
+                  Voltar à primeira página
+                </Link>
+              }
+            />
+          ) : temFiltros(parametros) ? (
+            <EmptyState
+              title="Nenhuma demanda com estes filtros."
+              action={
+                <Link
+                  href={hrefDaFila(parametros, {
+                    situacao: undefined,
+                    categoria: undefined,
+                    bairro: undefined,
+                    q: undefined,
+                    pagina: 1,
+                  })}
+                  className="text-[14.5px] font-bold text-brand underline"
+                >
+                  Limpar filtros
+                </Link>
+              }
+            />
+          ) : (
+            <EmptyState
+              title={
+                parametros.aba === "abertas"
+                  ? "Nenhuma demanda não encerrada."
+                  : "Nenhuma demanda encerrada."
+              }
+            />
+          )}
+        </>
+      ) : (
+        <ErroDaFila mensagem={mensagemDaFalha(fila.falha)} />
+      )}
     </main>
   );
 }

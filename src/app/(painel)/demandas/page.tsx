@@ -1,14 +1,20 @@
 import { Suspense } from "react";
 
+import { CarregandoFila } from "@/features/demandas/CarregandoFila";
 import { FilaDemandas } from "@/features/demandas/FilaDemandas";
-import { CarregandoPainel } from "@/features/shell/CarregandoPainel";
+import type { ParametrosBrutos } from "@/features/demandas/parametros";
 
-// Reading the session cookie (the DAL check in `FilaDemandas`) is request-time
-// work, so it sits behind Suspense (`cacheComponents`).
-export default function FilaDemandasPlaceholder() {
+// `searchParams` and the session cookie are request-time data, so both are read
+// inside `FilaDemandas`, behind Suspense (`cacheComponents`). The page only hands
+// over the promise.
+export default function PaginaFilaDemandas({
+  searchParams,
+}: {
+  searchParams: Promise<ParametrosBrutos>;
+}) {
   return (
-    <Suspense fallback={<CarregandoPainel />}>
-      <FilaDemandas />
+    <Suspense fallback={<CarregandoFila />}>
+      <FilaDemandas searchParams={searchParams} />
     </Suspense>
   );
 }

@@ -1,41 +1,243 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { FilaDemandas } from "./FilaDemandas";
+import { falhou, ok } from "@/server/api/falhas";
+import type { DemandaResumo, PaginaFila } from "@/server/painel/dominio";
 
-const mocks = vi.hoisted(() => ({ sessaoOuTela: vi.fn() }));
+import { FilaDemandas } from "./FilaDemandas";
+import { TAMANHO_PAGINA, type ParametrosBrutos } from "./parametros";
+
+const mocks = vi.hoisted(() => ({
+  sessaoOuTela: vi.fn(),
+  fila: vi.fn(),
+  categorias: vi.fn(),
+}));
 
 vi.mock("@/features/shell/sessao-ou-tela", () => ({ sessaoOuTela: mocks.sessaoOuTela }));
+vi.mock("./actions", () => ({ buscarDemanda: vi.fn() }));
+
+const CATEGORIAS = [
+  { id: 1, codigo: "BURACO", nome: "Buraco" },
+  { id: 2, codigo: "ESGOTO", nome: "Esgoto" },
+];
+
+function demanda(id: number, extra: Partial<DemandaResumo> = {}): DemandaResumo {
+  return {
+    id,
+    categoria: CATEGORIAS[0]!,
+    status: "ABERTA",
+    relatos: 3,
+    criadoEm: "2026-11-01T15:00:00Z",
+    ...extra,
+  };
+}
+
+function pagina(itens: DemandaResumo[], extra: Partial<PaginaFila> = {}): PaginaFila {
+  return {
+    itens,
+    total: itens.length,
+    totaisPorAba: { abertas: 59, encerradas: 12 },
+    ...extra,
+  };
+}
+
+function sessao(suportaBairro = true) {
+  return {
+    ok: true,
+    sessao: {
+      gestor: { nome: "G", papel: "SERVIDOR_PUBLICO" },
+      modo: "demo",
+      repositorio: { suportaBairro, fila: mocks.fila, categorias: mocks.categorias },
+    },
+  };
+}
+
+async function renderizar(params: ParametrosBrutos = {}) {
+  render(await FilaDemandas({ searchParams: Promise.resolve(params) }));
+}
 
 beforeEach(() => {
-  mocks.sessaoOuTela.mockReset();
+  mocks.sessaoOuTela.mockReset().mockResolvedValue(sessao());
+  mocks.fila.mockReset().mockResolvedValue(ok(pagina([demanda(7)])));
+  mocks.categorias.mockReset().mockResolvedValue(ok(CATEGORIAS));
 });
 
-describe("FilaDemandas", () => {
-  it("checks the session and renders the page heading", async () => {
-    mocks.sessaoOuTela.mockResolvedValue({ ok: true, sessao: {} });
+describe("FilaDemandas: session", () => {
+  it("checks the session once and asks the repository of that session", async () => {
+    await renderizar();
 
-    render(await FilaDemandas());
-
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Fila de demandas");
     expect(mocks.sessaoOuTela).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Fila de demandas");
+    expect(mocks.fila).toHaveBeenCalledTimes(1);
   });
 
-  it("renders the failure screen and no heading when the session check fails", async () => {
-    mocks.sessaoOuTela.mockResolvedValue({
-      ok: false,
-      tela: <p role="alert">falha de sessao</p>,
-    });
+  it("renders the failure screen and calls no repository when the session check fails", async () => {
+    mocks.sessaoOuTela.mockResolvedValue({ ok: false, tela: <p role="alert">falha de sessao</p> });
 
-    render(await FilaDemandas());
+    await renderizar();
 
     expect(screen.getByRole("alert").textContent).toBe("falha de sessao");
     expect(screen.queryByText("Fila de demandas")).toBeNull();
+    expect(mocks.fila).not.toHaveBeenCalled();
+    expect(mocks.categorias).not.toHaveBeenCalled();
   });
 
   it("does not swallow a redirect thrown by the DAL", async () => {
     mocks.sessaoOuTela.mockRejectedValue(new Error("NEXT_REDIRECT"));
 
-    await expect(FilaDemandas()).rejects.toThrow("NEXT_REDIRECT");
+    await expect(FilaDemandas({ searchParams: Promise.resolve({}) })).rejects.toThrow("NEXT_REDIRECT");
+  });
+
+  it("lets an exception of the repository reach the error boundary", async () => {
+    mocks.fila.mockRejectedValue(new Error("boom"));
+
+    await expect(FilaDemandas({ searchParams: Promise.resolve({}) })).rejects.toThrow("boom");
+  });
+});
+
+describe("FilaDemandas: success", () => {
+  it("shows the tabs with their totals, the table and the rows", async () => {
+    mocks.fila.mockResolvedValue(ok(pagina([demanda(7), demanda(8)], { total: 2 })));
+
+    await renderizar();
+
+    const abas = screen.getByRole("navigation", { name: "Situação das demandas" });
+    expect(within(abas).getByRole("link", { name: /Não encerradas/ }).textContent).toContain("59");
+    expect(within(abas).getByRole("link", { name: /Encerradas/ }).textContent).toContain("12");
+    expect(screen.getByRole("table", { name: "Demandas" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Abrir demanda 7" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Abrir demanda 8" })).toBeTruthy();
+    expect(screen.getByText("2 demandas")).toBeTruthy();
+  });
+
+  it("starts the position count at the page offset", async () => {
+    mocks.fila.mockResolvedValue(ok(pagina([demanda(7)], { total: 120 })));
+
+    await renderizar({ pagina: "3" });
+
+    const linha = screen.getAllByRole("row")[1]!;
+    expect(within(linha).getAllByRole("cell")[0]!.textContent).toBe(String(2 * TAMANHO_PAGINA + 1));
+    expect(screen.getByText("Página 3 de 3")).toBeTruthy();
+  });
+
+  it("asks the repository with the validated state and the fixed page size", async () => {
+    await renderizar({ aba: "encerradas", situacao: "RESOLVIDA", categoria: "2", bairro: "Centro", q: "rua", pagina: "2" });
+
+    expect(mocks.fila).toHaveBeenCalledWith({
+      aba: "encerradas",
+      status: "RESOLVIDA",
+      categoriaId: 2,
+      bairro: "Centro",
+      q: "rua",
+      pagina: 2,
+      tamanho: TAMANHO_PAGINA,
+    });
+  });
+
+  it("falls back to the defaults for invalid parameters and never reflects them", async () => {
+    await renderizar({ aba: "<script>alert(1)</script>", situacao: "HACK", categoria: "999", pagina: "-5" });
+
+    expect(mocks.fila).toHaveBeenCalledWith({ aba: "abertas", pagina: 1, tamanho: TAMANHO_PAGINA });
+    expect(document.body.innerHTML).not.toContain("<script>");
+    expect(document.body.textContent).not.toContain("HACK");
+  });
+
+  it("renders a hostile q as text, in the field only", async () => {
+    mocks.fila.mockResolvedValue(ok(pagina([])));
+
+    await renderizar({ q: '"><img src=x onerror=alert(1)>' });
+
+    expect(document.querySelector("img")).toBeNull();
+    const campo = screen.getByRole("searchbox");
+    expect((campo as HTMLInputElement).value).toBe('"><img src=x onerror=alert(1)>');
+  });
+
+  it("hides the bairro filter when the repository does not back it, and ignores the parameter", async () => {
+    mocks.sessaoOuTela.mockResolvedValue(sessao(false));
+
+    await renderizar({ bairro: "Centro" });
+
+    expect(screen.queryByLabelText("Bairro")).toBeNull();
+    expect(mocks.fila).toHaveBeenCalledWith({ aba: "abertas", pagina: 1, tamanho: TAMANHO_PAGINA });
+  });
+
+  it("shows the bairro filter when the repository backs it", async () => {
+    await renderizar();
+
+    expect(screen.getByLabelText("Bairro")).toBeTruthy();
+  });
+
+  it("keeps working without the category list: no categoria filter, the queue still loads", async () => {
+    mocks.categorias.mockResolvedValue(falhou({ tipo: "servidor" }));
+
+    await renderizar({ categoria: "1" });
+
+    expect(screen.queryByLabelText("Categoria")).toBeNull();
+    expect(screen.getByRole("table", { name: "Demandas" })).toBeTruthy();
+    expect(mocks.fila).toHaveBeenCalledWith({ aba: "abertas", pagina: 1, tamanho: TAMANHO_PAGINA });
+  });
+});
+
+describe("FilaDemandas: empty states", () => {
+  beforeEach(() => {
+    mocks.fila.mockResolvedValue(ok(pagina([], { total: 0, totaisPorAba: { abertas: 0, encerradas: 0 } })));
+  });
+
+  it("says there is no open demanda", async () => {
+    await renderizar();
+
+    expect(screen.getByText("Nenhuma demanda não encerrada.")).toBeTruthy();
+    expect(screen.queryByRole("table")).toBeNull();
+  });
+
+  it("says there is no closed demanda on the other tab", async () => {
+    await renderizar({ aba: "encerradas" });
+
+    expect(screen.getByText("Nenhuma demanda encerrada.")).toBeTruthy();
+  });
+
+  it("with filters, says so and offers 'Limpar filtros' that keeps only the tab", async () => {
+    await renderizar({ aba: "encerradas", categoria: "2", q: "rua", pagina: "2" });
+
+    expect(screen.getByText("Nenhuma demanda com estes filtros.")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Limpar filtros" }).getAttribute("href")).toBe(
+      "/demandas?aba=encerradas",
+    );
+  });
+
+  it("past the last page, offers a way back to page 1 instead of claiming there is nothing", async () => {
+    mocks.fila.mockResolvedValue(ok(pagina([], { total: 10 })));
+
+    await renderizar({ pagina: "9", categoria: "1" });
+
+    expect(screen.getByText("Esta página não tem demandas.")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Voltar à primeira página" }).getAttribute("href")).toBe(
+      "/demandas?categoria=1",
+    );
+  });
+});
+
+describe("FilaDemandas: error state", () => {
+  it("shows an app-owned message with a retry button and no table", async () => {
+    mocks.fila.mockResolvedValue(falhou({ tipo: "semConexao" }));
+
+    await renderizar();
+
+    const alerta = screen.getByRole("alert");
+    expect(alerta.textContent).toContain("Não foi possível carregar as demandas.");
+    expect(alerta.textContent).toContain("Sem conexão com o servidor. Tente novamente.");
+    expect(within(alerta).getByRole("button", { name: "Tentar novamente" })).toBeTruthy();
+    expect(screen.queryByRole("table")).toBeNull();
+  });
+
+  it("never shows server text carried by a failure", async () => {
+    mocks.fila.mockResolvedValue(
+      falhou({ tipo: "desconhecida", status: 418, message: "SEGREDO do servidor" } as never),
+    );
+
+    await renderizar();
+
+    expect(document.body.textContent).not.toContain("SEGREDO");
+    expect(screen.getByRole("alert").textContent).toContain("Não foi possível concluir a ação.");
   });
 });
