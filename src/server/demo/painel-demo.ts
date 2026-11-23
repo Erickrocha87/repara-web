@@ -608,6 +608,9 @@ export function criarPainelDemo(opcoes: OpcoesDemo = {}): Painel {
             );
             const d = demandaVisivel(decisao.demandaId);
             if (candidata === undefined || d === undefined) return invalido("demandaId");
+            // B11 requirement: a closed demanda is refused with its own failure (a field error
+            // on `demandaId`), never the "already decided" conflict above, and nothing is written.
+            if (encerrada(d)) return invalido("demandaId");
             o.demandaId = d.id;
             o.origem = "REVISAO";
             o.revisadaPor = NOME_GESTOR_DEMO;

@@ -14,6 +14,12 @@ import { PainelDeRevisao, type CandidataDaTela } from "./PainelDeRevisao";
 
 const LINK_NAV = "rounded-10 border border-line-2 bg-white px-4 py-2.5 text-[14.5px] font-bold";
 
+/** Epoch milliseconds of an ISO instant; an unreadable one sorts last. */
+function instante(iso: string): number {
+  const valor = Date.parse(iso);
+  return Number.isNaN(valor) ? Number.POSITIVE_INFINITY : valor;
+}
+
 /**
  * Review of one occurrence waiting in `EM_REVISAO` (spec T14, AC-25 to AC-27). Server Component
  * mounted by both pages behind Suspense (`cacheComponents`): `/revisao` opens the first item (the
@@ -59,7 +65,13 @@ export async function DetalheRevisao({
     );
   }
 
-  const itens = fila.valor;
+  // The port documents "oldest first" (A13) but nothing enforces it: sort here so "i de N",
+  // Anterior and Próxima never depend on the repository's order (ties by id).
+  const itens = [...fila.valor].sort(
+    (a, b) =>
+      instante(a.ocorrencia.criadoEm) - instante(b.ocorrencia.criadoEm) ||
+      a.ocorrencia.id - b.ocorrencia.id,
+  );
   if (itens.length === 0) {
     return (
       <main className="flex flex-col gap-6 p-8">
@@ -101,6 +113,15 @@ export async function DetalheRevisao({
 
   const anterior = itens[indice - 1];
   const proximo = itens[indice + 1];
+  // Where to go once this item is decided (AC-27): the next one; for the last item, the nearest
+  // remaining one (the previous), not silently the first; with no other item, the queue root,
+  // which shows the empty state.
+  const destinoAposDecidir =
+    proximo !== undefined
+      ? `/revisao/${proximo.ocorrencia.id}`
+      : anterior !== undefined
+        ? `/revisao/${anterior.ocorrencia.id}`
+        : "/revisao";
   // Read after the awaits above (request-time work), so it is allowed under `cacheComponents`.
   const agora = new Date();
   const candidatas: CandidataDaTela[] = [...item.candidatas]
@@ -166,7 +187,7 @@ export async function DetalheRevisao({
           key={item.ocorrencia.id}
           ocorrenciaId={item.ocorrencia.id}
           candidatas={candidatas}
-          proximoHref={proximo === undefined ? "/revisao" : `/revisao/${proximo.ocorrencia.id}`}
+          proximoHref={destinoAposDecidir}
         />
       </div>
     </main>

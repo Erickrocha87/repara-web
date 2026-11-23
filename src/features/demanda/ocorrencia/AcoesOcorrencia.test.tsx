@@ -64,7 +64,8 @@ function montar(props: Partial<AcoesOcorrenciaProps> = {}) {
 
 const gatilhoSeparar = () => screen.getByRole("button", { name: "Separar em nova demanda" });
 const gatilhoCategoria = () => screen.getByRole("button", { name: "Corrigir categoria" });
-const aviso = () => screen.getByRole("group", { name: "Aviso" });
+// Notice and summary groups are named by their message (`aria-labelledby`), so the name is the text.
+const aviso = (nome: string | RegExp) => screen.getByRole("group", { name: nome });
 const confirmar = () =>
   // While sending the name gains a visually hidden "Enviando…", hence the pattern.
   screen.getAllByRole("button", { name: /Separar em nova demanda/ }).find((b) => b.getAttribute("type") === "submit") as HTMLButtonElement;
@@ -127,7 +128,8 @@ describe("AcoesOcorrencia: separar dialog", () => {
     await user.click(confirmar());
 
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    const resumo = aviso();
+    const resumo = aviso("Ocorrência separada na nova demanda 77.");
+    expect(resumo.getAttribute("aria-label")).toBeNull();
     expect(resumo.textContent).toContain("Ocorrência separada na nova demanda 77.");
     expect(screen.getByRole("link", { name: "Ver nova demanda 77" }).getAttribute("href")).toBe("/demandas/77");
     await waitFor(() => expect(document.activeElement).toBe(resumo));
@@ -139,7 +141,7 @@ describe("AcoesOcorrencia: separar dialog", () => {
   it("there is no notice before anything succeeded", () => {
     montar();
 
-    expect(screen.queryByRole("group", { name: "Aviso" })).toBeNull();
+    expect(screen.queryByRole("group", { name: /Ocorrência separada|Categoria corrigida/ })).toBeNull();
   });
 
   it("a conflict stays in the dialog, focused in the summary", async () => {
@@ -150,7 +152,10 @@ describe("AcoesOcorrencia: separar dialog", () => {
 
     await user.click(confirmar());
 
-    const resumo = await screen.findByRole("group", { name: "Aviso" });
+    // Named by both paragraphs: the message and the complement.
+    const resumo = await screen.findByRole("group", {
+      name: "Esta demanda mudou enquanto você editava. Os dados foram atualizados. Revise e tente de novo.",
+    });
     expect(resumo.textContent).toContain("Esta demanda mudou enquanto você editava.");
     expect(resumo.textContent).toContain("Os dados foram atualizados.");
     await waitFor(() => expect(document.activeElement).toBe(resumo));
@@ -165,7 +170,7 @@ describe("AcoesOcorrencia: separar dialog", () => {
 
     await user.click(confirmar());
 
-    expect((await screen.findByRole("group", { name: "Aviso" })).textContent).toBe(
+    expect((await screen.findByRole("group", { name: "Erro no servidor. Tente novamente." })).textContent).toBe(
       "Erro no servidor. Tente novamente.",
     );
     expect(screen.getAllByText("Erro no servidor. Tente novamente.")).toHaveLength(1);
@@ -180,7 +185,7 @@ describe("AcoesOcorrencia: separar dialog", () => {
     await user.keyboard("{Escape}");
     await user.click(gatilhoSeparar());
 
-    expect(screen.queryByRole("group", { name: "Aviso" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Erro no servidor. Tente novamente." })).toBeNull();
   });
 
   it("while sending, the button is busy, more clicks send nothing and Escape does not close", async () => {
@@ -204,7 +209,7 @@ describe("AcoesOcorrencia: separar dialog", () => {
     concluir(SEPARADA);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(mocks.separarOcorrencia).toHaveBeenCalledTimes(1);
-    expect(aviso().textContent).toContain("nova demanda 77");
+    expect(aviso(/nova demanda 77/).textContent).toContain("nova demanda 77");
   });
 
   it("a demanda that becomes closed while the dialog is open keeps it open and says so", async () => {
@@ -215,7 +220,7 @@ describe("AcoesOcorrencia: separar dialog", () => {
     rerender(<Cena encerrada />);
 
     expect(screen.getByRole("dialog")).toBeTruthy();
-    const resumo = await screen.findByRole("group", { name: "Aviso" });
+    const resumo = await screen.findByRole("group", { name: "Demanda encerrada." });
     expect(resumo.textContent).toBe("Demanda encerrada.");
     await waitFor(() => expect(document.activeElement).toBe(resumo));
     expect(confirmar().disabled).toBe(false);
@@ -231,9 +236,13 @@ describe("AcoesOcorrencia: separar dialog", () => {
 
     rerender(<Cena unica />);
 
-    expect((await screen.findByRole("group", { name: "Aviso" })).textContent).toBe(
-      "Esta é a única ocorrência da demanda e não pode ser separada.",
-    );
+    expect(
+      (
+        await screen.findByRole("group", {
+          name: "Esta é a única ocorrência da demanda e não pode ser separada.",
+        })
+      ).textContent,
+    ).toBe("Esta é a única ocorrência da demanda e não pode ser separada.");
     expect(confirmar().getAttribute("aria-disabled")).toBe("true");
   });
 });
@@ -354,7 +363,7 @@ describe("AcoesOcorrencia: corrigir categoria panel", () => {
     await user.click(salvar());
 
     await waitFor(() => expect(screen.queryByRole("region", { name: "Corrigir categoria" })).toBeNull());
-    const resumo = aviso();
+    const resumo = aviso(/^Categoria corrigida para Esgoto\./);
     expect(resumo.textContent).toContain("Categoria corrigida para Esgoto.");
     expect(screen.queryByRole("link")).toBeNull();
     await waitFor(() => expect(document.activeElement).toBe(resumo));
@@ -370,13 +379,13 @@ describe("AcoesOcorrencia: corrigir categoria panel", () => {
 
     const texto = await screen.findByText("Escolha uma das categorias da lista.");
     expect(screen.getByRole("group", { name: "Categorias" }).getAttribute("aria-describedby")).toBe(texto.id);
-    const resumo = screen.getByRole("group", { name: "Aviso" });
+    const resumo = screen.getByRole("group", { name: "Revise o campo indicado." });
     await waitFor(() => expect(document.activeElement).toBe(resumo));
 
     await user.click(screen.getByRole("button", { name: "Dejeto" }));
 
     expect(screen.queryByText("Escolha uma das categorias da lista.")).toBeNull();
-    expect(screen.queryByRole("group", { name: "Aviso" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Revise o campo indicado." })).toBeNull();
     expect(screen.getByRole("group", { name: "Categorias" }).getAttribute("aria-describedby")).toBeNull();
   });
 
@@ -389,7 +398,9 @@ describe("AcoesOcorrencia: corrigir categoria panel", () => {
 
     await user.click(salvar());
 
-    const resumo = await screen.findByRole("group", { name: "Aviso" });
+    const resumo = await screen.findByRole("group", {
+      name: "Esta demanda mudou enquanto você editava. Os dados foram atualizados. Revise e tente de novo.",
+    });
     expect(resumo.textContent).toContain("Os dados foram atualizados.");
     await waitFor(() => expect(document.activeElement).toBe(resumo));
     expect(screen.getByRole("region", { name: "Corrigir categoria" })).toBeTruthy();
@@ -480,7 +491,7 @@ describe("AcoesOcorrencia: corrigir categoria panel", () => {
     rerender(<Cena encerrada />);
 
     expect(screen.getByRole("region", { name: "Corrigir categoria" })).toBeTruthy();
-    const resumo = await screen.findByRole("group", { name: "Aviso" });
+    const resumo = await screen.findByRole("group", { name: "Demanda encerrada." });
     expect(resumo.textContent).toBe("Demanda encerrada.");
     await waitFor(() => expect(document.activeElement).toBe(resumo));
     expect(salvar().getAttribute("aria-disabled")).toBe("true");

@@ -1,4 +1,5 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { falhou, ok } from "@/server/api/falhas";
@@ -10,14 +11,16 @@ const mocks = vi.hoisted(() => ({
   sessaoOuTela: vi.fn(),
   revisoes: vi.fn(),
   notFound: vi.fn(),
+  replace: vi.fn(),
+  decidirRevisao: vi.fn(),
 }));
 
 vi.mock("@/features/shell/sessao-ou-tela", () => ({ sessaoOuTela: mocks.sessaoOuTela }));
 vi.mock("next/navigation", () => ({
   notFound: mocks.notFound,
-  useRouter: () => ({ replace: vi.fn() }),
+  useRouter: () => ({ replace: mocks.replace }),
 }));
-vi.mock("./actions", () => ({ decidirRevisao: vi.fn() }));
+vi.mock("./actions", () => ({ decidirRevisao: mocks.decidirRevisao }));
 
 const BURACO = { id: 1, codigo: "BURACO", nome: "Buraco" };
 
@@ -81,6 +84,10 @@ beforeEach(() => {
   mocks.notFound.mockReset().mockImplementation(() => {
     throw new Error("NEXT_NOT_FOUND");
   });
+  mocks.replace.mockReset();
+  mocks.decidirRevisao
+    .mockReset()
+    .mockResolvedValue({ tipo: "sucesso", mensagem: "Nova demanda 77 criada a partir da ocorrência.", demandaId: 77 });
 });
 
 describe("DetalheRevisao: session", () => {
@@ -148,6 +155,56 @@ describe("DetalheRevisao: queue position", () => {
 
     const nav = screen.getByRole("navigation", { name: "Fila de revisão" });
     expect(within(nav).getByText("Próxima").getAttribute("aria-disabled")).toBe("true");
+  });
+
+  it("sorts the queue oldest first even when the repository does not (ties by id)", async () => {
+    const em = (id: number, criadoEm: string): ItemRevisao => {
+      const base = item(id);
+      return { ...base, ocorrencia: { ...base.ocorrencia, criadoEm } };
+    };
+    mocks.revisoes.mockResolvedValue(
+      ok([
+        em(9, "2026-11-22T10:00:00Z"),
+        em(8, "2026-11-20T10:00:00Z"),
+        em(7, "2026-11-20T10:00:00Z"),
+      ]),
+    );
+
+    await renderizar();
+
+    // Oldest first: 7 and 8 tie (by id), 9 is the newest.
+    expect(screen.getByText("Ocorrência 1 de 3")).toBeTruthy();
+    expect(screen.getByText("Relato 7")).toBeTruthy();
+    const nav = screen.getByRole("navigation", { name: "Fila de revisão" });
+    expect(within(nav).getByRole("link", { name: "Próxima" }).getAttribute("href")).toBe("/revisao/8");
+  });
+
+  it("after deciding, the screen moves to the next item", async () => {
+    const user = userEvent.setup();
+    await renderizar("6");
+
+    await user.click(screen.getByRole("button", { name: "Criar nova demanda" }));
+
+    await waitFor(() => expect(mocks.replace).toHaveBeenCalledWith("/revisao/7"));
+  });
+
+  it("after deciding the LAST item, the screen moves to the previous (nearest remaining), not the first", async () => {
+    const user = userEvent.setup();
+    await renderizar("7");
+
+    await user.click(screen.getByRole("button", { name: "Criar nova demanda" }));
+
+    await waitFor(() => expect(mocks.replace).toHaveBeenCalledWith("/revisao/6"));
+  });
+
+  it("after deciding the only item, the screen goes to the queue root (the empty state)", async () => {
+    const user = userEvent.setup();
+    mocks.revisoes.mockResolvedValue(ok([item(5)]));
+    await renderizar();
+
+    await user.click(screen.getByRole("button", { name: "Criar nova demanda" }));
+
+    await waitFor(() => expect(mocks.replace).toHaveBeenCalledWith("/revisao"));
   });
 
   it.each(["abc", "0", "-1", "1.5", "007", "1e3"])("an invalid id (%j) is not-found", async (id) => {

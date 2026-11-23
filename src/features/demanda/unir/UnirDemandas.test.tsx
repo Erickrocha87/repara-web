@@ -17,7 +17,8 @@ vi.mock("./actions", () => ({
 }));
 vi.mock("./navegar", () => ({ irParaEntrar: mocks.irParaEntrar }));
 
-const aviso = () => screen.getByRole("group", { name: "Aviso" });
+// The summary group is named by its message (`aria-labelledby`), so the name is the text.
+const aviso = (nome: string | RegExp) => screen.getByRole("group", { name: nome });
 
 const PROPS: UnirDemandasProps = { demandaId: 42, relatos: 2, versao: "v1", encerrada: false };
 
@@ -336,7 +337,11 @@ describe("UnirDemandas: submit", () => {
 
     await user.click(unir());
 
-    const resumo = await screen.findByRole("group", { name: "Aviso" });
+    // Named by both paragraphs: the message and the complement.
+    const resumo = await screen.findByRole("group", {
+      name: "Esta demanda mudou enquanto você editava. Os dados foram atualizados. Revise e tente de novo.",
+    });
+    expect(resumo.getAttribute("aria-label")).toBeNull();
     expect(resumo.textContent).toContain("Esta demanda mudou enquanto você editava.");
     expect(resumo.textContent).toContain("Os dados foram atualizados.");
     await waitFor(() => expect(document.activeElement).toBe(resumo));
@@ -357,7 +362,7 @@ describe("UnirDemandas: submit", () => {
 
     await user.click(unir());
 
-    const resumo = await screen.findByRole("group", { name: "Aviso" });
+    const resumo = await screen.findByRole("group", { name: "Erro no servidor. Tente novamente." });
     await waitFor(() => expect(document.activeElement).toBe(resumo));
     expect(screen.queryByRole("alert")).toBeNull();
     expect(resumo.closest("[aria-live]")).toBeNull();
@@ -380,7 +385,7 @@ describe("UnirDemandas: submit", () => {
     await waitFor(() => expect(primeira.getAttribute("aria-invalid")).toBe("true"));
     expect(primeira.getAttribute("aria-describedby")).toBe(erro.id);
     await waitFor(() => expect(mocks.buscarCandidatasUniao).toHaveBeenCalledTimes(2));
-    const resumo = aviso();
+    const resumo = aviso("Revise o campo indicado.");
     expect(resumo.textContent).toContain("Revise o campo indicado.");
     // Real focus: after the reload (which unmounts and remounts the radios) it is still on the summary.
     expect(document.activeElement).toBe(resumo);
@@ -405,7 +410,7 @@ describe("UnirDemandas: submit", () => {
     await user.click(screen.getByRole("radio", { name: /Demanda 9/ }));
 
     expect(screen.queryByText("Escolha uma das demandas da lista.")).toBeNull();
-    expect(screen.queryByRole("group", { name: "Aviso" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Revise o campo indicado." })).toBeNull();
     for (const radio of screen.getAllByRole("radio")) {
       expect(radio.getAttribute("aria-invalid")).toBeNull();
     }
@@ -420,7 +425,7 @@ describe("UnirDemandas: submit", () => {
     rerender(<UnirDemandas {...PROPS} encerrada descritoPor="aviso" />);
 
     expect(screen.getByRole("dialog", { name: "Unir demandas" })).toBeTruthy();
-    const resumo = await screen.findByRole("group", { name: "Aviso" });
+    const resumo = await screen.findByRole("group", { name: "Demanda encerrada." });
     expect(resumo.textContent).toBe("Demanda encerrada.");
     await waitFor(() => expect(document.activeElement).toBe(resumo));
     const enviar = unir();
@@ -445,7 +450,9 @@ describe("UnirDemandas: submit", () => {
 
     await user.click(unir());
 
-    expect((await screen.findByRole("group", { name: "Aviso" })).textContent).toBe("Demanda encerrada.");
+    expect((await screen.findByRole("group", { name: "Demanda encerrada." })).textContent).toBe(
+      "Demanda encerrada.",
+    );
     expect(mocks.buscarCandidatasUniao).toHaveBeenCalledTimes(1);
   });
 
@@ -465,7 +472,7 @@ describe("UnirDemandas: submit", () => {
     await user.click(screen.getByRole("button", { name: "Unir" }));
 
     await screen.findAllByRole("radio");
-    expect(screen.queryByRole("group", { name: "Aviso" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Erro no servidor. Tente novamente." })).toBeNull();
     expect((screen.getAllByRole("radio") as HTMLInputElement[]).some((o) => o.checked)).toBe(false);
   });
 });

@@ -15,6 +15,8 @@ vi.mock("@/features/revisao/DetalheRevisao", () => ({
     return <h1>Revisão</h1>;
   },
 }));
+// The layout's notice reads the pathname to drop a stale notice.
+vi.mock("next/navigation", () => ({ usePathname: () => "/revisao" }));
 vi.mock("@/features/revisao/CarregandoRevisao", () => ({
   CarregandoRevisao: () => <p role="status">carregando</p>,
 }));
@@ -46,7 +48,8 @@ describe("paginas de revisao", () => {
     );
 
     expect(screen.getByText("filho")).toBeTruthy();
-    expect(screen.queryByRole("group", { name: "Aviso" })).toBeNull();
+    // A notice group is named by its message; none exists yet.
+    expect(screen.queryAllByRole("group")).toHaveLength(0);
   });
 
   it("not-found shows the copy and a link back to the queue", () => {

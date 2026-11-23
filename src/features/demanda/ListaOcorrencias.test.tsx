@@ -70,7 +70,8 @@ describe("ListaOcorrencias", () => {
   it("shows no notice before any action succeeded", () => {
     render(<ListaOcorrencias demandaId={7} pagina={{ itens: itens(2), total: 2 }} paginasVisiveis={1} />);
 
-    expect(screen.queryByRole("group", { name: "Aviso" })).toBeNull();
+    // The notice group is named by its message.
+    expect(screen.queryByRole("group", { name: /Ocorrência separada|Categoria corrigida/ })).toBeNull();
   });
 
   it("shows an empty state when there is nothing to list", () => {

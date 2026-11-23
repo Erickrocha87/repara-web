@@ -485,6 +485,26 @@ describe("revisao", () => {
     );
   });
 
+  it("recusa ASSOCIAR a demanda encerrada com falha propria (nao o conflito) e nao grava nada (B11)", async () => {
+    const { repo } = await preparar();
+    const d = valor(await repo.demanda(4));
+    valor(await repo.alterarSituacao({ demandaId: 4, status: "REJEITADA", versao: d.versao }));
+    const versaoAntes = valor(await repo.demanda(4)).versao;
+    const relatosAntes = valor(await repo.demanda(4)).relatos;
+
+    const r = await repo.decidirRevisao({ decisao: "ASSOCIAR", ocorrenciaId: 101, demandaId: 4 });
+
+    expect(r.ok).toBe(false);
+    expect(tipoDaFalha(r)).toBe("requisicaoInvalida");
+    if (!r.ok && r.falha.tipo === "requisicaoInvalida") expect(r.falha.campos).toEqual(["demandaId"]);
+    // Nothing was written: the occurrence is still waiting and the demanda is untouched.
+    expect(valor(await repo.revisao(101)).ocorrencia.id).toBe(101);
+    expect(valor(await repo.demanda(4)).versao).toBe(versaoAntes);
+    expect(valor(await repo.demanda(4)).relatos).toBe(relatosAntes);
+    // The occurrence can still be decided (not "already decided").
+    expect(valor(await repo.decidirRevisao({ decisao: "ASSOCIAR", ocorrenciaId: 101, demandaId: 1 })).demandaId).toBe(1);
+  });
+
   it("segunda decisao sobre o mesmo item e conflito (outro gestor ja decidiu)", async () => {
     const { repo } = await preparar();
     valor(await repo.decidirRevisao({ decisao: "NAO_ASSOCIAR", ocorrenciaId: 101 }));

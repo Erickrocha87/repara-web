@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useEffect, useRef, useState, type FormEvent } from "react";
+import { useActionState, useEffect, useId, useRef, useState, type FormEvent } from "react";
 
 import { Button } from "@/ui/Button";
 import { Dialog } from "@/ui/Dialog";
@@ -213,6 +213,8 @@ function ConteudoUniao({
   const erroDaEscolha = erro?.causa === "campo" ? erro.campos.origemId : undefined;
   // The demanda closed while the dialog was open: say so, whatever else happened.
   const mensagemDoResumo = encerrada ? MSG_ENCERRADA : erro?.mensagem;
+  const complementoDoResumo = !encerrada && erro?.causa === "conflito";
+  const idResumo = useId();
 
   // One announcement: the summary is a focused group, not also a live region. Focus goes to
   // the summary (not to the radio): a stale choice reloads the list, which would unmount the
@@ -260,13 +262,18 @@ function ConteudoUniao({
             key={`${tentativa}-${encerrada}`}
             ref={resumo}
             role="group"
-            aria-label="Aviso"
+            // Named by its text (not a bare label), so focusing the group announces the message.
+            aria-labelledby={
+              complementoDoResumo ? `${idResumo} ${idResumo}-complemento` : idResumo
+            }
             tabIndex={-1}
             className="rounded-10 border border-warn bg-white p-3 text-[14px] font-semibold text-warn"
           >
-            <p>{mensagemDoResumo}</p>
-            {!encerrada && erro?.causa === "conflito" ? (
-              <p className="font-normal">Os dados foram atualizados. Revise e tente de novo.</p>
+            <p id={idResumo}>{mensagemDoResumo}</p>
+            {complementoDoResumo ? (
+              <p id={`${idResumo}-complemento`} className="font-normal">
+                Os dados foram atualizados. Revise e tente de novo.
+              </p>
             ) : null}
           </div>
         ) : null}

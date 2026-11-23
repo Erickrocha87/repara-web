@@ -7,7 +7,6 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
-  type ReactNode,
 } from "react";
 
 import type { Categoria } from "@/server/painel/dominio";
@@ -56,9 +55,15 @@ export type AcoesOcorrenciaProps = {
   descritoPor?: string;
 };
 
-/** Summary of a failure. It takes focus when it mounts: give it a new `key` for a new failure. */
-function ResumoDeErro({ children }: { children: ReactNode }) {
+/**
+ * Summary of a failure. It takes focus when it mounts: give it a new `key` for a new failure. The
+ * group is named by its text (`aria-labelledby`: the message and, when present, the complement),
+ * so focusing it announces the message and not a bare label.
+ */
+function ResumoDeErro({ mensagem, complemento }: { mensagem: string; complemento?: string }) {
   const ref = useRef<HTMLDivElement>(null);
+  const idMensagem = useId();
+  const idComplemento = useId();
   useEffect(() => {
     ref.current?.focus();
   }, []);
@@ -66,14 +71,21 @@ function ResumoDeErro({ children }: { children: ReactNode }) {
     <div
       ref={ref}
       role="group"
-      aria-label="Aviso"
+      aria-labelledby={complemento === undefined ? idMensagem : `${idMensagem} ${idComplemento}`}
       tabIndex={-1}
       className="rounded-10 border border-warn bg-white p-3 text-[14px] font-semibold text-warn"
     >
-      {children}
+      <p id={idMensagem}>{mensagem}</p>
+      {complemento === undefined ? null : (
+        <p id={idComplemento} className="font-normal">
+          {complemento}
+        </p>
+      )}
     </div>
   );
 }
+
+const MSG_COMPLEMENTO_CONFLITO = "Os dados foram atualizados. Revise e tente de novo.";
 
 export function AcoesOcorrencia({
   demandaId,
@@ -238,12 +250,15 @@ function FormularioSeparar({
       <input type="hidden" name="versao" value={versao} />
 
       {mensagem === undefined ? null : (
-        <ResumoDeErro key={`${tentativa}-${bloqueio ?? ""}`}>
-          <p>{mensagem}</p>
-          {bloqueio === undefined && erro?.causa === "conflito" ? (
-            <p className="font-normal">Os dados foram atualizados. Revise e tente de novo.</p>
-          ) : null}
-        </ResumoDeErro>
+        <ResumoDeErro
+          key={`${tentativa}-${bloqueio ?? ""}`}
+          mensagem={mensagem}
+          complemento={
+            bloqueio === undefined && erro?.causa === "conflito"
+              ? MSG_COMPLEMENTO_CONFLITO
+              : undefined
+          }
+        />
       )}
 
       <p className="text-[14.5px] text-ink-2">
@@ -359,12 +374,13 @@ function PainelCategoria({
         </h4>
 
         {mensagem === undefined ? null : (
-          <ResumoDeErro key={`${tentativa}-${encerrada}`}>
-            <p>{mensagem}</p>
-            {!encerrada && erro?.causa === "conflito" ? (
-              <p className="font-normal">Os dados foram atualizados. Revise e tente de novo.</p>
-            ) : null}
-          </ResumoDeErro>
+          <ResumoDeErro
+            key={`${tentativa}-${encerrada}`}
+            mensagem={mensagem}
+            complemento={
+              !encerrada && erro?.causa === "conflito" ? MSG_COMPLEMENTO_CONFLITO : undefined
+            }
+          />
         )}
 
         <div

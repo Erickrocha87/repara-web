@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -11,7 +11,10 @@ import { PainelDeRevisao, type CandidataDaTela, type PainelDeRevisaoProps } from
 const mocks = vi.hoisted(() => ({ decidirRevisao: vi.fn(), replace: vi.fn() }));
 
 vi.mock("./actions", () => ({ decidirRevisao: mocks.decidirRevisao }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: mocks.replace }) }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ replace: mocks.replace }),
+  usePathname: () => "/revisao/5",
+}));
 
 const BURACO = { id: 1, codigo: "BURACO", nome: "Buraco" };
 
@@ -75,7 +78,10 @@ function montar(props: Partial<PainelDeRevisaoProps> = {}) {
 
 const associar = () => screen.getByRole("button", { name: /É o mesmo problema/ });
 const diferentes = () => screen.getByRole("button", { name: /São problemas diferentes/ });
-const aviso = () => screen.getByRole("group", { name: "Aviso" });
+// A notice group is named by its message (`aria-labelledby`), so the name IS the text.
+const aviso = (mensagem: string) => screen.getByRole("group", { name: mensagem });
+const MSG_SUCESSO = "Ocorrência associada à demanda 12.";
+const MSG_CONFLITO = "Outra pessoa já decidiu esta ocorrência.";
 
 function dadosEnviados(chamada = 0): Record<string, FormDataEntryValue> {
   const dados = mocks.decidirRevisao.mock.calls[chamada][1] as FormData;
@@ -140,9 +146,12 @@ describe("PainelDeRevisao: associate", () => {
     await user.click(associar());
 
     await waitFor(() => expect(mocks.replace).toHaveBeenCalledWith("/revisao/6"));
-    const resumo = aviso();
+    const resumo = aviso(MSG_SUCESSO);
     expect(resumo.textContent).toContain("Ocorrência associada à demanda 12.");
     expect(within(resumo).getByRole("link", { name: "Ver demanda 12" }).getAttribute("href")).toBe("/demandas/12");
+    // Named by its message, not by a bare "Aviso" label.
+    expect(resumo.getAttribute("aria-label")).toBeNull();
+    expect(document.getElementById(resumo.getAttribute("aria-labelledby") ?? "")?.textContent).toBe(MSG_SUCESSO);
     await waitFor(() => expect(document.activeElement).toBe(resumo));
     // One announcement: a focused group, not also a live region.
     expect(screen.queryByRole("alert")).toBeNull();
@@ -180,7 +189,9 @@ describe("PainelDeRevisao: create a new demanda", () => {
 
     await waitFor(() => expect(mocks.replace).toHaveBeenCalledWith("/revisao/6"));
     expect(dadosEnviados()).toEqual({ decisao: "NAO_ASSOCIAR", ocorrenciaId: "5" });
-    expect(aviso().textContent).toContain("Nova demanda 77 criada a partir da ocorrência.");
+    expect(aviso("Nova demanda 77 criada a partir da ocorrência.").textContent).toContain(
+      "Nova demanda 77 criada a partir da ocorrência.",
+    );
     expect(screen.getByRole("link", { name: "Ver demanda 77" })).toBeTruthy();
   });
 });
@@ -193,7 +204,7 @@ describe("PainelDeRevisao: conflict (someone else decided)", () => {
     await user.click(associar());
 
     await waitFor(() => expect(mocks.replace).toHaveBeenCalledWith("/revisao/6"));
-    const resumo = aviso();
+    const resumo = aviso(MSG_CONFLITO);
     expect(resumo.textContent).toBe("Outra pessoa já decidiu esta ocorrência.");
     expect(within(resumo).queryByRole("link")).toBeNull();
     await waitFor(() => expect(document.activeElement).toBe(resumo));
@@ -208,8 +219,9 @@ describe("PainelDeRevisao: failures", () => {
 
     await user.click(associar());
 
-    const resumo = await screen.findByRole("group", { name: "Aviso" });
+    const resumo = await screen.findByRole("group", { name: "Erro no servidor. Tente novamente." });
     expect(resumo.textContent).toBe("Erro no servidor. Tente novamente.");
+    expect(resumo.getAttribute("aria-label")).toBeNull();
     await waitFor(() => expect(document.activeElement).toBe(resumo));
     expect(screen.getAllByText("Erro no servidor. Tente novamente.")).toHaveLength(1);
     expect(mocks.replace).not.toHaveBeenCalled();
@@ -240,12 +252,17 @@ describe("PainelDeRevisao: failures", () => {
 
     const texto = await screen.findByText("Escolha uma das candidatas da lista.");
     expect(screen.getByRole("group", { name: "Candidatas" }).getAttribute("aria-describedby")).toBe(texto.id);
-    expect(screen.getByRole("group", { name: "Aviso" }).textContent).toBe("Revise o campo indicado.");
+    expect(screen.getByRole("group", { name: "Revise o campo indicado." }).textContent).toBe(
+      "Revise o campo indicado.",
+    );
+    // The button that triggered the error is described by it too.
+    expect(associar().getAttribute("aria-describedby")).toBe(texto.id);
 
     await user.click(screen.getByRole("button", { name: "Próxima candidata" }));
 
     expect(screen.queryByText("Escolha uma das candidatas da lista.")).toBeNull();
-    expect(screen.queryByRole("group", { name: "Aviso" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Revise o campo indicado." })).toBeNull();
+    expect(associar().getAttribute("aria-describedby")).toBeNull();
     expect(screen.getByRole("group", { name: "Candidatas" }).getAttribute("aria-describedby")).toBeNull();
   });
 });
@@ -271,6 +288,43 @@ describe("PainelDeRevisao: double submit guard", () => {
 
     concluir(SUCESSO);
     await waitFor(() => expect(mocks.replace).toHaveBeenCalledTimes(1));
+  });
+
+  it("two submits fired in the same tick send one decision (the guard persists after success)", async () => {
+    montar({ candidatas: [candidata(12), candidata(13)] });
+    const formulario = associar().closest("form") as HTMLFormElement;
+    const outro = diferentes().closest("form") as HTMLFormElement;
+
+    act(() => {
+      fireEvent.submit(formulario);
+      fireEvent.submit(formulario);
+      fireEvent.submit(outro);
+    });
+
+    await waitFor(() => expect(mocks.replace).toHaveBeenCalledTimes(1));
+    // Let any queued action run before counting.
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(mocks.decidirRevisao).toHaveBeenCalledTimes(1);
+    expect(mocks.replace).toHaveBeenCalledTimes(1);
+  });
+
+  it("after a conflict a late second submit is not sent either", async () => {
+    mocks.decidirRevisao.mockResolvedValue(CONFLITO);
+    montar();
+    const formulario = associar().closest("form") as HTMLFormElement;
+
+    act(() => {
+      fireEvent.submit(formulario);
+      fireEvent.submit(formulario);
+    });
+
+    await waitFor(() => expect(mocks.replace).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(mocks.decidirRevisao).toHaveBeenCalledTimes(1);
   });
 
   it("after a decision both buttons stay blocked while the screen moves on", async () => {

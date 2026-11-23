@@ -1,7 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 /**
  * Notice of the per-occurrence actions (spec AC-23, AC-24). After a success the card that
@@ -28,6 +36,7 @@ export function useAnunciarOcorrencia(): (aviso: AvisoOcorrencia) => void {
 export function AvisosOcorrencias({ children }: { children: ReactNode }) {
   const [aviso, setAviso] = useState<AvisoOcorrencia | undefined>(undefined);
   const regiao = useRef<HTMLDivElement>(null);
+  const idMensagem = useId();
 
   // Runs after the dialog's own cleanup (which tries to refocus the removed trigger).
   useEffect(() => {
@@ -40,11 +49,12 @@ export function AvisosOcorrencias({ children }: { children: ReactNode }) {
         <div
           ref={regiao}
           role="group"
-          aria-label="Aviso"
+          // Named by its message, so focusing the group announces the text and not a bare label.
+          aria-labelledby={idMensagem}
           tabIndex={-1}
           className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-12 border border-line bg-canvas p-4 text-[14.5px] font-bold text-brand"
         >
-          <p>{aviso.mensagem}</p>
+          <p id={idMensagem}>{aviso.mensagem}</p>
           {aviso.demandaNovaId === undefined ? null : (
             <Link
               href={`/demandas/${aviso.demandaNovaId}`}

@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useActionState, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useActionState, useEffect, useId, useRef, useState } from "react";
 
 import type { CandidataRevisao } from "@/server/painel/dominio";
 import { Button } from "@/ui/Button";
@@ -33,13 +33,17 @@ export type CandidataDaTela = { candidata: CandidataRevisao; dias: number | unde
 export type PainelDeRevisaoProps = {
   ocorrenciaId: number;
   candidatas: readonly CandidataDaTela[];
-  /** Where to go after a decision: the next item of the queue, or `/revisao`. */
+  /** Where to go after a decision: the next item, else the previous one, else `/revisao`. */
   proximoHref: string;
 };
 
-/** Summary of a failure. It takes focus when it mounts: give it a new `key` for a new failure. */
-function ResumoDeErro({ children }: { children: ReactNode }) {
+/**
+ * Summary of a failure. It takes focus when it mounts: give it a new `key` for a new failure. The
+ * group is named by its message (`aria-labelledby`), so focusing it announces the text.
+ */
+function ResumoDeErro({ mensagem }: { mensagem: string }) {
   const ref = useRef<HTMLDivElement>(null);
+  const idMensagem = useId();
   useEffect(() => {
     ref.current?.focus();
   }, []);
@@ -47,11 +51,11 @@ function ResumoDeErro({ children }: { children: ReactNode }) {
     <div
       ref={ref}
       role="group"
-      aria-label="Aviso"
+      aria-labelledby={idMensagem}
       tabIndex={-1}
       className="rounded-10 border border-warn bg-white p-3 text-[14px] font-semibold text-warn"
     >
-      {children}
+      <p id={idMensagem}>{mensagem}</p>
     </div>
   );
 }
@@ -67,19 +71,25 @@ export function PainelDeRevisao({ ocorrenciaId, candidatas, proximoHref }: Paine
   // Counts submissions: a repeated identical error is a new summary (and a new focus).
   const [tentativa, setTentativa] = useState(0);
   const emEnvio = useRef(false);
+  // Persistent: set once the item is decided (success or conflict) and never reset. React queues
+  // the actions of `useActionState`, so a second submit fired in the same tick would run after
+  // the first one ended, when `emEnvio` is already false again.
+  const decidida = useRef(false);
 
   const [estado, acao, pendente] = useActionState(
     async (anterior: EstadoRevisao, dados: FormData): Promise<EstadoRevisao> => {
       // Same-tick guard: `pendente` only changes on the next render.
-      if (emEnvio.current) return anterior;
+      if (emEnvio.current || decidida.current) return anterior;
       emEnvio.current = true;
       setTentativa((n) => n + 1);
       try {
         const novo = await decidirRevisao(anterior, dados);
         if (novo.tipo === "sucesso") {
+          decidida.current = true;
           anunciar({ mensagem: novo.mensagem, demandaId: novo.demandaId });
           router.replace(proximoHref);
         } else if (novo.tipo === "erro" && novo.causa === "conflito") {
+          decidida.current = true;
           anunciar({ mensagem: novo.mensagem });
           router.replace(proximoHref);
         }
@@ -168,9 +178,7 @@ export function PainelDeRevisao({ ocorrenciaId, candidatas, proximoHref }: Paine
       )}
 
       {erro === undefined ? null : (
-        <ResumoDeErro key={tentativa}>
-          <p>{erro.mensagem}</p>
-        </ResumoDeErro>
+        <ResumoDeErro key={tentativa} mensagem={erro.mensagem} />
       )}
 
       <div className="flex flex-wrap items-start justify-end gap-3 border-t border-line pt-4">
@@ -186,6 +194,7 @@ export function PainelDeRevisao({ ocorrenciaId, candidatas, proximoHref }: Paine
             <Button
               type="submit"
               variant="primary"
+              aria-describedby={erroDoCampo === undefined ? undefined : idErro}
               softDisabled={concluido || (pendente && enviando !== "ASSOCIAR")}
               pending={pendente && enviando === "ASSOCIAR"}
             >
