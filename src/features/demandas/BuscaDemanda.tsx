@@ -16,6 +16,13 @@ import type { ParametrosFila } from "./parametros";
  * Component, never the repository or the session.
  */
 export function BuscaDemanda({ parametros }: { parametros: ParametrosFila }) {
+  // The URL is the source of truth: when it changes (tab, filter, page, a new `q`)
+  // the form starts over, so an old error message or typed text never outlives the
+  // state it was about. `useActionState` keeps its state across prop changes, hence the key.
+  return <FormularioDeBusca key={JSON.stringify(parametros)} parametros={parametros} />;
+}
+
+function FormularioDeBusca({ parametros }: { parametros: ParametrosFila }) {
   const [estado, acao, pendente] = useActionState<EstadoBusca, FormData>(
     buscarDemanda,
     ESTADO_BUSCA_INICIAL,

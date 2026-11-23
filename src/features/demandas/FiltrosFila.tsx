@@ -25,6 +25,7 @@ export function FiltrosFila({
     <form method="get" action={ROTA_FILA} aria-label="Filtros" className="flex flex-wrap items-end gap-4">
       {parametros.aba === "encerradas" ? <input type="hidden" name="aba" value="encerradas" /> : null}
       {parametros.q ? <input type="hidden" name="q" value={parametros.q} /> : null}
+      {parametros.q && parametros.textoLivre ? <input type="hidden" name="literal" value="1" /> : null}
 
       <Select
         label="Situação"

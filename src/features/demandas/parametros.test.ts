@@ -83,6 +83,40 @@ describe("lerParametrosFila", () => {
     expect(lerParametrosFila({ q: " \n\t " }, COM_BAIRRO).q).toBeUndefined();
   });
 
+  it.each(["7K2MQ9XT", " rpr-7k2m-q9xt ", "RPR 7K2MQ9XT", "7k2m q9xt"])(
+    "ignores a q that normalizes to a tracking code (%j): it must not sit in the URL",
+    (q) => {
+      expect(lerParametrosFila({ q, categoria: "2" }, COM_BAIRRO)).toEqual({
+        aba: "abertas",
+        categoria: 2,
+        pagina: 1,
+      });
+    },
+  );
+
+  it("keeps a code-shaped q only with literal=1 (the action's fallback), remembering the flag", () => {
+    expect(lerParametrosFila({ q: "STAMP123", literal: "1" }, COM_BAIRRO)).toEqual({
+      aba: "abertas",
+      q: "STAMP123",
+      textoLivre: true,
+      pagina: 1,
+    });
+    expect(lerParametrosFila({ q: "STAMP123", literal: "yes" }, COM_BAIRRO).q).toBeUndefined();
+  });
+
+  it("literal=1 alone does nothing and does not mark a normal text", () => {
+    expect(lerParametrosFila({ literal: "1" }, COM_BAIRRO)).toEqual({ aba: "abertas", pagina: 1 });
+    expect(lerParametrosFila({ q: "rua a", literal: "1" }, COM_BAIRRO)).toEqual({
+      aba: "abertas",
+      q: "rua a",
+      pagina: 1,
+    });
+  });
+
+  it("aceitarCodigo (the search action only) keeps the typed code", () => {
+    expect(lerParametrosFila({ q: "7K2MQ9XT" }, { ...COM_BAIRRO, aceitarCodigo: true }).q).toBe("7K2MQ9XT");
+  });
+
   it("keeps markup as plain text (it is escaped on render, never interpreted here)", () => {
     expect(lerParametrosFila({ q: "<img src=x onerror=alert(1)>" }, COM_BAIRRO).q).toBe(
       "<img src=x onerror=alert(1)>",
@@ -101,6 +135,11 @@ describe("hrefDaFila", () => {
     const href = hrefDaFila({ ...base, q: "a&b=c #x", bairro: "São José" });
 
     expect(href).toBe("/demandas?bairro=S%C3%A3o+Jos%C3%A9&q=a%26b%3Dc+%23x");
+  });
+
+  it("carries literal=1 only together with q", () => {
+    expect(hrefDaFila({ ...base, q: "STAMP123", textoLivre: true })).toBe("/demandas?q=STAMP123&literal=1");
+    expect(hrefDaFila({ ...base, q: "STAMP123", textoLivre: true }, { q: undefined })).toBe("/demandas");
   });
 
   it("applies overrides and lets undefined clear a value", () => {

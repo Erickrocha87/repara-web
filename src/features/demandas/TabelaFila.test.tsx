@@ -44,7 +44,7 @@ describe("TabelaFila", () => {
 
     expect([1, 2, 3].map((i) => celulas(i)[0]!.textContent)).toEqual(["51", "52", "53"]);
     expect(
-      screen.getAllByRole("link", { name: /Abrir demanda/ }).map((l) => l.getAttribute("aria-label")),
+      screen.getAllByRole("link", { name: /^Abrir demanda \d+$/ }).map((l) => l.getAttribute("aria-label")),
     ).toEqual(["Abrir demanda 30", "Abrir demanda 10", "Abrir demanda 20"]);
   });
 
@@ -54,6 +54,8 @@ describe("TabelaFila", () => {
     const [, problema, , , , , , acao] = celulas(1);
     expect(within(problema!).getByRole("link").getAttribute("href")).toBe("/demandas/42");
     expect(within(problema!).getByRole("link").textContent).toBe("Buraco");
+    // accessible name says what the link does and still contains the visible text
+    expect(within(problema!).getByRole("link", { name: "Abrir demanda 42: Buraco" })).toBeTruthy();
     expect(within(acao!).getByRole("link", { name: "Abrir demanda 42" }).getAttribute("href")).toBe(
       "/demandas/42",
     );
@@ -137,7 +139,11 @@ describe("TabelaFila", () => {
   it("shows a dash for an unreadable date instead of crashing", () => {
     render(<TabelaFila itens={[demanda(1, { criadoEm: "???" })]} inicio={0} agora={AGORA} />);
 
-    expect(celulas(1)[4]!.textContent).toBe("—");
+    const celula = celulas(1)[4]!;
+    expect(celula.querySelector("[aria-hidden=true]")?.textContent).toBe("—");
+    // announced as text (a bare aria-label on a span is not reliable)
+    expect(celula.querySelector(".sr-only")?.textContent).toBe("Indisponível");
+    expect(celula.querySelector("[aria-label]")).toBeNull();
   });
 
   it("renders text from the backend as text, not markup", () => {

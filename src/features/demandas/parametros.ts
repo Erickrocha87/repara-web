@@ -1,3 +1,4 @@
+import { normalizarCodigoRastreio } from "@/lib/format/codigo";
 import type { Aba, FiltroFila, StatusDemanda } from "@/server/painel/dominio";
 import { STATUS_ABERTOS, STATUS_ENCERRADOS } from "@/server/painel/dominio";
 
@@ -16,6 +17,12 @@ export type ParametrosFila = {
   categoria?: number;
   bairro?: string;
   q?: string;
+  /**
+   * Set (`literal=1` in the URL) only by the search action, after it looked a
+   * code-shaped text up and found nothing: `q` is then a plain word that happens
+   * to look like a code, so the page keeps it as a text search (see `lerParametrosFila`).
+   */
+  textoLivre?: boolean;
   /** 1-based. */
   pagina: number;
 };
@@ -31,6 +38,12 @@ export type OpcoesDeLeitura = {
    * list falls back to "none"; when omitted the id is only checked for shape.
    */
   categoriaIds?: readonly number[];
+  /**
+   * Keep a `q` that normalizes to a tracking code. Only the search action sets it,
+   * because it must see the typed code to look it up. A page never does: a code is a
+   * read capability and must not sit in the URL or the history (AC-15).
+   */
+  aceitarCodigo?: boolean;
 };
 
 // Repeated keys (`?aba=a&aba=b`) arrive as arrays: ambiguous, so they are invalid.
@@ -76,7 +89,19 @@ export function lerParametrosFila(
   }
 
   const bairro = opcoes.suportaBairro ? limpar(texto(bruto.bairro), MAX_BAIRRO) : undefined;
-  const q = limpar(texto(bruto.q), MAX_TEXTO_BUSCA);
+  let q = limpar(texto(bruto.q), MAX_TEXTO_BUSCA);
+  // A code-shaped `q` in a URL is ignored (it would sit in the history). The only
+  // exception is `literal=1`, which the search action adds for a word that looked
+  // like a code but matched no demanda (nothing secret in it).
+  const textoLivre = texto(bruto.literal) === "1";
+  if (
+    q !== undefined &&
+    !opcoes.aceitarCodigo &&
+    !textoLivre &&
+    normalizarCodigoRastreio(q) !== undefined
+  ) {
+    q = undefined;
+  }
 
   const paginaBruta = texto(bruto.pagina);
   const pagina =
@@ -86,7 +111,10 @@ export function lerParametrosFila(
   if (situacao !== undefined) resultado.situacao = situacao;
   if (categoria !== undefined) resultado.categoria = categoria;
   if (bairro !== undefined) resultado.bairro = bairro;
-  if (q !== undefined) resultado.q = q;
+  if (q !== undefined) {
+    resultado.q = q;
+    if (textoLivre && normalizarCodigoRastreio(q) !== undefined) resultado.textoLivre = true;
+  }
   return resultado;
 }
 
@@ -111,7 +139,10 @@ export function hrefDaFila(
   if (p.situacao !== undefined) busca.set("situacao", p.situacao);
   if (p.categoria !== undefined) busca.set("categoria", String(p.categoria));
   if (p.bairro !== undefined) busca.set("bairro", p.bairro);
-  if (p.q !== undefined) busca.set("q", p.q);
+  if (p.q !== undefined) {
+    busca.set("q", p.q);
+    if (p.textoLivre) busca.set("literal", "1");
+  }
   if (p.pagina !== undefined && p.pagina > 1) busca.set("pagina", String(p.pagina));
   const consulta = busca.toString();
   return consulta === "" ? ROTA_FILA : `${ROTA_FILA}?${consulta}`;

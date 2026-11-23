@@ -23,6 +23,10 @@ Every page, layout, route handler and server action that needs the panel already
 
 Every panel page, Server Action and Route Handler must call the session DAL itself (`getGestorAtual()` / `sessaoOuTela()` for pages, `executarComSessao()` for actions and handlers); never rely on the layout or on `proxy.ts`. A test enforces it for pages. Deploy requirements (`NODE_ENV=production`, `X-Forwarded-Host` through the reverse proxy, no BFF login rate limit, best-effort logout revocation, no key rotation, no `next dev` exposed) are in `../session/README.md`, "Deploy notes and residual risks".
 
+## Photo proxy (T9)
+
+`src/app/api/fotos/[id]/route.ts` (GET only) delegates to `servirFoto` in `fotos.ts`. The DAL (`executarComSessao`) runs first, then the id must match `ID_FOTO`, then `repositorio.foto(id)` is called with a 10 s limit; the answer is checked again (type allow-list, signature, size cap) because the repository is not trusted. Replies carry no body on failure (401, 403, 404, 429, 502). An HTTP adapter (T15) must build the backend path only by appending the validated id to its own fixed route and must enforce its own timeout (the port has no `AbortSignal`). The one Route Handler that does not call the DAL is `src/app/sessao/expirada/route.ts` (clears the caller's own cookie, no data); see its comment.
+
 ## Configuration errors (AC-1)
 
 `obterPainel()` rejects with `ConfigInvalidaError` (invalid environment, demo in production) or `AdaptadorIndisponivelError` (`api` mode before T15). The error page (T5/T7) calls `descreverErroDeConfiguracao(erro)` from `erro-configuracao.ts`, which returns a pt-BR title, message and variable names (never values), or `undefined` for any other error (rethrow it).

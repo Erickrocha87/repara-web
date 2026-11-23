@@ -93,6 +93,19 @@ describe("FiltrosFila", () => {
     expect((screen.getByLabelText("Bairro") as HTMLInputElement).value).toBe("Centro");
   });
 
+  it("carries literal=1 along with a code-shaped text the action confirmed unknown", () => {
+    render(
+      <FiltrosFila
+        parametros={{ aba: "abertas", q: "STAMP123", textoLivre: true, pagina: 1 }}
+        categorias={[]}
+        suportaBairro={false}
+      />,
+    );
+
+    const form = screen.getByRole("form", { name: "Filtros" });
+    expect((form.querySelector("input[name=literal]") as HTMLInputElement).value).toBe("1");
+  });
+
   it("is a GET form to /demandas that carries the tab and the search text", () => {
     render(
       <FiltrosFila parametros={{ aba: "encerradas", q: "rua", pagina: 3 }} categorias={[]} suportaBairro={false} />,
@@ -141,6 +154,18 @@ describe("Paginacao", () => {
 });
 
 describe("ErroDaFila", () => {
+  it("for an expired session offers a plain link to end it, not a retry", () => {
+    render(<ErroDaFila mensagem="Sua sessão expirou. Entre novamente." reentrar />);
+
+    const alerta = screen.getByRole("alert");
+    expect(alerta.textContent).toContain("Sua sessão expirou. Entre novamente.");
+    expect(within(alerta).queryByRole("button", { name: "Tentar novamente" })).toBeNull();
+    const link = within(alerta).getByRole("link", { name: "Entrar novamente" });
+    expect(link.getAttribute("href")).toBe("/sessao/expirada");
+    // a plain anchor: a next/link would prefetch the route and log the user out
+    expect(link.tagName).toBe("A");
+  });
+
   it("shows the app-owned message and a retry button that reloads", async () => {
     const recarregar = vi.fn();
     vi.stubGlobal("location", { ...window.location, reload: recarregar });
@@ -214,5 +239,26 @@ describe("BuscaDemanda", () => {
     expect(campo.getAttribute("aria-invalid")).toBe("true");
     expect(campo.getAttribute("aria-describedby")).toBe(alerta.id);
     expect(campo.value).toBe("7K2MQ9XT");
+  });
+
+  it("starts over when the URL parameters change: no stale error, no stale text", async () => {
+    mocks.buscarDemanda.mockResolvedValue({
+      tipo: "erro",
+      mensagem: "Nenhuma demanda para este código.",
+      q: "7K2MQ9XT",
+    });
+    const user = userEvent.setup();
+    const { rerender } = render(<BuscaDemanda parametros={BASE} />);
+
+    await user.type(screen.getByRole("searchbox"), "7K2MQ9XT");
+    await user.click(screen.getByRole("button", { name: "Buscar" }));
+    await screen.findByRole("alert");
+
+    rerender(<BuscaDemanda parametros={{ ...BASE, aba: "encerradas", q: "rua" }} />);
+
+    expect(screen.queryByRole("alert")).toBeNull();
+    const campo = screen.getByRole("searchbox") as HTMLInputElement;
+    expect(campo.value).toBe("rua");
+    expect(campo.getAttribute("aria-invalid")).toBeNull();
   });
 });

@@ -178,6 +178,81 @@ describe("FilaDemandas: success", () => {
   });
 });
 
+describe("FilaDemandas: category list failure", () => {
+  it("tells the user the category filter is unavailable and that a categoria in the URL was not applied", async () => {
+    mocks.categorias.mockResolvedValue(falhou({ tipo: "servidor" }));
+
+    await renderizar({ categoria: "1" });
+
+    expect(screen.getByRole("status").textContent).toBe(
+      "O filtro por categoria está indisponível agora e a categoria da URL não foi aplicada.",
+    );
+  });
+
+  it("without a categoria in the URL the notice only says the filter is unavailable", async () => {
+    mocks.categorias.mockResolvedValue(falhou({ tipo: "semConexao" }));
+
+    await renderizar();
+
+    expect(screen.getByRole("status").textContent).toBe("O filtro por categoria está indisponível agora.");
+  });
+
+  it("shows no notice when the categories load", async () => {
+    await renderizar({ categoria: "1" });
+
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+});
+
+describe("FilaDemandas: expired session on a backend call", () => {
+  it("a 401 from the queue shows the way out (link to end the session) instead of a retry", async () => {
+    mocks.fila.mockResolvedValue(falhou({ tipo: "naoAutenticado" }));
+
+    await renderizar();
+
+    const alerta = screen.getByRole("alert");
+    expect(within(alerta).getByRole("link", { name: "Entrar novamente" }).getAttribute("href")).toBe(
+      "/sessao/expirada",
+    );
+    expect(within(alerta).queryByRole("button", { name: "Tentar novamente" })).toBeNull();
+  });
+
+  it("a 401 from the category list does the same and skips the queue call", async () => {
+    mocks.categorias.mockResolvedValue(falhou({ tipo: "naoAutenticado" }));
+
+    await renderizar();
+
+    expect(screen.getByRole("link", { name: "Entrar novamente" }).getAttribute("href")).toBe("/sessao/expirada");
+    expect(mocks.fila).not.toHaveBeenCalled();
+    expect(screen.queryByRole("table")).toBeNull();
+  });
+
+  it("other failures keep the retry button and have no sign-in link", async () => {
+    mocks.fila.mockResolvedValue(falhou({ tipo: "servidor" }));
+
+    await renderizar();
+
+    expect(screen.queryByRole("link", { name: "Entrar novamente" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Tentar novamente" })).toBeTruthy();
+  });
+});
+
+describe("FilaDemandas: a tracking code in the URL", () => {
+  it("ignores a q that normalizes to a code: not queried, not shown in the field", async () => {
+    await renderizar({ q: "RPR-7K2M-Q9XT" });
+
+    expect(mocks.fila).toHaveBeenCalledWith({ aba: "abertas", pagina: 1, tamanho: TAMANHO_PAGINA });
+    expect((screen.getByRole("searchbox") as HTMLInputElement).value).toBe("");
+    expect(document.body.innerHTML).not.toContain("7K2M");
+  });
+
+  it("keeps a code-shaped word the search action marked literal=1 as a text search", async () => {
+    await renderizar({ q: "STAMP123", literal: "1" });
+
+    expect(mocks.fila).toHaveBeenCalledWith({ aba: "abertas", q: "STAMP123", pagina: 1, tamanho: TAMANHO_PAGINA });
+  });
+});
+
 describe("FilaDemandas: empty states", () => {
   beforeEach(() => {
     mocks.fila.mockResolvedValue(ok(pagina([], { total: 0, totaisPorAba: { abertas: 0, encerradas: 0 } })));

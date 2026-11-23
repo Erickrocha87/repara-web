@@ -60,8 +60,28 @@ describe("buscarDemanda", () => {
     expect(mocks.demandaPorCodigo).toHaveBeenCalledWith("7K2MQ9XT");
   });
 
-  it("answers 'Nenhuma demanda para este código.' when the code is unknown, keeping the text", async () => {
+  it("falls back to a text search (literal=1) when the code-shaped text matches no demanda", async () => {
     mocks.demandaPorCodigo.mockResolvedValue(falhou({ tipo: "naoEncontrado" }));
+
+    const destino = await destinoDe(
+      buscarDemanda(ESTADO_BUSCA_INICIAL, formulario({ q: "STAMP123", aba: "encerradas", pagina: "3" })),
+    );
+
+    expect(mocks.demandaPorCodigo).toHaveBeenCalledWith("STAMP123");
+    expect(destino).toBe("/demandas?aba=encerradas&q=STAMP123&literal=1");
+  });
+
+  it("a code that DOES exist never reaches the URL, with or without the fallback", async () => {
+    mocks.demandaPorCodigo.mockResolvedValue(ok({ id: 9 }));
+
+    const destino = await destinoDe(buscarDemanda(ESTADO_BUSCA_INICIAL, formulario({ q: "7K2MQ9XT" })));
+
+    expect(destino).toBe("/demandas/9");
+    expect(destino).not.toContain("7K2M");
+  });
+
+  it("answers 'Nenhuma demanda para este código.' on an invalid lookup request, keeping the text", async () => {
+    mocks.demandaPorCodigo.mockResolvedValue(falhou({ tipo: "requisicaoInvalida", campos: [] }));
 
     const estado = await buscarDemanda(ESTADO_BUSCA_INICIAL, formulario({ q: "7K2MQ9XT" }));
 
@@ -95,6 +115,12 @@ describe("buscarDemanda", () => {
 
     expect(destino).toBe("/demandas?aba=encerradas&situacao=RESOLVIDA&categoria=2&q=Rua+das+Flores");
     expect(mocks.executarComSessao).not.toHaveBeenCalled();
+  });
+
+  it("does not call the backend for a text that is not code-shaped", async () => {
+    await destinoDe(buscarDemanda(ESTADO_BUSCA_INICIAL, formulario({ q: "Avenida Brasil" })));
+
+    expect(mocks.demandaPorCodigo).not.toHaveBeenCalled();
   });
 
   it("an empty search clears q", async () => {

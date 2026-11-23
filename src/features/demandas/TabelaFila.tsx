@@ -10,7 +10,15 @@ import { Table, Td, Th } from "@/ui/Table";
 function EmAberto({ demanda, agora }: { demanda: DemandaResumo; agora: Date }) {
   const encerrada = demanda.encerradoEm !== undefined;
   const dias = diasEmAberto(demanda.criadoEm, encerrada ? new Date(demanda.encerradoEm ?? "") : agora);
-  if (dias === undefined) return <span aria-label="Indisponível">—</span>;
+  if (dias === undefined) {
+    // `aria-label` on a plain span is not reliably announced; real text is.
+    return (
+      <span>
+        <span aria-hidden="true">—</span>
+        <span className="sr-only">Indisponível</span>
+      </span>
+    );
+  }
   if (!encerrada && dias >= LIMITE_ALERTA_DIAS) {
     // Icon and weight, not only color, mark the long waits (AC-29).
     return (
@@ -60,7 +68,11 @@ export function TabelaFila({
             <tr key={demanda.id}>
               <Td className="tabular-nums text-ink-3">{inicio + indice + 1}</Td>
               <Td>
-                <Link href={`/demandas/${demanda.id}`} className="hover:underline">
+                <Link
+                  href={`/demandas/${demanda.id}`}
+                  aria-label={`Abrir demanda ${demanda.id}: ${demanda.categoria.nome}`}
+                  className="hover:underline"
+                >
                   <CategoriaBadge codigo={demanda.categoria.codigo} nome={demanda.categoria.nome} />
                 </Link>
               </Td>

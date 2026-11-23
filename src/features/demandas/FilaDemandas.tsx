@@ -1,7 +1,8 @@
 import Link from "next/link";
 
 import { sessaoOuTela } from "@/features/shell/sessao-ou-tela";
-import { mensagemDaFalha } from "@/server/api/falhas";
+import { falhou, mensagemDaFalha, type Resultado } from "@/server/api/falhas";
+import type { PaginaFila } from "@/server/painel/dominio";
 import { EmptyState } from "@/ui/States";
 
 import { AbasSituacao } from "./AbasSituacao";
@@ -42,7 +43,12 @@ export async function FilaDemandas({ searchParams }: { searchParams: Promise<Par
     suportaBairro: repositorio.suportaBairro,
     categoriaIds: listaDeCategorias.map((categoria) => categoria.id),
   });
-  const fila = await repositorio.fila(paraFiltro(parametros));
+  // A backend refusal of the session (401) on either call ends in the "entrar
+  // novamente" state; the queue call is skipped, it would be refused too.
+  const fila: Resultado<PaginaFila> =
+    !categorias.ok && categorias.falha.tipo === "naoAutenticado"
+      ? falhou(categorias.falha)
+      : await repositorio.fila(paraFiltro(parametros));
   // Read after the awaits above (request-time work), so it is allowed under `cacheComponents`.
   const agora = new Date();
 
@@ -61,6 +67,12 @@ export async function FilaDemandas({ searchParams }: { searchParams: Promise<Par
             categorias={listaDeCategorias}
             suportaBairro={repositorio.suportaBairro}
           />
+          {categorias.ok ? null : (
+            <p role="status" className="text-[13.5px] text-ink-2">
+              O filtro por categoria está indisponível agora
+              {bruto.categoria === undefined ? "" : " e a categoria da URL não foi aplicada"}.
+            </p>
+          )}
           {fila.valor.itens.length > 0 ? (
             <>
               <p className="text-[14.5px] text-ink-2">
@@ -114,7 +126,10 @@ export async function FilaDemandas({ searchParams }: { searchParams: Promise<Par
           )}
         </>
       ) : (
-        <ErroDaFila mensagem={mensagemDaFalha(fila.falha)} />
+        <ErroDaFila
+          mensagem={mensagemDaFalha(fila.falha)}
+          reentrar={fila.falha.tipo === "naoAutenticado"}
+        />
       )}
     </main>
   );
