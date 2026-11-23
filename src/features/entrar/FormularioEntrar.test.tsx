@@ -35,13 +35,13 @@ describe("FormularioEntrar", () => {
     expect(senha.required).toBe(true);
   });
 
-  it("starts with an empty live error region and the static notices", () => {
+  it("starts without an error and with the static notices", () => {
     render(<FormularioEntrar />);
 
-    const regiao = screen.getByRole("alert");
-
-    expect(regiao.textContent).toBe("");
-    expect(regiao.getAttribute("aria-live")).toBe("assertive");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(document.querySelector("[aria-live]")).toBeNull();
+    expect((screen.getByLabelText("E-mail") as HTMLInputElement).getAttribute("aria-invalid")).toBeNull();
+    expect((screen.getByLabelText("Senha") as HTMLInputElement).getAttribute("aria-invalid")).toBeNull();
     expect(
       screen.getByText("Acesso restrito. As ações ficam registradas com seu nome."),
     ).toBeTruthy();
@@ -64,6 +64,55 @@ describe("FormularioEntrar", () => {
 
     await user.click(botao);
     expect(senha.type).toBe("password");
+  });
+
+  it("points the toggle at the password input with aria-controls", () => {
+    render(<FormularioEntrar />);
+    const senha = screen.getByLabelText("Senha") as HTMLInputElement;
+
+    const botao = screen.getByRole("button", { name: "Mostrar senha" });
+
+    expect(senha.id).not.toBe("");
+    expect(botao.getAttribute("aria-controls")).toBe(senha.id);
+  });
+
+  it("hides the password again when a failure arrives", async () => {
+    const user = userEvent.setup();
+    mocks.entrar.mockResolvedValue(erro("credenciais", "E-mail ou senha incorretos."));
+    render(<FormularioEntrar />);
+    await user.type(screen.getByLabelText("E-mail"), "ana@prefeitura.test");
+    await user.type(screen.getByLabelText("Senha"), "errada");
+    await user.click(screen.getByRole("button", { name: "Mostrar senha" }));
+    expect((screen.getByLabelText("Senha") as HTMLInputElement).type).toBe("text");
+
+    await user.click(screen.getByRole("button", { name: "Entrar" }));
+
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("E-mail ou senha incorretos."));
+    expect((screen.getByLabelText("Senha") as HTMLInputElement).type).toBe("password");
+    const botao = screen.getByRole("button", { name: "Mostrar senha" });
+    expect(botao.getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("announces an identical failure again on every submission", async () => {
+    const user = userEvent.setup();
+    mocks.entrar.mockImplementation(async () => erro("credenciais", "E-mail ou senha incorretos."));
+    render(<FormularioEntrar />);
+    await user.type(screen.getByLabelText("E-mail"), "ana@prefeitura.test");
+    await user.type(screen.getByLabelText("Senha"), "errada");
+    await user.click(screen.getByRole("button", { name: "Entrar" }));
+    const primeiro = await screen.findByRole("alert");
+    expect(primeiro.textContent).toBe("E-mail ou senha incorretos.");
+
+    await user.type(screen.getByLabelText("Senha"), "outra");
+    await user.click(screen.getByRole("button", { name: "Entrar" }));
+
+    await waitFor(() => {
+      const segundo = screen.getByRole("alert");
+      expect(segundo).not.toBe(primeiro);
+      expect(segundo.textContent).toBe("E-mail ou senha incorretos.");
+    });
+    expect(primeiro.isConnected).toBe(false);
+    expect(mocks.entrar).toHaveBeenCalledTimes(2);
   });
 
   it("submits email and password to the action", async () => {
@@ -115,6 +164,11 @@ describe("FormularioEntrar", () => {
     await user.click(screen.getByRole("button", { name: "Entrar" }));
 
     await waitFor(() => expect(screen.getByRole("alert").textContent).toBe(mensagem));
+    const alerta = screen.getByRole("alert");
+    const campoSenha = screen.getByLabelText("Senha");
+    expect(campoSenha.getAttribute("aria-invalid")).toBe("true");
+    expect(campoSenha.getAttribute("aria-describedby")).toContain(alerta.id);
+    expect(screen.getByLabelText("E-mail").getAttribute("aria-invalid")).toBeNull();
     expect((screen.getByLabelText("E-mail") as HTMLInputElement).value).toBe("ana@prefeitura.test");
     expect((screen.getByLabelText("Senha") as HTMLInputElement).value).toBe("");
     expect(document.body.textContent).not.toContain("errada");
@@ -131,6 +185,11 @@ describe("FormularioEntrar", () => {
     await user.click(screen.getByRole("button", { name: "Entrar" }));
 
     await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("E-mail")));
-    expect(screen.getByRole("alert").textContent).toBe("Informe um e-mail e uma senha válidos.");
+    const alerta = screen.getByRole("alert");
+    expect(alerta.textContent).toBe("Informe um e-mail e uma senha válidos.");
+    const email = screen.getByLabelText("E-mail");
+    expect(email.getAttribute("aria-invalid")).toBe("true");
+    expect(email.getAttribute("aria-describedby")).toContain(alerta.id);
+    expect(screen.getByLabelText("Senha").getAttribute("aria-invalid")).toBeNull();
   });
 });
