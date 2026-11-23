@@ -17,8 +17,7 @@ type ItemDoMenu = {
 };
 
 /**
- * Entries of the side menu. "Mapa" is out of scope (spec A14); "Revisão" joins
- * when its route exists (its counter is already loaded as `Contadores.revisoes`).
+ * Entries of the side menu. "Mapa" is out of scope (spec A14).
  */
 export const ITENS_DO_MENU: readonly ItemDoMenu[] = [
   {
@@ -26,6 +25,12 @@ export const ITENS_DO_MENU: readonly ItemDoMenu[] = [
     rotulo: "Fila de demandas",
     icone: "queue",
     contador: { chave: "demandasNaoEncerradas", descricao: "não encerradas" },
+  },
+  {
+    href: "/revisao",
+    rotulo: "Revisão",
+    icone: "review",
+    contador: { chave: "revisoes", descricao: "para revisar" },
   },
 ];
 
