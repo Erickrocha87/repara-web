@@ -1,0 +1,74 @@
+import { render, screen } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { MenuPrincipal } from "./MenuPrincipal";
+
+const mocks = vi.hoisted(() => ({ usePathname: vi.fn() }));
+
+vi.mock("next/navigation", () => ({ usePathname: mocks.usePathname }));
+
+beforeEach(() => {
+  mocks.usePathname.mockReset().mockReturnValue("/demandas");
+});
+
+describe("MenuPrincipal", () => {
+  it("lists the queue link inside a labelled navigation", () => {
+    render(<MenuPrincipal contadores={{ demandasNaoEncerradas: 59, revisoes: 4 }} />);
+
+    const nav = screen.getByRole("navigation", { name: "Principal" });
+    const link = screen.getByRole("link", { name: /Fila de demandas/ });
+
+    expect(nav.contains(link)).toBe(true);
+    expect(link.getAttribute("href")).toBe("/demandas");
+    expect(screen.queryByRole("link", { name: /Mapa/ })).toBeNull();
+  });
+
+  it("shows the counter with an accessible description", () => {
+    render(<MenuPrincipal contadores={{ demandasNaoEncerradas: 59, revisoes: 4 }} />);
+
+    const link = screen.getByRole("link", { name: /Fila de demandas/ });
+
+    expect(link.textContent).toContain("59");
+    expect(link.textContent).toContain("não encerradas");
+    expect(screen.getByRole("navigation").getAttribute("aria-busy")).toBeNull();
+  });
+
+  it("shows a skeleton instead of the number while loading", () => {
+    render(<MenuPrincipal carregando />);
+
+    const link = screen.getByRole("link", { name: /Fila de demandas/ });
+
+    expect(screen.getByRole("navigation").getAttribute("aria-busy")).toBe("true");
+    expect(link.querySelector("[aria-hidden='true'].animate-pulse")).not.toBeNull();
+    expect(link.textContent).not.toMatch(/\d/);
+  });
+
+  it("shows no number when the counters are unavailable", () => {
+    render(<MenuPrincipal />);
+
+    const link = screen.getByRole("link", { name: "Fila de demandas" });
+
+    expect(link.textContent).not.toMatch(/\d/);
+    expect(link.querySelector(".animate-pulse")).toBeNull();
+  });
+
+  it("shows a zero counter (empty is not missing)", () => {
+    render(<MenuPrincipal contadores={{ demandasNaoEncerradas: 0, revisoes: 0 }} />);
+
+    expect(screen.getByRole("link", { name: /Fila de demandas/ }).textContent).toContain("0");
+  });
+
+  it.each(["/demandas", "/demandas/42"])("marks the current page on %s", (caminho) => {
+    mocks.usePathname.mockReturnValue(caminho);
+    render(<MenuPrincipal />);
+
+    expect(screen.getByRole("link", { name: /Fila de demandas/ }).getAttribute("aria-current")).toBe("page");
+  });
+
+  it.each(["/revisao", "/demandas-antigas"])("does not mark the queue on %s", (caminho) => {
+    mocks.usePathname.mockReturnValue(caminho);
+    render(<MenuPrincipal />);
+
+    expect(screen.getByRole("link", { name: /Fila de demandas/ }).getAttribute("aria-current")).toBeNull();
+  });
+});
