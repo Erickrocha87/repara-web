@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/features/shell/sessao-ou-tela", () => ({ sessaoOuTela: mocks.sessaoOuTela }));
 vi.mock("next/navigation", () => ({ notFound: mocks.notFound }));
 vi.mock("./situacao/actions", () => ({ alterarSituacao: vi.fn() }));
+vi.mock("./unir/actions", () => ({ unirDemandas: vi.fn(), buscarCandidatasUniao: vi.fn() }));
 
 const DETALHE: DemandaDetalhe = {
   id: 42,
@@ -146,7 +147,9 @@ describe("DetalheDemanda: success", () => {
     await renderizar();
 
     const botao = screen.getByRole("button", { name: "Alterar situação" }) as HTMLButtonElement;
-    expect(botao.disabled).toBe(false);
+    expect(botao.getAttribute("aria-disabled")).toBeNull();
+    const unir = screen.getByRole("button", { name: "Unir" });
+    expect(unir.getAttribute("aria-disabled")).toBeNull();
     expect(screen.queryByText("Demanda encerrada.")).toBeNull();
   });
 
@@ -157,10 +160,13 @@ describe("DetalheDemanda: success", () => {
 
     const aviso = screen.getByText("Demanda encerrada.");
     const botao = screen.getByRole("button", { name: "Alterar situação" }) as HTMLButtonElement;
-    expect(botao.disabled).toBe(true);
+    expect(botao.getAttribute("aria-disabled")).toBe("true");
     expect(botao.getAttribute("aria-describedby")).toBe(aviso.id);
-    // T12 and T13 own the other actions; they are not rendered yet.
-    expect(screen.queryByRole("button", { name: /Unir|Separar|Corrigir/ })).toBeNull();
+    const unir = screen.getByRole("button", { name: "Unir" });
+    expect(unir.getAttribute("aria-disabled")).toBe("true");
+    expect(unir.getAttribute("aria-describedby")).toBe(aviso.id);
+    // T13 owns the other actions; they are not rendered yet.
+    expect(screen.queryByRole("button", { name: /Separar|Corrigir/ })).toBeNull();
   });
 });
 

@@ -13,6 +13,7 @@ import {
   TAMANHO_PAGINA_OCORRENCIAS,
 } from "./parametros";
 import { AlterarSituacao } from "./situacao/AlterarSituacao";
+import { UnirDemandas } from "./unir/UnirDemandas";
 
 /**
  * Demanda detail, read only (spec T10, AC-17 to AC-20). Server Component mounted by the
@@ -29,7 +30,7 @@ import { AlterarSituacao } from "./situacao/AlterarSituacao";
  * Actions: `demanda.versao` (optimistic-concurrency token) and `transicoesPermitidas` are
  * passed as props to the action components, never rendered as text; each action sends
  * `versao` back and the server compares it. T11 ("Alterar situação") is mounted in the
- * header's `acoes` slot; T12 and T13 (Unir, Separar, Corrigir categoria) are not yet.
+ * header's `acoes` slot, with T12 ("Unir"); T13 (Separar, Corrigir categoria) is not yet.
  */
 export async function DetalheDemanda({
   params,
@@ -78,15 +79,24 @@ export async function DetalheDemanda({
         demanda={demanda.valor}
         agora={agora}
         acoes={
-          <AlterarSituacao
-            demandaId={demanda.valor.id}
-            status={demanda.valor.status}
-            numeroProtocolo={demanda.valor.numeroProtocolo}
-            versao={demanda.valor.versao}
-            transicoes={demanda.valor.transicoesPermitidas}
-            encerrada={estaEncerrada(demanda.valor)}
-            descritoPor={ID_AVISO_ENCERRADA}
-          />
+          <>
+            <UnirDemandas
+              demandaId={demanda.valor.id}
+              relatos={demanda.valor.relatos}
+              versao={demanda.valor.versao}
+              encerrada={estaEncerrada(demanda.valor)}
+              descritoPor={ID_AVISO_ENCERRADA}
+            />
+            <AlterarSituacao
+              demandaId={demanda.valor.id}
+              status={demanda.valor.status}
+              numeroProtocolo={demanda.valor.numeroProtocolo}
+              versao={demanda.valor.versao}
+              transicoes={demanda.valor.transicoesPermitidas}
+              encerrada={estaEncerrada(demanda.valor)}
+              descritoPor={ID_AVISO_ENCERRADA}
+            />
+          </>
         }
       />
 
