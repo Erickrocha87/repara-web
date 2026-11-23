@@ -33,6 +33,8 @@ export const MSG_CONFLITO = "Esta demanda mudou enquanto você editava.";
 export const MSG_ENCERRADA = "Demanda encerrada.";
 export const MSG_NAO_ENCONTRADA = "Demanda não encontrada.";
 export const MSG_OCORRENCIA_AUSENTE = "Esta ocorrência não está mais nesta demanda.";
+export const MSG_BUSCA_INCOMPLETA =
+  "Não foi possível confirmar que a ocorrência é desta demanda: a busca foi interrompida. Tente novamente.";
 export const MSG_UNICA = "Esta é a única ocorrência da demanda e não pode ser separada.";
 export const MSG_CATEGORIA_INVALIDA = "Escolha uma das categorias da lista.";
 export const MSG_CATEGORIA_ATUAL = "Escolha uma categoria diferente da atual.";

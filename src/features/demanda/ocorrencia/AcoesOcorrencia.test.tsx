@@ -444,6 +444,33 @@ describe("AcoesOcorrencia: corrigir categoria panel", () => {
     expect(mocks.corrigirCategoriaOcorrencia).toHaveBeenCalledTimes(1);
   });
 
+  it("the dialog finishing does not clear the panel's busy state (one flag per widget)", async () => {
+    let concluir: (estado: EstadoOcorrencia) => void = () => undefined;
+    mocks.corrigirCategoriaOcorrencia.mockReturnValue(
+      new Promise<EstadoOcorrencia>((resolve) => {
+        concluir = resolve;
+      }),
+    );
+    const { user } = await abrirCategoria();
+    await user.click(screen.getByRole("button", { name: "Esgoto" }));
+    await user.click(salvar());
+    await waitFor(() => expect(salvar().getAttribute("aria-busy")).toBe("true"));
+
+    // The dialog runs and finishes while the panel is still sending.
+    await user.click(gatilhoSeparar());
+    await user.click(confirmar());
+    await waitFor(() => expect(mocks.separarOcorrencia).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    // The panel is still busy: neither Cancelar nor the trigger may close it.
+    await user.click(screen.getByRole("button", { name: "Cancelar" }));
+    await user.click(gatilhoCategoria());
+    expect(screen.getByRole("region", { name: "Corrigir categoria" })).toBeTruthy();
+
+    concluir(CORRIGIDA);
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Corrigir categoria" })).toBeNull());
+  });
+
   it("a demanda that becomes closed while the panel is open keeps it open and says so", async () => {
     const user = userEvent.setup();
     const { rerender } = render(<Cena />);

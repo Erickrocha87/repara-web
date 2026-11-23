@@ -10,6 +10,7 @@ import { executarComSessao } from "@/server/session/dal";
 
 import { estaEncerrada } from "../CabecalhoDemanda";
 import {
+  MSG_BUSCA_INCOMPLETA,
   mensagemDeCategoria,
   mensagemDeSeparar,
   MSG_CATEGORIA_ATUAL,
@@ -59,6 +60,7 @@ type Motivo =
   | "encerrada"
   | "unica"
   | "ausente"
+  | "incompleta"
   | "demandaAusente"
   | "categoriaInvalida"
   | "categoriaAtual";
@@ -80,6 +82,8 @@ function motivoDeFalha(motivo: Motivo): EstadoOcorrencia {
       return { tipo: "erro", causa: "geral", mensagem: MSG_UNICA, campos: {} };
     case "ausente":
       return { tipo: "erro", causa: "geral", mensagem: MSG_OCORRENCIA_AUSENTE, campos: {} };
+    case "incompleta":
+      return { tipo: "erro", causa: "geral", mensagem: MSG_BUSCA_INCOMPLETA, campos: {} };
     case "demandaAusente":
       return { tipo: "erro", causa: "geral", mensagem: MSG_NAO_ENCONTRADA, campos: {} };
     case "categoriaInvalida":
@@ -118,24 +122,42 @@ function estadoDeFalha(falha: PainelFailure, motivo: Motivo | undefined): Estado
   }
 }
 
-/** Whether the occurrence is in the demanda's own listing (the port has no lookup by id). */
+type Posse = "dentro" | "fora" | "incompleta";
+
+/**
+ * Whether the occurrence is in the demanda's own listing (the port has no lookup by id: a by-id
+ * port, or the demanda id in B7/B8, would remove this scan; see RELATORIO_DECISOES, 22).
+ *
+ * The scan advances by the number of items actually RECEIVED, never by the requested size: a
+ * backend may cap the page size below `TAMANHO_BUSCA`. When the first page comes back short
+ * while more exist, later pages are asked with that observed size so that page boundaries line
+ * up. It ends when everything announced was received or a page is empty ("fora"). Reaching the
+ * page cap without an answer is "incompleta": not a verdict on the occurrence.
+ */
 async function pertenceADemanda(
   repositorio: PainelRepositorio,
   demandaId: number,
   ocorrenciaId: number,
-): Promise<Resultado<boolean>> {
+): Promise<Resultado<Posse>> {
+  let tamanho = TAMANHO_BUSCA;
+  let recebidas = 0;
   for (let pagina = 1; pagina <= MAX_PAGINAS_BUSCA; pagina += 1) {
-    const lista = await repositorio.ocorrencias(demandaId, { pagina, tamanho: TAMANHO_BUSCA });
+    const lista = await repositorio.ocorrencias(demandaId, { pagina, tamanho });
     if (!lista.ok) return lista;
-    if (lista.valor.itens.some((ocorrencia) => ocorrencia.id === ocorrenciaId)) return ok(true);
-    if (lista.valor.itens.length === 0 || pagina * TAMANHO_BUSCA >= lista.valor.total) {
-      return ok(false);
-    }
+    const itens = lista.valor.itens;
+    if (itens.some((ocorrencia) => ocorrencia.id === ocorrenciaId)) return ok("dentro");
+    if (itens.length === 0) return ok("fora");
+    recebidas += itens.length;
+    if (recebidas >= lista.valor.total) return ok("fora");
+    if (pagina === 1 && itens.length < tamanho) tamanho = itens.length;
   }
-  return ok(false);
+  return ok("incompleta");
 }
 
-/** Step 3: the demanda now, its version, open state and the occurrence's place in it. */
+/**
+ * Step 3, cheap part: the demanda now, its version, open state (and, for a split, that it has
+ * two or more occurrences). Order: version, then closed, then the rest.
+ */
 async function conferirDemanda(
   repositorio: PainelRepositorio,
   pedido: PedidoOcorrencia,
@@ -152,17 +174,24 @@ async function conferirDemanda(
     lido.motivo = "encerrada";
     return falhou({ tipo: "requisicaoInvalida", campos: [] });
   }
-  const dentro = await pertenceADemanda(repositorio, pedido.demandaId, pedido.ocorrenciaId);
-  if (!dentro.ok) return dentro;
-  if (!dentro.valor) {
-    lido.motivo = "ausente";
-    return falhou({ tipo: "requisicaoInvalida", campos: [] });
-  }
   if (opcoes.exigeVarias && demanda.valor.totalOcorrencias < 2) {
     lido.motivo = "unica";
     return falhou({ tipo: "requisicaoInvalida", campos: [] });
   }
   return demanda;
+}
+
+/** Step 3, expensive part (a scan of the listing): runs last, after every cheap check. */
+async function conferirPosse(
+  repositorio: PainelRepositorio,
+  pedido: PedidoOcorrencia,
+  lido: Lido,
+): Promise<Resultado<void>> {
+  const posse = await pertenceADemanda(repositorio, pedido.demandaId, pedido.ocorrenciaId);
+  if (!posse.ok) return posse;
+  if (posse.valor === "dentro") return ok(undefined);
+  lido.motivo = posse.valor === "fora" ? "ausente" : "incompleta";
+  return falhou({ tipo: "requisicaoInvalida", campos: [] });
 }
 
 /** The data on screen is stale (changed, closed, gone): refresh it so the user sees the truth. */
@@ -198,6 +227,8 @@ export async function separarOcorrencia(
 
     const conferida = await conferirDemanda(repositorio, pedido, lido, { exigeVarias: true });
     if (!conferida.ok) return conferida;
+    const posse = await conferirPosse(repositorio, pedido, lido);
+    if (!posse.ok) return posse;
 
     return repositorio.separar(pedido.ocorrenciaId);
   });
@@ -245,6 +276,10 @@ export async function corrigirCategoriaOcorrencia(
       return falhou({ tipo: "requisicaoInvalida", campos: ["categoriaId"] });
     }
     lido.categoriaNome = escolhida.nome;
+
+    // Last, because it is the expensive check (a scan of the demanda's occurrences).
+    const posse = await conferirPosse(repositorio, pedido, lido);
+    if (!posse.ok) return posse;
 
     return repositorio.corrigirCategoria(pedido.ocorrenciaId, pedido.categoriaId);
   });

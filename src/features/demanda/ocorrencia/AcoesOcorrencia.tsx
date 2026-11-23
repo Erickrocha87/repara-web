@@ -88,7 +88,9 @@ export function AcoesOcorrencia({
   const [dialogo, setDialogo] = useState(false);
   const [painel, setPainel] = useState(false);
   // True while an action runs: the dialog and the panel must not unmount (and lose the answer).
-  const ocupado = useRef(false);
+  // One flag per widget, so one finishing cannot clear the other's busy state.
+  const dialogoOcupado = useRef(false);
+  const painelOcupado = useRef(false);
   const anunciar = useAnunciarOcorrencia();
   const idBase = useId();
   const idGatilhoCategoria = `${idBase}-categoria`;
@@ -100,10 +102,10 @@ export function AcoesOcorrencia({
   const categoriaBloqueada = encerrada || semCategorias;
 
   const fecharDialogo = () => {
-    if (!ocupado.current) setDialogo(false);
+    if (!dialogoOcupado.current) setDialogo(false);
   };
   const fecharPainel = () => {
-    if (ocupado.current) return;
+    if (painelOcupado.current) return;
     setPainel(false);
     // The panel (and its focus) is gone: the trigger gets it back.
     document.getElementById(idGatilhoCategoria)?.focus();
@@ -135,7 +137,7 @@ export function AcoesOcorrencia({
           aria-expanded={painel}
           aria-describedby={encerrada ? descritoPor : semCategorias ? idSemCategorias : undefined}
           onClick={() => {
-            if (!ocupado.current) setPainel((aberto) => !aberto);
+            if (!painelOcupado.current) setPainel((aberto) => !aberto);
           }}
         >
           Corrigir categoria
@@ -155,7 +157,7 @@ export function AcoesOcorrencia({
           encerrada={encerrada}
           unica={unica}
           onOcupado={(valor) => {
-            ocupado.current = valor;
+            dialogoOcupado.current = valor;
           }}
           onSucesso={(mensagem, demandaNovaId) => {
             anunciar({ mensagem, demandaNovaId });
@@ -174,7 +176,7 @@ export function AcoesOcorrencia({
           categoriaAtualId={categoriaAtualId}
           categorias={categorias}
           onOcupado={(valor) => {
-            ocupado.current = valor;
+            painelOcupado.current = valor;
           }}
           onSucesso={(mensagem) => {
             anunciar({ mensagem });

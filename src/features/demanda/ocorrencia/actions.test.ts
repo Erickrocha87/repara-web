@@ -8,6 +8,7 @@ import type { SessaoPainel } from "@/server/session/dal";
 import { corrigirCategoriaOcorrencia, separarOcorrencia } from "./actions";
 import {
   ESTADO_OCORRENCIA_INICIAL,
+  MSG_BUSCA_INCOMPLETA,
   MSG_CATEGORIA_ATUAL,
   MSG_CATEGORIA_INVALIDA,
   MSG_CONFLITO,
@@ -294,6 +295,96 @@ describe("separarOcorrencia: repository rules", () => {
 
     expect(await separar()).toMatchObject({ causa: "geral", mensagem: "Erro no servidor. Tente novamente." });
     expect(mocks.separar).not.toHaveBeenCalled();
+  });
+});
+
+/** A repository whose page size is capped below the requested one (the real backend may do it). */
+function repositorioComTeto(todas: readonly number[], teto: number): void {
+  mocks.ocorrencias.mockImplementation((_id: number, pag: { pagina: number; tamanho: number }) => {
+    const tamanho = Math.min(pag.tamanho, teto);
+    const inicio = (pag.pagina - 1) * tamanho;
+    return Promise.resolve(
+      ok({ itens: todas.slice(inicio, inicio + tamanho).map(ocorrencia), total: todas.length }),
+    );
+  });
+}
+
+describe("ownership scan (M1)", () => {
+  const ids = Array.from({ length: 95 }, (_v, i) => i + 1);
+
+  it("finds an occurrence when the backend caps the page size below the requested one", async () => {
+    repositorioComTeto(ids, 20);
+
+    expect(await separar({ ...BASE, ocorrenciaId: "95" })).toMatchObject({ tipo: "sucesso" });
+    expect(mocks.separar).toHaveBeenCalledWith(95);
+  });
+
+  it("a forged id is 'not in this demanda' after reading everything the backend announced", async () => {
+    repositorioComTeto(ids, 20);
+
+    expect(await separar({ ...BASE, ocorrenciaId: "999" })).toMatchObject({
+      mensagem: MSG_OCORRENCIA_AUSENTE,
+    });
+    expect(mocks.ocorrencias).toHaveBeenCalledTimes(5);
+    expect(mocks.separar).not.toHaveBeenCalled();
+  });
+
+  it("stops on an empty page even when the announced total is far larger", async () => {
+    mocks.ocorrencias.mockResolvedValue(ok({ itens: [], total: 5000 }));
+
+    expect(await corrigir()).toMatchObject({ mensagem: MSG_OCORRENCIA_AUSENTE });
+    expect(mocks.ocorrencias).toHaveBeenCalledTimes(1);
+    expect(mocks.corrigirCategoria).not.toHaveBeenCalled();
+  });
+
+  it("reaching the page cap is an explicit 'incomplete search', not 'not in this demanda'", async () => {
+    mocks.ocorrencias.mockImplementation((_id: number, pag: { pagina: number }) =>
+      Promise.resolve(
+        ok({
+          itens: Array.from({ length: 50 }, (_v, i) => ocorrencia(10_000 + pag.pagina * 100 + i)),
+          total: 100_000,
+        }),
+      ),
+    );
+
+    const estado = await separar();
+
+    expect(estado).toEqual({ tipo: "erro", causa: "geral", mensagem: MSG_BUSCA_INCOMPLETA, campos: {} });
+    expect(mocks.ocorrencias).toHaveBeenCalledTimes(40);
+    expect(mocks.separar).not.toHaveBeenCalled();
+    expect(mocks.revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it("the incomplete search also blocks a category change", async () => {
+    mocks.ocorrencias.mockImplementation((_id: number, pag: { pagina: number }) =>
+      Promise.resolve(ok({ itens: [ocorrencia(20_000 + pag.pagina)], total: 100_000 })),
+    );
+
+    expect(await corrigir()).toMatchObject({ mensagem: MSG_BUSCA_INCOMPLETA });
+    expect(mocks.corrigirCategoria).not.toHaveBeenCalled();
+  });
+
+  it("cheap checks run before the scan: a bad category never lists occurrences", async () => {
+    await corrigir({ ...BASE, categoriaId: "99" });
+    await corrigir({ ...BASE, categoriaId: "1" });
+
+    expect(mocks.ocorrencias).not.toHaveBeenCalled();
+  });
+
+  it("a single-occurrence demanda is refused before the scan on a split", async () => {
+    mocks.demanda.mockResolvedValue(ok({ ...ATUAL, totalOcorrencias: 1 }));
+
+    await separar();
+
+    expect(mocks.ocorrencias).not.toHaveBeenCalled();
+  });
+
+  it("version conflict and closed still come first, ahead of the category checks", async () => {
+    mocks.demanda.mockResolvedValue(ok({ ...ATUAL, versao: "v9" }));
+    expect(await corrigir({ ...BASE, categoriaId: "99" })).toMatchObject({ causa: "conflito" });
+
+    mocks.demanda.mockResolvedValue(ok({ ...ATUAL, status: "RESOLVIDA", transicoesPermitidas: [] }));
+    expect(await corrigir({ ...BASE, categoriaId: "99" })).toMatchObject({ mensagem: MSG_ENCERRADA });
   });
 });
 
