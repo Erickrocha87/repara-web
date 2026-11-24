@@ -49,6 +49,90 @@ const lerItens = (j: unknown): number[] | undefined =>
     ? ((j as { itens: number[] }).itens)
     : undefined;
 
+describe("IP do cliente em /gestor/**", () => {
+  const CHAVE = "CHAVE-SENTINELA-0123456789-abcdefghijkl";
+
+  function montarComChave(chavePainel: string | undefined) {
+    const chamadas: Chamada[] = [];
+    const eventos: EventoDeLog[] = [];
+    const falso = vi.fn((url: string | URL | Request, init?: RequestInit) => {
+      chamadas.push({ url: String(url), init: init ?? {} });
+      return Promise.resolve(json({}));
+    });
+    const cliente = criarClienteBackend({
+      baseUrl: BASE,
+      fetch: falso as unknown as typeof fetch,
+      registrar: (e) => eventos.push(e),
+      ...(chavePainel === undefined ? {} : { chavePainel }),
+    });
+    return { cliente, chamadas, eventos };
+  }
+
+  it("envia IP e chave em /gestor/**", async () => {
+    const { cliente, chamadas } = montarComChave(CHAVE);
+    await cliente.requisitar({
+      metodo: "POST",
+      caminho: "/gestor/sessao",
+      corpo: {},
+      ipCliente: "203.0.113.7",
+    });
+    const init = chamadas[0]!.init;
+    expect(lerCabecalho(init, "X-Repara-Cliente-Ip")).toBe("203.0.113.7");
+    expect(lerCabecalho(init, "X-Repara-Painel-Chave")).toBe(CHAVE);
+  });
+
+  it("nao envia fora de /gestor/**", async () => {
+    const { cliente, chamadas } = montarComChave(CHAVE);
+    for (const caminho of ["/demandas", "/session/anonymous", "/gestor", "/gestorx/a"]) {
+      await cliente.requisitar({ metodo: "GET", caminho, ipCliente: "203.0.113.7" });
+    }
+    for (const c of chamadas) {
+      expect(lerCabecalho(c.init, "X-Repara-Cliente-Ip")).toBeUndefined();
+      expect(lerCabecalho(c.init, "X-Repara-Painel-Chave")).toBeUndefined();
+    }
+  });
+
+  it("nao envia nenhum dos dois sem IP", async () => {
+    const { cliente, chamadas } = montarComChave(CHAVE);
+    await cliente.requisitar({ metodo: "GET", caminho: "/gestor/me" });
+    const init = chamadas[0]!.init;
+    expect(lerCabecalho(init, "X-Repara-Cliente-Ip")).toBeUndefined();
+    expect(lerCabecalho(init, "X-Repara-Painel-Chave")).toBeUndefined();
+  });
+
+  it("nao envia nenhum dos dois sem chave configurada", async () => {
+    const { cliente, chamadas } = montarComChave(undefined);
+    await cliente.requisitar({ metodo: "GET", caminho: "/gestor/me", ipCliente: "203.0.113.7" });
+    const init = chamadas[0]!.init;
+    expect(lerCabecalho(init, "X-Repara-Cliente-Ip")).toBeUndefined();
+    expect(lerCabecalho(init, "X-Repara-Painel-Chave")).toBeUndefined();
+  });
+
+  it("nao envia IP invalido nem lista (nem a chave)", async () => {
+    const { cliente, chamadas } = montarComChave(CHAVE);
+    for (const ip of ["1.2.3.4, 5.6.7.8", "lixo", ""]) {
+      await cliente.requisitar({ metodo: "GET", caminho: "/gestor/me", ipCliente: ip });
+    }
+    for (const c of chamadas) {
+      expect(lerCabecalho(c.init, "X-Repara-Cliente-Ip")).toBeUndefined();
+      expect(lerCabecalho(c.init, "X-Repara-Painel-Chave")).toBeUndefined();
+    }
+  });
+
+  it("nao poe a chave nem o IP nos eventos de log", async () => {
+    const { cliente, eventos } = montarComChave(CHAVE);
+    await cliente.requisitar({
+      metodo: "GET",
+      caminho: "/gestor/me",
+      rotaLog: "/gestor/me",
+      ipCliente: "203.0.113.7",
+    });
+    const texto = JSON.stringify(eventos);
+    expect(texto).not.toContain(CHAVE);
+    expect(texto).not.toContain("203.0.113.7");
+  });
+});
+
 describe("requisicao", () => {
   it("monta URL, metodo, cabecalhos e bearer", async () => {
     const { cliente, chamadas } = montar(async () => json({ itens: [1, 2] }));

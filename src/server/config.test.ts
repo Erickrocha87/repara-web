@@ -117,6 +117,73 @@ describe("lerConfig", () => {
     });
   });
 
+  describe("PAINEL_IP_CLIENTE e PAINEL_CHAVE_IP", () => {
+    const CHAVE_OK = "k".repeat(32);
+
+    it("padrao e desligado, sem chave", () => {
+      const r = lerConfig(ambiente(), "production");
+      expect(r.ok && r.config.ipCliente).toBe("desligado");
+      expect(r.ok && r.config.chaveIp).toBeUndefined();
+    });
+
+    it("desligado ignora a chave, mesmo curta", () => {
+      const r = lerConfig(ambiente({ PAINEL_IP_CLIENTE: "desligado", PAINEL_CHAVE_IP: "curta" }), "production");
+      expect(r.ok && r.config.ipCliente).toBe("desligado");
+      expect(r.ok && r.config.chaveIp).toBeUndefined();
+    });
+
+    it("vercel com chave valida", () => {
+      const r = lerConfig(ambiente({ PAINEL_IP_CLIENTE: "vercel", PAINEL_CHAVE_IP: CHAVE_OK }), "production");
+      expect(r.ok && r.config.ipCliente).toBe("vercel");
+      expect(r.ok && r.config.chaveIp).toBe(CHAVE_OK);
+    });
+
+    it.each(["Vercel", "on", "1", "vercel "])("recusa modo %j", (modo) => {
+      expect(variaveisComErro(ambiente({ PAINEL_IP_CLIENTE: modo, PAINEL_CHAVE_IP: CHAVE_OK }))).toEqual([
+        "PAINEL_IP_CLIENTE",
+      ]);
+    });
+
+    it("vercel exige a chave", () => {
+      expect(variaveisComErro(ambiente({ PAINEL_IP_CLIENTE: "vercel" }))).toEqual(["PAINEL_CHAVE_IP"]);
+      expect(variaveisComErro(ambiente({ PAINEL_IP_CLIENTE: "vercel", PAINEL_CHAVE_IP: "" }))).toEqual([
+        "PAINEL_CHAVE_IP",
+      ]);
+    });
+
+    it("recusa 31 caracteres e aceita 32", () => {
+      expect(
+        variaveisComErro(ambiente({ PAINEL_IP_CLIENTE: "vercel", PAINEL_CHAVE_IP: "k".repeat(31) })),
+      ).toEqual(["PAINEL_CHAVE_IP"]);
+      expect(
+        variaveisComErro(ambiente({ PAINEL_IP_CLIENTE: "vercel", PAINEL_CHAVE_IP: "k".repeat(32) })),
+      ).toEqual([]);
+    });
+
+    it("recusa espaco e caracteres de controle na chave", () => {
+      for (const chave of [`${"k".repeat(31)} `, `${"k".repeat(31)}\n`, `${"k".repeat(30)} k`]) {
+        expect(variaveisComErro(ambiente({ PAINEL_IP_CLIENTE: "vercel", PAINEL_CHAVE_IP: chave }))).toEqual([
+          "PAINEL_CHAVE_IP",
+        ]);
+      }
+    });
+
+    it("recusa prefixo NEXT_PUBLIC_ nas duas variaveis", () => {
+      expect(
+        variaveisComErro(ambiente({ NEXT_PUBLIC_PAINEL_CHAVE_IP: "x", NEXT_PUBLIC_PAINEL_IP_CLIENTE: "x" })),
+      ).toEqual(["NEXT_PUBLIC_PAINEL_IP_CLIENTE", "NEXT_PUBLIC_PAINEL_CHAVE_IP"]);
+    });
+
+    it("mensagens citam so nomes, nunca valores", () => {
+      const sentinela = "SENTINELA-DA-CHAVE";
+      const r = lerConfig(ambiente({ PAINEL_IP_CLIENTE: "vercel", PAINEL_CHAVE_IP: sentinela }), "production");
+      const r2 = lerConfig(ambiente({ PAINEL_IP_CLIENTE: sentinela }), "production");
+      expect(r.ok || r2.ok).toBe(false);
+      expect(JSON.stringify(r)).not.toContain(sentinela);
+      expect(JSON.stringify(r2)).not.toContain(sentinela);
+    });
+  });
+
   it("recusa variaveis com prefixo NEXT_PUBLIC_", () => {
     expect(variaveisComErro(ambiente({ NEXT_PUBLIC_PAINEL_SESSION_SECRET: "x" }))).toEqual([
       "NEXT_PUBLIC_PAINEL_SESSION_SECRET",

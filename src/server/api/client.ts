@@ -2,6 +2,7 @@ import "server-only";
 
 import { lerEnvelope, mapearErro } from "./erros";
 import { falhou, ok, type PainelFailure, type Resultado } from "./falhas";
+import { lerIpUnico } from "./ip-cliente";
 
 /**
  * Server-side HTTP client for the Repara backend (spec ADR-W1, AC-5).
@@ -35,7 +36,13 @@ export type OpcoesDoCliente = {
   registrar?: (evento: EventoDeLog) => void;
   /** Monotonic clock in ms, injectable for tests. */
   agora?: () => number;
+  /** `PAINEL_CHAVE_IP`: server only, never logged. Without it no IP is sent. */
+  chavePainel?: string;
 };
+
+export const CABECALHO_IP_CLIENTE = "X-Repara-Cliente-Ip";
+export const CABECALHO_CHAVE_PAINEL = "X-Repara-Painel-Chave";
+const PREFIXO_GESTOR = "/gestor/";
 
 export type ValorDeConsulta = string | number | boolean;
 
@@ -53,6 +60,11 @@ type Base = {
   corpo?: unknown;
   /** Backend bearer token, sent only from the server. */
   token?: string;
+  /**
+   * Client IP from `ipDoCliente` (spec AC-12). Forwarded, together with the
+   * panel key, only on `/gestor/**` routes and only when the client has a key.
+   */
+  ipCliente?: string;
 };
 
 export type RequisicaoSemLeitura = Base & { ler?: undefined };
@@ -161,6 +173,17 @@ export function criarClienteBackend(opcoes: OpcoesDoCliente): ClienteBackend {
     }
     if (requisicao.token !== undefined) {
       cabecalhos.Authorization = `Bearer ${requisicao.token}`;
+    }
+    if (
+      requisicao.caminho.startsWith(PREFIXO_GESTOR) &&
+      opcoes.chavePainel !== undefined &&
+      opcoes.chavePainel !== ""
+    ) {
+      const ip = lerIpUnico(requisicao.ipCliente);
+      if (ip !== undefined) {
+        cabecalhos[CABECALHO_IP_CLIENTE] = ip;
+        cabecalhos[CABECALHO_CHAVE_PAINEL] = opcoes.chavePainel;
+      }
     }
 
     let texto: string | null;

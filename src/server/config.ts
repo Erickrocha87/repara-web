@@ -14,6 +14,10 @@ export type PainelConfig = {
   /** Raw secret bytes used to seal the session cookie (at least 32). */
   chaveSessao: Uint8Array;
   nomeOrgao: string;
+  /** `vercel` reads the client IP from `x-forwarded-for` (spec AC-12). */
+  ipCliente: "desligado" | "vercel";
+  /** Key sent with the client IP to `/gestor/**`. Present only with `vercel`. */
+  chaveIp?: string;
 };
 
 export type ErroDeConfig = { variavel: string; mensagem: string };
@@ -31,7 +35,10 @@ const VARIAVEIS = [
   "REPARA_API_BASE_URL",
   "PAINEL_SESSION_SECRET",
   "PAINEL_NOME_ORGAO",
+  "PAINEL_IP_CLIENTE",
+  "PAINEL_CHAVE_IP",
 ] as const;
+const MIN_CARACTERES_CHAVE_IP = 32;
 const HOSTS_HTTP_LOCAL = new Set(["localhost", "127.0.0.1"]);
 
 function valor(env: Ambiente, nome: string): string | undefined {
@@ -133,11 +140,38 @@ export function lerConfig(
     erros.push({ variavel: "PAINEL_SESSION_SECRET", mensagem: erroSegredo });
   }
 
+  const ipBruto = valor(env, "PAINEL_IP_CLIENTE") ?? "desligado";
+  let ipCliente: PainelConfig["ipCliente"] = "desligado";
+  let chaveIp: string | undefined;
+  if (ipBruto !== "desligado" && ipBruto !== "vercel") {
+    erros.push({ variavel: "PAINEL_IP_CLIENTE", mensagem: "Use desligado ou vercel." });
+  } else {
+    ipCliente = ipBruto;
+    if (ipCliente === "vercel") {
+      const bruta = valor(env, "PAINEL_CHAVE_IP");
+      if (bruta === undefined) {
+        erros.push({
+          variavel: "PAINEL_CHAVE_IP",
+          mensagem: "Defina a chave do IP do cliente (obrigatória com PAINEL_IP_CLIENTE=vercel).",
+        });
+      } else if (bruta.length < MIN_CARACTERES_CHAVE_IP || !/^[\x21-\x7E]+$/.test(bruta)) {
+        erros.push({
+          variavel: "PAINEL_CHAVE_IP",
+          mensagem: `A chave deve ter ao menos ${MIN_CARACTERES_CHAVE_IP} caracteres, sem espaços nem caracteres de controle.`,
+        });
+      } else {
+        chaveIp = bruta;
+      }
+    }
+  }
+
   if (erros.length > 0 || chave === undefined) return { ok: false, erros };
   return {
     ok: true,
     config: {
       modo,
+      ipCliente,
+      ...(chaveIp === undefined ? {} : { chaveIp }),
       ...(apiBaseUrl === undefined ? {} : { apiBaseUrl }),
       chaveSessao: chave,
       nomeOrgao: valor(env, "PAINEL_NOME_ORGAO") ?? NOME_ORGAO_PADRAO,
