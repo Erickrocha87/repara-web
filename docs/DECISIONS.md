@@ -4,6 +4,14 @@ Short records of durable decisions, newest first. One entry per decision.
 Task history does not belong here (it lives in `docs/RELATORIO_DECISOES.md`).
 The panel spec (`../repara/docs/specs/2026-11-22-painel-gestor-web.md`) names W1 to W4; they are ADR-001 to ADR-004 below.
 
+## ADR-010: Staff sign-in with Google, authorization code + PKCE run by the BFF
+- Date: 2026-11-23
+- Status: accepted (PW2 to PW4 implemented; spec `../repara/docs/specs/2026-11-23-backend-login-servidor-limite-e-revogacao.md`; not run against the real backend or Google, NOT RUN)
+- Context: the backend authorizes staff by an allowlist of Google accounts (nonce bound to a secret `vinculo`, ID token verified server-side). There is no password.
+- Decision: the "Entrar com Google" button is a Server Action that gets the nonce, creates `state` and a PKCE verifier, seals them with the `vinculo` in a short-lived `__Host-` login cookie and redirects to Google. A Route Handler (`/entrar/google/retorno`) checks `state` in constant time, exchanges the `code` with `fetch` (5 s, no redirect, client secret only in a server variable and only in the request body), sends the ID token to the backend and seals the session as before. The login cookie is cleared on every answer. No third-party script, no dependency (`fetch` and `node:crypto`). The redirect URI comes from `PAINEL_URL_PUBLICA`, never from the request. The screen only gets a closed set of causes; Google's and the backend's text never reach it. Sign-out retries a failed revocation once through `after()`.
+- Alternatives: Google Identity Services button (third-party script, CSP change); a library for OAuth (new dependency); a GET Route Handler to start the flow (no Origin check).
+- Consequences: needs an OAuth Web client and its secret on the host (Q18); the sealed session stays stateless, so revocation still depends on the backend checking the session on every request (it does). Supersedes the password parts of ADR-002 and ADR-003 (`CredenciaisGestor` is gone).
+
 ## ADR-009: No `use cache` on manager data; mutations revalidate by path
 - Date: 2026-11-22
 - Status: accepted (implemented in T7 to T14)

@@ -9,8 +9,10 @@
 
 export type PainelFailure =
   | { tipo: "naoAutenticado" }
-  /** Wrong e-mail or password. Produced by the login adapter (real code UNKNOWN, B1), never by the generic mapper. */
-  | { tipo: "credenciaisInvalidas" }
+  /** `401 TOKEN_GOOGLE_INVALIDO`: Google ID token or nonce rejected (any reason). */
+  | { tipo: "tokenGoogleInvalido" }
+  /** `403 GESTOR_NAO_AUTORIZADO`: valid Google account that is not on the allowlist. */
+  | { tipo: "gestorNaoAutorizado" }
   | { tipo: "acessoNegado" }
   | { tipo: "naoEncontrado" }
   | { tipo: "conflito" }
@@ -43,8 +45,10 @@ export function mensagemDaFalha(falha: PainelFailure): string {
   switch (falha.tipo) {
     case "naoAutenticado":
       return "Sua sessão expirou. Entre novamente.";
-    case "credenciaisInvalidas":
-      return "E-mail ou senha incorretos.";
+    case "tokenGoogleInvalido":
+      return "Não foi possível concluir a entrada. Tente novamente.";
+    case "gestorNaoAutorizado":
+      return "Sua conta Google não tem acesso ao painel. Peça a um administrador.";
     case "acessoNegado":
       return "Você não tem permissão para esta ação.";
     case "naoEncontrado":

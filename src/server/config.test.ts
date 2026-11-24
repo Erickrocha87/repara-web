@@ -184,6 +184,83 @@ describe("lerConfig", () => {
     });
   });
 
+  describe("login com Google (PAINEL_GOOGLE_*, PAINEL_URL_PUBLICA)", () => {
+    const GOOGLE_OK = {
+      PAINEL_GOOGLE_CLIENT_ID: "123-abc.apps.googleusercontent.test",
+      PAINEL_GOOGLE_CLIENT_SECRET: "segredo-do-cliente-1",
+      PAINEL_URL_PUBLICA: "https://painel.exemplo.test",
+    } as const;
+
+    it("sem nenhuma das tres o login fica indisponivel, sem erro", () => {
+      const r = lerConfig(ambiente(), "production");
+      expect(r.ok && r.config.google).toBeUndefined();
+    });
+
+    it("com as tres devolve a configuracao e normaliza a origem", () => {
+      const r = lerConfig(ambiente({ ...GOOGLE_OK, PAINEL_URL_PUBLICA: "https://painel.exemplo.test/" }), "production");
+      expect(r.ok && r.config.google).toEqual({
+        clientId: GOOGLE_OK.PAINEL_GOOGLE_CLIENT_ID,
+        clientSecret: GOOGLE_OK.PAINEL_GOOGLE_CLIENT_SECRET,
+        urlPublica: "https://painel.exemplo.test",
+      });
+    });
+
+    it.each([
+      ["PAINEL_GOOGLE_CLIENT_ID"],
+      ["PAINEL_GOOGLE_CLIENT_SECRET"],
+      ["PAINEL_URL_PUBLICA"],
+    ] as const)("falta so %s: erro que cita o nome", (falta) => {
+      const parcial: Record<string, string> = { ...GOOGLE_OK };
+      delete parcial[falta];
+      expect(variaveisComErro(ambiente(parcial))).toEqual([falta]);
+    });
+
+    it.each([
+      ["http fora de localhost", "http://painel.exemplo.test"],
+      ["com caminho", "https://painel.exemplo.test/entrar"],
+      ["com parametros", "https://painel.exemplo.test?x=1"],
+      ["com usuario", "https://u:p@painel.exemplo.test"],
+      ["nao e URL", "painel"],
+    ])("URL publica %s e recusada", (_nome, url) => {
+      expect(variaveisComErro(ambiente({ ...GOOGLE_OK, PAINEL_URL_PUBLICA: url }))).toEqual(["PAINEL_URL_PUBLICA"]);
+    });
+
+    it("aceita http://localhost fora de producao e recusa em producao", () => {
+      const env = ambiente({ ...GOOGLE_OK, PAINEL_URL_PUBLICA: "http://localhost:3000" });
+      expect(variaveisComErro(env)).toEqual([]);
+      expect(variaveisComErro(env, "production")).toEqual(["PAINEL_URL_PUBLICA"]);
+    });
+
+    it("recusa id e segredo mal formados, sem citar valores", () => {
+      const sentinela = "SENTINELA SECRETA";
+      const r = lerConfig(
+        ambiente({ ...GOOGLE_OK, PAINEL_GOOGLE_CLIENT_ID: sentinela, PAINEL_GOOGLE_CLIENT_SECRET: sentinela }),
+        "production",
+      );
+      expect(r.ok).toBe(false);
+      if (!r.ok) {
+        expect(r.erros.map((e) => e.variavel)).toEqual(["PAINEL_GOOGLE_CLIENT_ID", "PAINEL_GOOGLE_CLIENT_SECRET"]);
+        expect(JSON.stringify(r.erros)).not.toContain(sentinela);
+      }
+    });
+
+    it("recusa o prefixo NEXT_PUBLIC_ nas tres", () => {
+      expect(
+        variaveisComErro(
+          ambiente({
+            NEXT_PUBLIC_PAINEL_GOOGLE_CLIENT_ID: "x",
+            NEXT_PUBLIC_PAINEL_GOOGLE_CLIENT_SECRET: "x",
+            NEXT_PUBLIC_PAINEL_URL_PUBLICA: "x",
+          }),
+        ),
+      ).toEqual([
+        "NEXT_PUBLIC_PAINEL_GOOGLE_CLIENT_ID",
+        "NEXT_PUBLIC_PAINEL_GOOGLE_CLIENT_SECRET",
+        "NEXT_PUBLIC_PAINEL_URL_PUBLICA",
+      ]);
+    });
+  });
+
   it("recusa variaveis com prefixo NEXT_PUBLIC_", () => {
     expect(variaveisComErro(ambiente({ NEXT_PUBLIC_PAINEL_SESSION_SECRET: "x" }))).toEqual([
       "NEXT_PUBLIC_PAINEL_SESSION_SECRET",

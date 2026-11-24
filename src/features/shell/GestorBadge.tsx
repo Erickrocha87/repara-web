@@ -3,6 +3,7 @@ import { Icon } from "@/ui/Icon";
 
 const ROTULO_DO_PAPEL: Readonly<Record<Papel, string>> = {
   SERVIDOR_PUBLICO: "Servidor público",
+  ADMINISTRADOR: "Administrador",
   USUARIO: "Usuário",
 };
 

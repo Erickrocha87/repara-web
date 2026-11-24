@@ -155,6 +155,8 @@ describe("/entrar e Server Actions", () => {
     expect(seguiu(proxy(requisicao("/entrar", { cookie: "lixo" })))).toBe(true);
     expect(seguiu(proxy(requisicao("/entrar", { cookie: cookieValido() })))).toBe(true);
     expect(seguiu(proxy(requisicao("/entrar/qualquer")))).toBe(true);
+    // The Google return URL must be reachable without a session cookie.
+    expect(seguiu(proxy(requisicao("/entrar/google/retorno?code=C&state=S")))).toBe(true);
   });
 
   it.each([

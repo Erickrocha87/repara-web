@@ -1,9 +1,10 @@
 import "server-only";
 
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 
 import { falhou, ok, type Resultado } from "@/server/api/falhas";
 import {
+  ID_TOKEN_DEMO,
   STATUS_ABERTOS,
   STATUS_ENCERRADOS,
   type AlterarSituacao,
@@ -33,7 +34,6 @@ import type {
 
 import {
   CATEGORIAS_DEMO,
-  CREDENCIAIS_DEMO,
   FOTO_DEMO_PNG_BASE64,
   NOME_GESTOR_DEMO,
   criarSementeDemo,
@@ -53,9 +53,11 @@ import {
  */
 
 const DURACAO_SESSAO_MS = 8 * 60 * 60 * 1000;
+const DURACAO_NONCE_MS = 10 * 60 * 1000;
 const MS_DIA = 24 * 60 * 60 * 1000;
 const MS_HORA = 60 * 60 * 1000;
 const MAX_PROTOCOLO = 50;
+const MAX_VINCULOS_PENDENTES = 100;
 const MAX_TAMANHO_PAGINA = 100;
 
 // DEMO ASSUMPTION, not a backend fact: the real status transitions (and who may
@@ -128,6 +130,7 @@ export function criarPainelDemo(opcoes: OpcoesDemo = {}): Painel {
   const agora = opcoes.agora ?? (() => new Date());
   const semente = criarSementeDemo();
   const sessoes = new Map<TokenSessao, number>();
+  const vinculosPendentes = new Map<string, number>();
 
   const demandas = new Map<number, DemandaEstado>();
   const ocorrencias = new Map<number, OcorrenciaEstado>();
@@ -320,12 +323,36 @@ export function criarPainelDemo(opcoes: OpcoesDemo = {}): Painel {
   // --- authentication ------------------------------------------------------
 
   const autenticacao: AutenticacaoGestor = {
-    async entrar(credenciais) {
+    // Equivalent of the Google flow without Google: `iniciar` issues a one-use
+    // `vinculo`, `entrar` accepts the stand-in ID token only with a live one.
+    async iniciar() {
+      const vinculo = randomBytes(32).toString("base64url");
+      const expira = agora().getTime() + DURACAO_NONCE_MS;
+      // Bounded: drop expired links, then the oldest ones beyond the cap.
+      for (const [chave, venceEm] of vinculosPendentes) {
+        if (agora().getTime() >= venceEm) vinculosPendentes.delete(chave);
+      }
+      while (vinculosPendentes.size >= MAX_VINCULOS_PENDENTES) {
+        const maisAntigo = vinculosPendentes.keys().next();
+        if (maisAntigo.done === true) break;
+        vinculosPendentes.delete(maisAntigo.value);
+      }
+      vinculosPendentes.set(vinculo, expira);
+      return ok({
+        nonce: `demo.${randomBytes(16).toString("base64url")}`,
+        vinculo,
+        expiraEm: new Date(expira).toISOString(),
+      });
+    },
+    async entrar(pedido) {
+      const expiraDoVinculo = vinculosPendentes.get(pedido.vinculo);
+      vinculosPendentes.delete(pedido.vinculo);
       if (
-        credenciais.email !== CREDENCIAIS_DEMO.email ||
-        credenciais.senha !== CREDENCIAIS_DEMO.senha
+        pedido.idToken !== ID_TOKEN_DEMO ||
+        expiraDoVinculo === undefined ||
+        agora().getTime() >= expiraDoVinculo
       ) {
-        return falhou({ tipo: "credenciaisInvalidas" });
+        return falhou({ tipo: "tokenGoogleInvalido" });
       }
       const token = `demo-${randomUUID()}`;
       const expira = agora().getTime() + DURACAO_SESSAO_MS;
@@ -628,7 +655,6 @@ export function criarPainelDemo(opcoes: OpcoesDemo = {}): Painel {
 
   return {
     modo: "demo",
-    credenciaisDemo: { ...CREDENCIAIS_DEMO },
     autenticacao,
     repositorioPara,
   };

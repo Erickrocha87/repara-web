@@ -12,11 +12,21 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/server/session/dal", () => ({ lerSessaoPainel: mocks.lerSessaoPainel }));
 vi.mock("@/server/painel/repositorio", () => ({ obterPainel: mocks.obterPainel }));
 vi.mock("next/navigation", () => ({ redirect: mocks.redirect }));
-vi.mock("./FormularioEntrar", () => ({ FormularioEntrar: () => <p>formulario</p> }));
+vi.mock("./FormularioEntrar", () => ({
+  FormularioEntrar: (props: { modo: string; estadoInicial?: { mensagem?: string } }) => (
+    <div>
+      <p>formulario</p>
+      <p data-testid="modo">{props.modo}</p>
+      <p data-testid="mensagem">{props.estadoInicial?.mensagem ?? "sem mensagem"}</p>
+    </div>
+  ),
+}));
 
 const SEM_SESSAO = { ok: false, falha: { motivo: "semSessao" } };
 
-async function abrir(parametros: { expirou?: string | string[] } = {}) {
+async function abrir(
+  parametros: { expirou?: string | string[]; erro?: string | string[]; espera?: string | string[] } = {},
+) {
   render(await TelaEntrar({ searchParams: Promise.resolve(parametros) }));
 }
 
@@ -65,35 +75,51 @@ describe("TelaEntrar", () => {
     expect(screen.getByRole("status")).toBeTruthy();
   });
 
-  it("shows the demo banner and the credentials hint in demo mode", async () => {
-    mocks.obterPainel.mockResolvedValue({
-      modo: "demo",
-      credenciaisDemo: { email: "gestor@demo.test", senha: "demo-senha" },
-    });
+  it("shows the demo banner in demo mode and passes the mode to the form", async () => {
+    mocks.obterPainel.mockResolvedValue({ modo: "demo" });
 
     await abrir();
 
     expect(screen.getByRole("note").textContent).toBe("Ambiente de demonstração: dados fictícios");
-    expect(screen.getByText("gestor@demo.test")).toBeTruthy();
-    expect(screen.getByText("demo-senha")).toBeTruthy();
+    expect(screen.getByTestId("modo").textContent).toBe("demo");
   });
 
-  it("shows no banner and no hint in api mode", async () => {
+  it("shows no banner in api mode", async () => {
     await abrir();
 
     expect(screen.queryByRole("note")).toBeNull();
-    expect(screen.queryByText(/Demonstração:/)).toBeNull();
+    expect(screen.getByTestId("modo").textContent).toBe("api");
   });
 
-  it("shows no hint in api mode even if credentials were present", async () => {
-    mocks.obterPainel.mockResolvedValue({
-      modo: "api",
-      credenciaisDemo: { email: "x@y.test", senha: "segredo" },
-    });
+  it.each([
+    ["naoAutorizado", undefined, "Sua conta Google não tem acesso ao painel. Peça a um administrador."],
+    ["tenteNovamente", undefined, "Não foi possível concluir a entrada. Tente novamente."],
+    ["indisponivel", undefined, "Não foi possível entrar agora. Tente em instantes."],
+    ["limite", "120", "Muitas tentativas. Tente de novo em 2 min."],
+    ["limite", undefined, "Muitas tentativas. Tente de novo em alguns minutos."],
+  ])("?erro=%s&espera=%s becomes an app-owned message", async (erro, espera, mensagem) => {
+    await abrir({ erro, ...(espera === undefined ? {} : { espera }) });
 
-    await abrir();
+    expect(screen.getByTestId("mensagem").textContent).toBe(mensagem);
+  });
 
-    expect(screen.queryByText("segredo")).toBeNull();
+  it.each([
+    [{ erro: "access_denied" }],
+    [{ erro: "<script>alert(1)</script>" }],
+    [{ erro: "GESTOR_NAO_AUTORIZADO" }],
+    [{ erro: "" }],
+    [{}],
+  ])("ignores an erro outside the closed set (%j) and never echoes it", async (parametros) => {
+    await abrir(parametros);
+
+    expect(screen.getByTestId("mensagem").textContent).toBe("sem mensagem");
+    expect(document.body.textContent).not.toContain("access_denied");
+    expect(document.body.textContent).not.toContain("alert(1)");
+  });
+
+  it("ignores a non numeric or huge espera", async () => {
+    await abrir({ erro: "limite", espera: "abc" });
+    expect(screen.getByTestId("mensagem").textContent).toBe("Muitas tentativas. Tente de novo em alguns minutos.");
   });
 
   it("renders the configuration error page and no form", async () => {

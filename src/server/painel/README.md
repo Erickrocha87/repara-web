@@ -57,6 +57,8 @@ From the T9 security review (M1/M2). They bind the real `foto(imagemId)` and are
 
 `obterPainel()` rejects with `ConfigInvalidaError` (invalid environment, demo in production) or `AdaptadorIndisponivelError` (`api` mode before T15). The error page (T5/T7) calls `descreverErroDeConfiguracao(erro)` from `erro-configuracao.ts`, which returns a pt-BR title, message and variable names (never values), or `undefined` for any other error (rethrow it).
 
-## Login hint in demo mode (T6)
+## Sign-in port (PW2 to PW4, spec `2026-11-23-backend-login-servidor-limite-e-revogacao`)
 
-The login screen must not import the demo. In demo mode `Painel.credenciaisDemo` carries the fictional e-mail and password; it is `undefined` in `api` mode. Show the hint only when it is defined, next to the demo banner.
+`AutenticacaoGestor` is `iniciar(ip?)`, `entrar({idToken, vinculo}, ip?)`, `gestorAtual(token)`, `encerrar(token)`. The HTTP adapter is `autenticacao-http.ts` (`criarAutenticacaoHttp(cliente)`): `POST /gestor/sessao/nonce`, `POST /gestor/sessao`, `GET /gestor/me`, `POST /gestor/sessao/encerrar`; `encerrar` treats `401` as success. `internalCode` mapping (`TOKEN_GOOGLE_INVALIDO`, `GESTOR_NAO_AUTORIZADO`, `LOGIN_GOOGLE_INDISPONIVEL`) is in `../api/erros.ts`. The adapter is NOT yet plugged into `criarPainel`: `api` mode still answers `AdaptadorIndisponivelError` until the repository adapter (T15) exists, because a `Painel` needs both. When T15 lands, build the client with `criarClienteBackend({ baseUrl, fetch, chavePainel: config.chaveIp })` and pass it to `criarAutenticacaoHttp`.
+
+The demo implements the same port without Google: `iniciar` issues a one-use `vinculo`, `entrar` accepts only `ID_TOKEN_DEMO` with a live one. There is no credentials hint and no password anywhere. Roles allowed in the panel: `SERVIDOR_PUBLICO` and `ADMINISTRADOR` (`papelPermitidoNoPainel`).

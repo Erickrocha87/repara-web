@@ -18,6 +18,16 @@ export type PainelConfig = {
   ipCliente: "desligado" | "vercel";
   /** Key sent with the client IP to `/gestor/**`. Present only with `vercel`. */
   chaveIp?: string;
+  /** Google OAuth client of the panel (spec AC-18). Present only when all three variables are set. */
+  google?: ConfigGoogle;
+};
+
+export type ConfigGoogle = {
+  clientId: string;
+  /** Server only. Never logged, never `NEXT_PUBLIC_`. */
+  clientSecret: string;
+  /** Public origin of the panel, no trailing slash; the redirect URI is built from it. */
+  urlPublica: string;
 };
 
 export type ErroDeConfig = { variavel: string; mensagem: string };
@@ -37,6 +47,9 @@ const VARIAVEIS = [
   "PAINEL_NOME_ORGAO",
   "PAINEL_IP_CLIENTE",
   "PAINEL_CHAVE_IP",
+  "PAINEL_GOOGLE_CLIENT_ID",
+  "PAINEL_GOOGLE_CLIENT_SECRET",
+  "PAINEL_URL_PUBLICA",
 ] as const;
 const MIN_CARACTERES_CHAVE_IP = 32;
 const HOSTS_HTTP_LOCAL = new Set(["localhost", "127.0.0.1"]);
@@ -74,6 +87,78 @@ function lerBase(
     return invalida;
   }
   return { base: `${url.origin}${url.pathname}`.replace(/\/+$/, "") };
+}
+
+/** Public origin of the panel: same rules as the backend base, but no path. */
+function lerUrlPublica(
+  texto: string,
+  producao: boolean,
+): { base?: string; erro?: string } {
+  const resultado = lerBase(texto, producao);
+  if (resultado.base === undefined) return resultado;
+  if (new URL(resultado.base).pathname !== "/") {
+    return { erro: "Use apenas a origem (https://host), sem caminho." };
+  }
+  return { base: new URL(resultado.base).origin };
+}
+
+const CLIENT_ID_VALIDO = /^[A-Za-z0-9._-]{1,256}$/;
+const CLIENT_SECRET_VALIDO = /^[\x21-\x7E]{8,256}$/;
+
+/**
+ * The three Google variables go together: none (login unavailable in `api`
+ * mode) or all. A partial set is a configuration error naming the missing ones.
+ */
+function lerGoogle(
+  env: Ambiente,
+  producao: boolean,
+  erros: ErroDeConfig[],
+): ConfigGoogle | undefined {
+  const clientId = valor(env, "PAINEL_GOOGLE_CLIENT_ID");
+  const clientSecret = valor(env, "PAINEL_GOOGLE_CLIENT_SECRET");
+  const urlPublica = valor(env, "PAINEL_URL_PUBLICA");
+  if (clientId === undefined && clientSecret === undefined && urlPublica === undefined) {
+    return undefined;
+  }
+  const antes = erros.length;
+  const faltando = [
+    ["PAINEL_GOOGLE_CLIENT_ID", clientId],
+    ["PAINEL_GOOGLE_CLIENT_SECRET", clientSecret],
+    ["PAINEL_URL_PUBLICA", urlPublica],
+  ] as const;
+  for (const [variavel, conteudo] of faltando) {
+    if (conteudo === undefined) {
+      erros.push({
+        variavel,
+        mensagem: "Defina as três variáveis do login com Google ou nenhuma delas.",
+      });
+    }
+  }
+  if (clientId !== undefined && !CLIENT_ID_VALIDO.test(clientId)) {
+    erros.push({
+      variavel: "PAINEL_GOOGLE_CLIENT_ID",
+      mensagem: "O identificador do cliente tem caracteres inválidos.",
+    });
+  }
+  if (clientSecret !== undefined && !CLIENT_SECRET_VALIDO.test(clientSecret)) {
+    erros.push({
+      variavel: "PAINEL_GOOGLE_CLIENT_SECRET",
+      mensagem: "O segredo do cliente deve ter de 8 a 256 caracteres visíveis, sem espaços.",
+    });
+  }
+  let base: string | undefined;
+  if (urlPublica !== undefined) {
+    const lida = lerUrlPublica(urlPublica, producao);
+    if (lida.erro !== undefined) {
+      erros.push({ variavel: "PAINEL_URL_PUBLICA", mensagem: lida.erro });
+    }
+    base = lida.base;
+  }
+  if (erros.length > antes) return undefined;
+  if (clientId === undefined || clientSecret === undefined || base === undefined) {
+    return undefined;
+  }
+  return { clientId, clientSecret, urlPublica: base };
 }
 
 function lerSegredo(
@@ -165,12 +250,15 @@ export function lerConfig(
     }
   }
 
+  const google = lerGoogle(env, producao, erros);
+
   if (erros.length > 0 || chave === undefined) return { ok: false, erros };
   return {
     ok: true,
     config: {
       modo,
       ipCliente,
+      ...(google === undefined ? {} : { google }),
       ...(chaveIp === undefined ? {} : { chaveIp }),
       ...(apiBaseUrl === undefined ? {} : { apiBaseUrl }),
       chaveSessao: chave,

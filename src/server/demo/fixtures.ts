@@ -10,11 +10,6 @@ import type {
  * fake; the whole module is reachable only from the demo mode.
  */
 
-export const CREDENCIAIS_DEMO = {
-  email: "gestor@demo.invalid",
-  senha: "senha-de-demonstracao",
-} as const;
-
 export const NOME_GESTOR_DEMO = "Servidor Demo (fictício)";
 
 /**

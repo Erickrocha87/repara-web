@@ -16,6 +16,9 @@ describe("mapearErro por internalCode", () => {
   const tabela: ReadonlyArray<[string, number, PainelFailure["tipo"]]> = [
     ["NAO_AUTENTICADO", 401, "naoAutenticado"],
     ["ACESSO_NEGADO", 403, "acessoNegado"],
+    ["TOKEN_GOOGLE_INVALIDO", 401, "tokenGoogleInvalido"],
+    ["GESTOR_NAO_AUTORIZADO", 403, "gestorNaoAutorizado"],
+    ["LOGIN_GOOGLE_INDISPONIVEL", 503, "servicoIndisponivel"],
     ["RECURSO_NAO_ENCONTRADO", 404, "naoEncontrado"],
     ["CONFLITO", 409, "conflito"],
     ["VALIDACAO_FALHOU", 400, "requisicaoInvalida"],
@@ -160,7 +163,8 @@ describe("mensagemDaFalha", () => {
   it("tem texto para todos os tipos", () => {
     const todas: PainelFailure[] = [
       { tipo: "naoAutenticado" },
-      { tipo: "credenciaisInvalidas" },
+      { tipo: "tokenGoogleInvalido" },
+      { tipo: "gestorNaoAutorizado" },
       { tipo: "acessoNegado" },
       { tipo: "naoEncontrado" },
       { tipo: "conflito" },

@@ -5,16 +5,17 @@ import type {
   CandidataUniao,
   Categoria,
   Contadores,
-  CredenciaisGestor,
   DecisaoRevisao,
   DemandaDetalhe,
   FiltroFila,
   FotoBytes,
   Gestor,
+  InicioLogin,
   ItemRevisao,
   PaginaFila,
   PaginaOcorrencias,
   PaginacaoOcorrencias,
+  PedidoEntrada,
   SessaoGestor,
   TokenSessao,
   UnirDemandas,
@@ -23,8 +24,20 @@ import type {
 /** Ports of the panel (spec ADR-W3). Implementations: `demo` now, HTTP in T15. */
 
 export interface AutenticacaoGestor {
-  entrar(credenciais: CredenciaisGestor): Promise<Resultado<SessaoGestor>>;
-  /** Revokes the session. Callers must not block on a failure (AC-9). */
+  /**
+   * Starts a Google sign-in: asks for a nonce bound to a fresh secret `vinculo`.
+   * `ipCliente` (from `ipDoCliente`) keys the backend's per-IP limits; it may be absent.
+   */
+  iniciar(ipCliente?: string): Promise<Resultado<InicioLogin>>;
+  /**
+   * Turns the Google ID token (and the `vinculo` of its nonce) into a session.
+   * `gestorNaoAutorizado` means a valid Google account outside the allowlist.
+   */
+  entrar(pedido: PedidoEntrada, ipCliente?: string): Promise<Resultado<SessaoGestor>>;
+  /**
+   * Revokes the session. A `naoAutenticado` answer (already revoked) counts as
+   * success. Callers must not block on a failure (AC-9, AC-20).
+   */
   encerrar(token: TokenSessao): Promise<Resultado<void>>;
   /** The manager behind a token, or `naoAutenticado`. */
   gestorAtual(token: TokenSessao): Promise<Resultado<Gestor>>;
@@ -72,12 +85,6 @@ export interface PainelRepositorio {
 /** What the rest of the app depends on. */
 export interface Painel {
   readonly modo: "api" | "demo";
-  /**
-   * Fictional credentials, present ONLY in demo mode. The login screen (T6)
-   * reads them from here to show a hint, so it never imports `@/server/demo`
-   * (ESLint, AC-2). `undefined` in `api` mode.
-   */
-  readonly credenciaisDemo?: CredenciaisGestor;
   readonly autenticacao: AutenticacaoGestor;
   /** Repository bound to a session token. */
   repositorioPara(token: TokenSessao): PainelRepositorio;

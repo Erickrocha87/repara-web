@@ -2,10 +2,10 @@
 import { describe, expect, it } from "vitest";
 
 import type { Resultado } from "@/server/api/falhas";
-import type { FiltroFila } from "@/server/painel/dominio";
-import type { PainelRepositorio } from "@/server/painel/portas";
+import { ID_TOKEN_DEMO, type FiltroFila } from "@/server/painel/dominio";
+import type { Painel, PainelRepositorio } from "@/server/painel/portas";
 
-import { CREDENCIAIS_DEMO, CATEGORIAS_DEMO, FOTO_DEMO_PNG_BASE64 } from "./fixtures";
+import { CATEGORIAS_DEMO, FOTO_DEMO_PNG_BASE64 } from "./fixtures";
 import { criarPainelDemo } from "./painel-demo";
 
 const AGORA = new Date("2026-11-22T12:00:00Z");
@@ -19,9 +19,15 @@ function tipoDaFalha<T>(r: Resultado<T>): string {
   return r.ok ? "ok" : r.falha.tipo;
 }
 
+/** The demo's equivalent of the Google flow: a fresh `vinculo` plus the stand-in ID token. */
+async function entrarNaDemo(painel: Painel) {
+  const inicio = valor(await painel.autenticacao.iniciar());
+  return valor(await painel.autenticacao.entrar({ idToken: ID_TOKEN_DEMO, vinculo: inicio.vinculo }));
+}
+
 async function preparar(relogio: () => Date = () => AGORA) {
   const painel = criarPainelDemo({ agora: relogio });
-  const sessao = valor(await painel.autenticacao.entrar(CREDENCIAIS_DEMO));
+  const sessao = await entrarNaDemo(painel);
   return { painel, sessao, repo: painel.repositorioPara(sessao.token) };
 }
 
@@ -32,12 +38,60 @@ async function ids(repo: PainelRepositorio, filtro: FiltroFila): Promise<number[
 }
 
 describe("autenticacao demo", () => {
-  it("aceita so as credenciais de demonstracao", async () => {
+  it("iniciar devolve nonce, vinculo de 43 caracteres base64url e expiracao futura, sem contato externo", async () => {
     const painel = criarPainelDemo({ agora: () => AGORA });
-    const r = await painel.autenticacao.entrar({ email: CREDENCIAIS_DEMO.email, senha: "errada" });
-    expect(tipoDaFalha(r)).toBe("credenciaisInvalidas");
-    expect(tipoDaFalha(await painel.autenticacao.entrar({ email: "x@y.z", senha: CREDENCIAIS_DEMO.senha }))).toBe(
-      "credenciaisInvalidas",
+    const inicio = valor(await painel.autenticacao.iniciar());
+    expect(inicio.vinculo).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(inicio.nonce.length).toBeGreaterThan(5);
+    expect(new Date(inicio.expiraEm).getTime()).toBeGreaterThan(AGORA.getTime());
+    const outro = valor(await painel.autenticacao.iniciar());
+    expect(outro.vinculo).not.toBe(inicio.vinculo);
+  });
+
+  it("aceita so o token de demonstracao com um vinculo emitido", async () => {
+    const painel = criarPainelDemo({ agora: () => AGORA });
+    const { vinculo } = valor(await painel.autenticacao.iniciar());
+    expect(tipoDaFalha(await painel.autenticacao.entrar({ idToken: "outro", vinculo }))).toBe(
+      "tokenGoogleInvalido",
+    );
+    const desconhecido = "x".repeat(43);
+    expect(
+      tipoDaFalha(await painel.autenticacao.entrar({ idToken: ID_TOKEN_DEMO, vinculo: desconhecido })),
+    ).toBe("tokenGoogleInvalido");
+  });
+
+  it("o vinculo e de uso unico, mesmo depois de uma tentativa com token errado", async () => {
+    const painel = criarPainelDemo({ agora: () => AGORA });
+    const { vinculo } = valor(await painel.autenticacao.iniciar());
+    valor(await painel.autenticacao.entrar({ idToken: ID_TOKEN_DEMO, vinculo }));
+    expect(tipoDaFalha(await painel.autenticacao.entrar({ idToken: ID_TOKEN_DEMO, vinculo }))).toBe(
+      "tokenGoogleInvalido",
+    );
+    const outro = valor(await painel.autenticacao.iniciar());
+    await painel.autenticacao.entrar({ idToken: "errado", vinculo: outro.vinculo });
+    expect(
+      tipoDaFalha(await painel.autenticacao.entrar({ idToken: ID_TOKEN_DEMO, vinculo: outro.vinculo })),
+    ).toBe("tokenGoogleInvalido");
+  });
+
+  it("os vinculos pendentes tem teto: o mais antigo cai, os recentes seguem validos", async () => {
+    const painel = criarPainelDemo({ agora: () => AGORA });
+    const primeiro = valor(await painel.autenticacao.iniciar()).vinculo;
+    for (let i = 0; i < 100; i++) valor(await painel.autenticacao.iniciar());
+    expect(tipoDaFalha(await painel.autenticacao.entrar({ idToken: ID_TOKEN_DEMO, vinculo: primeiro }))).toBe(
+      "tokenGoogleInvalido",
+    );
+    const ultimo = valor(await painel.autenticacao.iniciar()).vinculo;
+    valor(await painel.autenticacao.entrar({ idToken: ID_TOKEN_DEMO, vinculo: ultimo }));
+  });
+
+  it("o vinculo vence em 10 minutos", async () => {
+    let agora = AGORA;
+    const painel = criarPainelDemo({ agora: () => agora });
+    const { vinculo } = valor(await painel.autenticacao.iniciar());
+    agora = new Date(AGORA.getTime() + 10 * 60 * 1000);
+    expect(tipoDaFalha(await painel.autenticacao.entrar({ idToken: ID_TOKEN_DEMO, vinculo }))).toBe(
+      "tokenGoogleInvalido",
     );
   });
 
@@ -144,7 +198,7 @@ describe("relogio", () => {
     agora = new Date(AGORA.getTime() + 10 * 24 * 60 * 60 * 1000);
     // refresh the session: it expires after 8 h of the fake clock
     const painel = criarPainelDemo({ agora: () => agora });
-    const sessao = valor(await painel.autenticacao.entrar(CREDENCIAIS_DEMO));
+    const sessao = await entrarNaDemo(painel);
     const depois = valor(await painel.repositorioPara(sessao.token).demanda(4)).criadoEm;
     // d4 was created 3 days before the start of the current day in both cases
     expect(antes).toBe("2026-11-19T00:00:00.000Z");
@@ -155,13 +209,6 @@ describe("relogio", () => {
     const { repo } = await preparar();
     const { demandaNovaId } = valor(await repo.separar(13));
     expect(valor(await repo.demanda(demandaNovaId)).criadoEm).toBe(AGORA.toISOString());
-  });
-});
-
-describe("credenciaisDemo", () => {
-  it("o painel demo expoe as credenciais ficticias para a tela de login", () => {
-    const painel = criarPainelDemo({ agora: () => AGORA });
-    expect(painel.credenciaisDemo).toEqual(CREDENCIAIS_DEMO);
   });
 });
 

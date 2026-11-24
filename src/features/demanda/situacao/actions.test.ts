@@ -274,7 +274,11 @@ describe("alterarSituacao: failures become app-owned text", () => {
     ["respostaInvalida", { tipo: "respostaInvalida" }, "O servidor enviou uma resposta inesperada. Tente novamente."],
     ["desconhecida", { tipo: "desconhecida", status: 418 }, "Não foi possível concluir a ação. Tente novamente."],
     ["acessoNegado", { tipo: "acessoNegado" }, "Você não tem permissão para esta ação."],
-    ["credenciaisInvalidas", { tipo: "credenciaisInvalidas" }, "E-mail ou senha incorretos."],
+    [
+      "gestorNaoAutorizado",
+      { tipo: "gestorNaoAutorizado" },
+      "Sua conta Google não tem acesso ao painel. Peça a um administrador.",
+    ],
   ];
 
   it.each(casos)("%s from the change", async (_nome, falha, mensagem) => {

@@ -67,6 +67,8 @@ Server-only variables, names in `.env.example` (never values); a variable with t
 - `REPARA_API_BASE_URL`: backend base URL, required in `api` mode; `https`, or `http` only for `localhost`/`127.0.0.1` outside production; no userinfo, query or fragment.
 - `PAINEL_SESSION_SECRET`: base64, at least 32 bytes after decoding, seals the session cookie. Changing it ends every session.
 - `PAINEL_NOME_ORGAO`: optional agency name shown in the panel (default "Painel da prefeitura").
+- `PAINEL_IP_CLIENTE` (`desligado` default or `vercel`) and `PAINEL_CHAVE_IP` (at least 32 characters, required with `vercel`): client IP for the backend's per-IP limits on `/gestor/**` (spec AC-12).
+- `PAINEL_GOOGLE_CLIENT_ID`, `PAINEL_GOOGLE_CLIENT_SECRET`, `PAINEL_URL_PUBLICA`: Google sign-in (ADR-010). All three or none; the redirect URI is `PAINEL_URL_PUBLICA` + `/entrar/google/retorno`.
 An invalid configuration renders a pt-BR error screen that names the variables, never their values (AC-1). `api` mode has no adapter yet and answers `AdaptadorIndisponivelError`.
 
 ## Risks and known issues

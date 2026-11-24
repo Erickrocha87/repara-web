@@ -10,7 +10,18 @@ export type StatusDemanda = "ABERTA" | "EM_ANDAMENTO" | "RESOLVIDA" | "REJEITADA
 export const STATUS_ABERTOS: readonly StatusDemanda[] = ["ABERTA", "EM_ANDAMENTO"];
 export const STATUS_ENCERRADOS: readonly StatusDemanda[] = ["RESOLVIDA", "REJEITADA"];
 
-export type Papel = "SERVIDOR_PUBLICO" | "USUARIO";
+/**
+ * `USUARIO` exists in the backend enum but never signs in to the panel (spec A1);
+ * it stays in the type so an unexpected role is refused instead of crashing.
+ */
+export type Papel = "SERVIDOR_PUBLICO" | "ADMINISTRADOR" | "USUARIO";
+
+/** Roles allowed in the panel. `ADMINISTRADOR` is also a servidor (spec A2). */
+export const PAPEIS_DO_PAINEL: readonly Papel[] = ["SERVIDOR_PUBLICO", "ADMINISTRADOR"];
+
+export function papelPermitidoNoPainel(papel: Papel): boolean {
+  return PAPEIS_DO_PAINEL.includes(papel);
+}
 
 export type Gestor = { nome: string; papel: Papel };
 
@@ -24,7 +35,21 @@ export type SessaoGestor = {
   gestor: Gestor;
 };
 
-export type CredenciaisGestor = { email: string; senha: string };
+/**
+ * Start of a sign-in (`POST /gestor/sessao/nonce`): `nonce` goes to Google as
+ * the OAuth `nonce`; `vinculo` is a secret that only the sealed login cookie
+ * holds and that is sent back with the ID token. `expiraEm` is ISO-8601 UTC.
+ */
+export type InicioLogin = { nonce: string; vinculo: string; expiraEm: string };
+
+/** The ID token the server obtained from Google and the `vinculo` of its nonce. */
+export type PedidoEntrada = { idToken: string; vinculo: string };
+
+/**
+ * Stand-in "ID token" of demo mode, where nothing contacts Google. Only the demo
+ * implementation accepts it; the real backend rejects it as an invalid token.
+ */
+export const ID_TOKEN_DEMO = "demo-sem-google";
 
 export type Categoria = { id: number; codigo: string; nome: string };
 

@@ -6,7 +6,7 @@ import { cache } from "react";
 
 import { falhou, type PainelFailure, type Resultado } from "@/server/api/falhas";
 import { obterConfig } from "@/server/config";
-import type { Gestor } from "@/server/painel/dominio";
+import { papelPermitidoNoPainel, type Gestor } from "@/server/painel/dominio";
 import {
   descreverErroDeConfiguracao,
   type ErroDeConfiguracaoPainel,
@@ -31,9 +31,6 @@ import { abrir, type ConteudoSessao } from "./selo";
  * (`executarComSessao`, `sessaoParaAcao`, usable in Server Actions and Route
  * Handlers) also clears the cookie when the session is dead.
  */
-
-/** MVP rule (assumption A2): only this role may use the panel. */
-export const PAPEL_EXIGIDO = "SERVIDOR_PUBLICO" as const;
 
 export type SessaoPainel = {
   gestor: Gestor;
@@ -116,7 +113,8 @@ async function verificar(): Promise<ResultadoSessao> {
         return { ok: false, falha: { motivo: "indisponivel", falha: atual.falha } };
     }
   }
-  if (atual.valor.papel !== PAPEL_EXIGIDO) {
+  // Roles SERVIDOR_PUBLICO and ADMINISTRADOR only (assumption A2).
+  if (!papelPermitidoNoPainel(atual.valor.papel)) {
     return { ok: false, falha: { motivo: "acessoNegado" } };
   }
   return {

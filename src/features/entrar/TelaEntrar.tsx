@@ -6,23 +6,30 @@ import { obterPainel } from "@/server/painel/repositorio";
 import { lerSessaoPainel } from "@/server/session/dal";
 import { Panel } from "@/ui/Panel";
 
+import { erroDaUrl } from "./estado";
 import { FormularioEntrar } from "./FormularioEntrar";
 
-export type ParametrosDeEntrar = { expirou?: string | string[] };
+export type ParametrosDeEntrar = {
+  expirou?: string | string[];
+  /** Cause of a failed Google sign-in (closed set, see `estado.ts`). */
+  erro?: string | string[];
+  /** Seconds to wait, only with `erro=limite`. */
+  espera?: string | string[];
+};
 
 /**
- * Entrar screen (spec AC-11, AC-12, AC-1, AC-2). A valid session goes straight to
+ * Entrar screen (spec AC-18, AC-19, AC-1, AC-2). A valid session goes straight to
  * `/demandas` with nothing rendered. An invalid environment shows the
- * configuration error page. The demo banner and the demo credentials hint exist
- * only in demo mode, and the hint comes from the panel port (`credenciaisDemo`),
- * never from the demo module (AC-2).
+ * configuration error page. The demo banner exists only in demo mode. A failed
+ * Google round trip comes back as `?erro=<cause>`; only the closed set of causes is
+ * read and the text is always app-owned.
  */
 export async function TelaEntrar({
   searchParams,
 }: {
   searchParams: Promise<ParametrosDeEntrar>;
 }) {
-  const { expirou } = await searchParams;
+  const { expirou, erro, espera } = await searchParams;
   const sessao = await lerSessaoPainel(); // reads cookies first (obterPainel contract)
   if (sessao.ok) redirect("/demandas");
   if (sessao.falha.motivo === "configuracao") {
@@ -31,7 +38,7 @@ export async function TelaEntrar({
 
   const painel = await obterPainel();
   const sessaoExpirou = (Array.isArray(expirou) ? expirou[0] : expirou) === "1";
-  const demo = painel.modo === "demo" ? painel.credenciaisDemo : undefined;
+  const estadoInicial = erroDaUrl(erro, espera);
 
   return (
     <>
@@ -46,13 +53,11 @@ export async function TelaEntrar({
           </p>
         ) : null}
         <Panel>
-          <FormularioEntrar />
+          <FormularioEntrar
+            modo={painel.modo}
+            {...(estadoInicial === undefined ? {} : { estadoInicial })}
+          />
         </Panel>
-        {demo ? (
-          <p className="text-[13.5px] text-ink-3">
-            Demonstração: use <strong>{demo.email}</strong> e a senha <strong>{demo.senha}</strong>.
-          </p>
-        ) : null}
       </main>
     </>
   );

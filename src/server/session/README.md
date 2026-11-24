@@ -6,8 +6,17 @@ Sealed session cookie and data access layer (spec ADR-W2, AC-7 to AC-10, task T5
 
 - `selo.ts`: AES-256-GCM seal of `{token, expiry, nome, papel}` with `node:crypto`. Key = HKDF-SHA256 of `PAINEL_SESSION_SECRET`. Tampering, another key, garbage or oversize is `invalida`; an authentic value past its expiry is `expirada`. Both mean "no session".
 - `cookie.ts`: name `__Host-repara_painel` and attributes (`HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`, no `Domain`, `Max-Age` up to the backend expiry).
-- `dal.ts`: the data access layer. Pages and layouts call `getGestorAtual()`; Server Actions and Route Handlers call `executarComSessao(fn)` (or `sessaoParaAcao()`). Each call checks the cookie, asks the backend (`AutenticacaoGestor.gestorAtual`) and requires the role `SERVIDOR_PUBLICO` (assumption A2). A missing or dead cookie never reaches the backend. The backend token never leaves this module: callers get `{ gestor, modo, repositorio }`.
+- `dal.ts`: the data access layer. Pages and layouts call `getGestorAtual()`; Server Actions and Route Handlers call `executarComSessao(fn)` (or `sessaoParaAcao()`). Each call checks the cookie, asks the backend (`AutenticacaoGestor.gestorAtual`) and requires the role `SERVIDOR_PUBLICO` or `ADMINISTRADOR` (assumption A2). A missing or dead cookie never reaches the backend. The backend token never leaves this module: callers get `{ gestor, modo, repositorio }`.
 - `../../proxy.ts`: optimistic redirect only. Access is never decided there. `/entrar?expirou=1` clears the cookie only when it does not open (invalid or expired), so a link cannot log out a valid session.
+
+## Google sign-in (PW3) and sign-out (PW4)
+
+- Flow (spec AC-18): the button is a Server Action (`features/entrar/actions.ts`, `entrarComGoogle`). It asks the backend for a nonce and `vinculo`, creates `state` and a PKCE verifier (`server/oauth/google.ts`, `node:crypto`), seals `{state, verificador, vinculo}` in the login cookie `__Host-repara_login` (`selo-login.ts`: own HKDF info and AAD, `HttpOnly`, `Secure`, `SameSite=Lax`, `Max-Age` at most 10 min and at most the nonce expiry) and redirects to Google. Google returns to `GET /entrar/google/retorno` (`app/entrar/google/retorno/route.ts`, logic in `features/entrar/retorno-google.ts`), which ALWAYS clears the login cookie, checks `state` in constant time, exchanges the `code` at Google (5 s, `redirect: "error"`, client secret only in the request body), sends the ID token and `vinculo` to the backend, and seals the session through `preparar-sessao.ts` (role check, `Max-Age` up to the backend expiry, revokes the previous session).
+- A callback without the login cookie (login CSRF, replay of the URL, another browser) or with another `state` is "tente novamente" and touches neither Google nor the backend.
+- The screen only receives a closed set of causes in `/entrar?erro=` (`naoAutorizado`, `tenteNovamente`, `limite` with `espera`, `indisponivel`); Google's `error` and any server text never reach it.
+- Variables: `PAINEL_GOOGLE_CLIENT_ID`, `PAINEL_GOOGLE_CLIENT_SECRET`, `PAINEL_URL_PUBLICA` (all or none; none means sign-in unavailable in `api` mode). The redirect URI registered at Google must be `PAINEL_URL_PUBLICA` + `/entrar/google/retorno`; it is built from config, never from the request.
+- Sign-out (`sair`): revokes with `revogar.ts` (5 s limit); when that fails, ONE more attempt runs through `after()` and is not repeated. The cookie is always cleared.
+- Login limits: the BFF forwards the client IP (`ipDoCliente`) on `iniciar` and `entrar`; the backend rate limits and locks out (B1).
 
 ## Rules
 

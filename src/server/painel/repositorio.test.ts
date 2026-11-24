@@ -35,7 +35,6 @@ describe("criarPainel", () => {
     vi.stubEnv("NODE_ENV", "development");
     const painel = await criarPainel({ modo: "demo" });
     expect(painel.modo).toBe("demo");
-    expect(painel.credenciaisDemo).toBeDefined();
     expect(demo.criarPainelDemo).toHaveBeenCalledTimes(1);
   });
 

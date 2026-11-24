@@ -33,7 +33,7 @@ const BYTES_TAG = 16;
 const ROTULO = Buffer.from("repara-painel-sessao:v1", "utf8");
 const INFO_HKDF = Buffer.from("repara-painel-sessao-chave:v1", "utf8");
 const BASE64URL = /^[A-Za-z0-9_-]+$/;
-const PAPEIS: readonly Papel[] = ["SERVIDOR_PUBLICO", "USUARIO"];
+const PAPEIS: readonly Papel[] = ["SERVIDOR_PUBLICO", "ADMINISTRADOR", "USUARIO"];
 
 /** Largest cookie value this module emits (browsers cap a whole cookie near 4096 bytes). */
 export const MAX_VALOR_EMITIDO = 3800;
