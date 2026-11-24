@@ -14,6 +14,8 @@ type ItemDoMenu = {
   icone: IconName;
   /** Counter shown beside the label, when the backend gives one. */
   contador?: { chave: keyof Contadores; descricao: string };
+  /** Shown only to an administrator (the page checks the role again; this is navigation only). */
+  somenteAdministrador?: boolean;
 };
 
 /**
@@ -32,6 +34,12 @@ export const ITENS_DO_MENU: readonly ItemDoMenu[] = [
     icone: "review",
     contador: { chave: "revisoes", descricao: "para revisar" },
   },
+  {
+    href: "/admin/servidores",
+    rotulo: "Servidores",
+    icone: "user",
+    somenteAdministrador: true,
+  },
 ];
 
 function ativo(pathname: string, href: string): boolean {
@@ -47,15 +55,18 @@ function ativo(pathname: string, href: string): boolean {
 export function MenuPrincipal({
   contadores,
   carregando = false,
+  administrador = false,
 }: {
   contadores?: Contadores;
   carregando?: boolean;
+  /** Whether the manager is an administrator: only then the admin entries appear. */
+  administrador?: boolean;
 }) {
   const pathname = usePathname();
   return (
     <nav aria-label="Principal" aria-busy={carregando || undefined}>
       <ul className="flex flex-col gap-1">
-        {ITENS_DO_MENU.map((item) => {
+        {ITENS_DO_MENU.filter((item) => administrador || item.somenteAdministrador !== true).map((item) => {
           const atual = ativo(pathname, item.href);
           const quantidade = item.contador ? contadores?.[item.contador.chave] : undefined;
           return (

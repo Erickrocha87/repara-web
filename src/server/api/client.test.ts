@@ -215,6 +215,16 @@ describe("requisicao", () => {
     const r = await cliente.requisitar({ metodo: "POST", caminho: "/a", ler: undefined });
     expect(r).toEqual({ ok: true, valor: undefined });
   });
+
+  it.each([200, 201])("ler recebe o status 2xx recebido (%i)", async (status) => {
+    const { cliente } = montar(async () => json({ itens: [1] }, { status }));
+    const r = await cliente.requisitar({
+      metodo: "POST",
+      caminho: "/a",
+      ler: (_json, recebido) => recebido,
+    });
+    expect(r).toEqual({ ok: true, valor: status });
+  });
 });
 
 describe("timeout e conexao", () => {

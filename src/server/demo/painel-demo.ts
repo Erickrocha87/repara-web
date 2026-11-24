@@ -22,6 +22,7 @@ import {
   type Ocorrencia,
   type OrigemOcorrencia,
   type PaginacaoOcorrencias,
+  type PapelAutorizavel,
   type StatusDemanda,
   type TokenSessao,
   type UnirDemandas,
@@ -39,6 +40,7 @@ import {
   criarSementeDemo,
   type CandidataSemente,
 } from "./fixtures";
+import { criarAdministracaoDemo } from "./servidores-demo";
 
 /**
  * In-memory demo implementation of the panel ports (spec AC-2, W3). It only
@@ -106,7 +108,14 @@ type OcorrenciaEstado = {
   endereco?: string;
 };
 
-export type OpcoesDemo = { agora?: () => Date };
+export type OpcoesDemo = {
+  agora?: () => Date;
+  /**
+   * Role of the demo manager. `ADMINISTRADOR` by default, so the staff administration page
+   * (PW5) can be exercised in demo mode; the role gate itself is tested with `SERVIDOR_PUBLICO`.
+   */
+  papel?: PapelAutorizavel;
+};
 
 function paginaValida(pagina: number, tamanho: number): boolean {
   return (
@@ -128,6 +137,7 @@ function codigoDeBusca(q: string): string {
 
 export function criarPainelDemo(opcoes: OpcoesDemo = {}): Painel {
   const agora = opcoes.agora ?? (() => new Date());
+  const papelDemo: PapelAutorizavel = opcoes.papel ?? "ADMINISTRADOR";
   const semente = criarSementeDemo();
   const sessoes = new Map<TokenSessao, number>();
   const vinculosPendentes = new Map<string, number>();
@@ -360,7 +370,7 @@ export function criarPainelDemo(opcoes: OpcoesDemo = {}): Painel {
       return ok({
         token,
         expiraEm: new Date(expira).toISOString(),
-        gestor: { nome: NOME_GESTOR_DEMO, papel: "SERVIDOR_PUBLICO" },
+        gestor: { nome: NOME_GESTOR_DEMO, papel: papelDemo },
       });
     },
     async encerrar(token) {
@@ -370,7 +380,7 @@ export function criarPainelDemo(opcoes: OpcoesDemo = {}): Painel {
     },
     async gestorAtual(token) {
       if (!sessaoValida(token)) return falhou({ tipo: "naoAutenticado" });
-      return ok({ nome: NOME_GESTOR_DEMO, papel: "SERVIDOR_PUBLICO" });
+      return ok({ nome: NOME_GESTOR_DEMO, papel: papelDemo });
     },
   };
 
@@ -653,9 +663,17 @@ export function criarPainelDemo(opcoes: OpcoesDemo = {}): Painel {
     };
   }
 
+  const administracaoPara = criarAdministracaoDemo({
+    agora,
+    sessaoValida,
+    papel: papelDemo,
+    nomeGestor: NOME_GESTOR_DEMO,
+  });
+
   return {
     modo: "demo",
     autenticacao,
     repositorioPara,
+    administracaoPara,
   };
 }

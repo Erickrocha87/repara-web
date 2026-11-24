@@ -30,7 +30,18 @@ async function lerContadores(
  * refresh). The layout is not re-rendered on client navigations, so the numbers can
  * be stale until the next full render (docs/RELATORIO_DECISOES.md, decision 11).
  */
-export async function MenuComContadores({ repositorio }: { repositorio: PainelRepositorio }) {
+export async function MenuComContadores({
+  repositorio,
+  administrador = false,
+}: {
+  repositorio: PainelRepositorio;
+  administrador?: boolean;
+}) {
   const resultado = await lerContadores(repositorio);
-  return <MenuPrincipal contadores={resultado?.ok ? resultado.valor : undefined} />;
+  return (
+    <MenuPrincipal
+      contadores={resultado?.ok ? resultado.valor : undefined}
+      administrador={administrador}
+    />
+  );
 }

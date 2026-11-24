@@ -92,6 +92,28 @@ describe("MenuPrincipal", () => {
     expect(screen.getByRole("link", { name: /Fila de demandas/ }).getAttribute("aria-current")).toBe("page");
   });
 
+  it("hides the Servidores entry from a regular servidor (default)", () => {
+    render(<MenuPrincipal />);
+
+    expect(screen.queryByRole("link", { name: /Servidores/ })).toBeNull();
+  });
+
+  it("shows the Servidores entry, with no counter, only for an administrator", () => {
+    render(<MenuPrincipal administrador contadores={{ demandasNaoEncerradas: 59, revisoes: 4 }} />);
+
+    const link = screen.getByRole("link", { name: "Servidores" });
+    expect(link.getAttribute("href")).toBe("/admin/servidores");
+    expect(link.textContent).not.toMatch(/\d/);
+  });
+
+  it("marks Servidores as the current page on its path", () => {
+    mocks.usePathname.mockReturnValue("/admin/servidores");
+    render(<MenuPrincipal administrador />);
+
+    expect(screen.getByRole("link", { name: "Servidores" }).getAttribute("aria-current")).toBe("page");
+    expect(screen.getByRole("link", { name: /Fila de demandas/ }).getAttribute("aria-current")).toBeNull();
+  });
+
   it.each(["/revisao", "/demandas-antigas"])("does not mark the queue on %s", (caminho) => {    mocks.usePathname.mockReturnValue(caminho);
     render(<MenuPrincipal />);
 

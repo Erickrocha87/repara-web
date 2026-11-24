@@ -2,6 +2,7 @@ import type { Resultado } from "@/server/api/falhas";
 
 import type {
   AlterarSituacao,
+  AutorizarServidor,
   CandidataUniao,
   Categoria,
   Contadores,
@@ -17,6 +18,8 @@ import type {
   PaginacaoOcorrencias,
   PedidoEntrada,
   SessaoGestor,
+  Servidor,
+  ServidorAutorizado,
   TokenSessao,
   UnirDemandas,
 } from "./dominio";
@@ -41,6 +44,26 @@ export interface AutenticacaoGestor {
   encerrar(token: TokenSessao): Promise<Resultado<void>>;
   /** The manager behind a token, or `naoAutenticado`. */
   gestorAtual(token: TokenSessao): Promise<Resultado<Gestor>>;
+}
+
+/**
+ * Staff allowlist administration (PW5, backend `GestorAdminResource`). Needs the
+ * authority `ADMINISTRADOR`: the backend refuses anyone else with `403`, but callers
+ * check the role first (the DAL gives them the gestor). Bound to one session token.
+ */
+export interface AdministracaoServidores {
+  /** Newest first, no pagination. */
+  listar(): Promise<Resultado<readonly Servidor[]>>;
+  /**
+   * Authorizes an e-mail: a new row, or reactivates a deactivated one. `conflito` is an
+   * e-mail that is already active (any role).
+   */
+  autorizar(pedido: AutorizarServidor): Promise<Resultado<ServidorAutorizado>>;
+  /**
+   * Deactivates and revokes the member's sessions. Already deactivated is success.
+   * `conflito`: the caller's own row or the last active administrator.
+   */
+  desativar(id: number): Promise<Resultado<void>>;
 }
 
 /** Every operation runs for one session token and needs the backend to accept it. */
@@ -88,4 +111,6 @@ export interface Painel {
   readonly autenticacao: AutenticacaoGestor;
   /** Repository bound to a session token. */
   repositorioPara(token: TokenSessao): PainelRepositorio;
+  /** Staff administration bound to a session token (PW5). */
+  administracaoPara(token: TokenSessao): AdministracaoServidores;
 }

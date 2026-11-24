@@ -1,0 +1,381 @@
+// @vitest-environment node
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { falhou, ok, type Resultado } from "@/server/api/falhas";
+import type { Servidor } from "@/server/painel/dominio";
+import type { SessaoPainel } from "@/server/session/dal";
+
+import { autorizarServidor, desativarServidor } from "./actions";
+import {
+  ESTADO_AUTORIZACAO_INICIAL,
+  ESTADO_DESATIVACAO_INICIAL,
+  MSG_AUTORIZADO,
+  MSG_DESATIVADO,
+  MSG_EMAIL_INVALIDO,
+  MSG_EMAIL_VAZIO,
+  MSG_JA_AUTORIZADO,
+  MSG_NAO_ENCONTRADO,
+  MSG_NAO_PODE_DESATIVAR,
+  MSG_PAPEL_INVALIDO,
+  MSG_REATIVADO,
+  MSG_REVISE,
+} from "./estado";
+
+class Redirecionou extends Error {
+  constructor(readonly destino: string) {
+    super(`redirect:${destino}`);
+  }
+}
+
+const mocks = vi.hoisted(() => ({
+  executarComoAdministrador: vi.fn(),
+  listar: vi.fn(),
+  autorizar: vi.fn(),
+  desativar: vi.fn(),
+  administracaoPara: vi.fn(),
+  revalidatePath: vi.fn(),
+  papel: { atual: "ADMINISTRADOR" as "ADMINISTRADOR" | "SERVIDOR_PUBLICO" },
+}));
+
+vi.mock("next/navigation", () => ({
+  redirect: (destino: string): never => {
+    throw new Redirecionou(destino);
+  },
+}));
+vi.mock("next/cache", () => ({ revalidatePath: mocks.revalidatePath }));
+vi.mock("@/server/session/dal", () => ({
+  executarComoAdministrador: mocks.executarComoAdministrador,
+}));
+
+const NOME_DO_GESTOR = "Gestora Fictícia";
+
+function servidor(id: number, extra: Partial<Servidor> = {}): Servidor {
+  return {
+    id,
+    nome: `Pessoa ${id}`,
+    email: `pessoa${id}@exemplo.test`,
+    papel: "SERVIDOR_PUBLICO",
+    ativo: true,
+    vinculado: true,
+    criadoEm: "2026-11-01T10:00:00Z",
+    ...extra,
+  };
+}
+
+const EU = servidor(1, { nome: NOME_DO_GESTOR, papel: "ADMINISTRADOR" });
+const OUTRA_ADMIN = servidor(2, { papel: "ADMINISTRADOR" });
+const COMUM = servidor(3);
+
+beforeEach(() => {
+  mocks.listar.mockReset().mockResolvedValue(ok([EU, OUTRA_ADMIN, COMUM]));
+  mocks.autorizar.mockReset().mockResolvedValue(ok({ servidor: COMUM, reativado: false }));
+  mocks.desativar.mockReset().mockResolvedValue(ok(undefined));
+  mocks.revalidatePath.mockReset();
+  mocks.administracaoPara.mockReset().mockReturnValue({
+    listar: mocks.listar,
+    autorizar: mocks.autorizar,
+    desativar: mocks.desativar,
+  });
+  mocks.papel.atual = "ADMINISTRADOR";
+  // Same contract as the DAL: a non-administrator never reaches `fn`.
+  mocks.executarComoAdministrador.mockReset().mockImplementation(
+    (fn: (sessao: SessaoPainel) => Promise<Resultado<unknown>>) =>
+      mocks.papel.atual !== "ADMINISTRADOR"
+        ? Promise.resolve(falhou({ tipo: "acessoNegado" }))
+        : fn({
+            gestor: { nome: NOME_DO_GESTOR, papel: "ADMINISTRADOR" },
+            modo: "demo",
+            repositorio: {},
+            administracao: mocks.administracaoPara,
+          } as unknown as SessaoPainel),
+  );
+});
+
+function formulario(campos: Record<string, string>): FormData {
+  const dados = new FormData();
+  for (const [chave, valor] of Object.entries(campos)) dados.set(chave, valor);
+  return dados;
+}
+
+const autorizar = (campos: Record<string, string>) =>
+  autorizarServidor(ESTADO_AUTORIZACAO_INICIAL, formulario(campos));
+const desativar = (campos: Record<string, string>) =>
+  desativarServidor(ESTADO_DESATIVACAO_INICIAL, formulario(campos));
+
+async function destinoDoRedirect(promessa: Promise<unknown>): Promise<string | undefined> {
+  try {
+    await promessa;
+  } catch (erro) {
+    if (erro instanceof Redirecionou) return erro.destino;
+    throw erro;
+  }
+  return undefined;
+}
+
+const VALIDO = { email: "nova.pessoa@exemplo.test", papel: "SERVIDOR_PUBLICO" };
+
+describe("autorizarServidor", () => {
+  it("autoriza e diz que e um servidor novo, atualizando a lista", async () => {
+    const estado = await autorizar(VALIDO);
+
+    expect(mocks.autorizar).toHaveBeenCalledTimes(1);
+    expect(mocks.autorizar).toHaveBeenCalledWith({
+      email: "nova.pessoa@exemplo.test",
+      papel: "SERVIDOR_PUBLICO",
+    });
+    expect(estado).toEqual({ tipo: "sucesso", mensagem: MSG_AUTORIZADO });
+    expect(mocks.revalidatePath).toHaveBeenCalledWith("/admin/servidores");
+  });
+
+  it("reativacao (200) tem mensagem propria", async () => {
+    mocks.autorizar.mockResolvedValue(ok({ servidor: COMUM, reativado: true }));
+    expect(await autorizar(VALIDO)).toEqual({ tipo: "sucesso", mensagem: MSG_REATIVADO });
+  });
+
+  it("envia o e-mail aparado e so os campos validados (o resto do formulario e ignorado)", async () => {
+    await autorizar({ ...VALIDO, email: "  nova.pessoa@exemplo.test  ", papel: "ADMINISTRADOR", usuarioId: "9", ativo: "false" });
+
+    expect(mocks.autorizar).toHaveBeenCalledWith({
+      email: "nova.pessoa@exemplo.test",
+      papel: "ADMINISTRADOR",
+    });
+  });
+
+  it("a mensagem de sucesso nao repete o e-mail", async () => {
+    const estado = await autorizar(VALIDO);
+    expect(JSON.stringify(estado)).not.toContain("nova.pessoa");
+  });
+
+  it.each([
+    ["e-mail vazio", { ...VALIDO, email: "" }, { email: MSG_EMAIL_VAZIO }],
+    ["e-mail invalido", { ...VALIDO, email: "josé@exemplo.test" }, { email: MSG_EMAIL_INVALIDO }],
+    ["e-mail com 161 caracteres", { ...VALIDO, email: `${"a".repeat(156)}@b.co` }, { email: MSG_EMAIL_INVALIDO }],
+    ["papel USUARIO", { ...VALIDO, papel: "USUARIO" }, { papel: MSG_PAPEL_INVALIDO }],
+    ["papel em minusculas", { ...VALIDO, papel: "administrador" }, { papel: MSG_PAPEL_INVALIDO }],
+    ["papel ausente", { email: VALIDO.email }, { papel: MSG_PAPEL_INVALIDO }],
+  ])("%s: erro no campo e o backend nao e chamado", async (_nome, campos, esperado) => {
+    const estado = await autorizar(campos);
+
+    expect(estado).toEqual({ tipo: "erro", causa: "campo", mensagem: MSG_REVISE, campos: esperado });
+    expect(mocks.autorizar).not.toHaveBeenCalled();
+    expect(mocks.revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it("servidor comum (ou sem permissao): acessoNegado e o backend nao e chamado", async () => {
+    mocks.papel.atual = "SERVIDOR_PUBLICO";
+
+    const estado = await autorizar(VALIDO);
+
+    expect(estado).toEqual({
+      tipo: "erro",
+      causa: "geral",
+      mensagem: "Você não tem permissão para esta ação.",
+      campos: {},
+    });
+    expect(mocks.autorizar).not.toHaveBeenCalled();
+    expect(mocks.administracaoPara).not.toHaveBeenCalled();
+  });
+
+  it("409: e-mail ja autorizado, com mensagem propria, e a lista e atualizada", async () => {
+    mocks.autorizar.mockResolvedValue(falhou({ tipo: "conflito" }));
+
+    expect(await autorizar(VALIDO)).toEqual({
+      tipo: "erro",
+      causa: "conflito",
+      mensagem: MSG_JA_AUTORIZADO,
+      campos: {},
+    });
+    expect(mocks.revalidatePath).toHaveBeenCalledWith("/admin/servidores");
+  });
+
+  it("400 do backend nomeando o e-mail vira erro no campo com texto nosso", async () => {
+    mocks.autorizar.mockResolvedValue(falhou({ tipo: "requisicaoInvalida", campos: ["email", "x"] }));
+
+    expect(await autorizar(VALIDO)).toEqual({
+      tipo: "erro",
+      causa: "campo",
+      mensagem: MSG_REVISE,
+      campos: { email: MSG_EMAIL_INVALIDO },
+    });
+  });
+
+  it("400 do backend sem campo conhecido e erro geral", async () => {
+    mocks.autorizar.mockResolvedValue(falhou({ tipo: "requisicaoInvalida", campos: ["outro"] }));
+
+    expect(await autorizar(VALIDO)).toEqual({
+      tipo: "erro",
+      causa: "geral",
+      mensagem: "Algum dado não foi aceito. Revise e tente novamente.",
+      campos: {},
+    });
+  });
+
+  it("401 manda para /entrar?expirou=1", async () => {
+    mocks.autorizar.mockResolvedValue(falhou({ tipo: "naoAutenticado" }));
+    expect(await destinoDoRedirect(autorizar(VALIDO))).toBe("/entrar?expirou=1");
+  });
+
+  it.each([
+    [{ tipo: "limiteExcedido", segundos: 12 }, "Muitas tentativas. Aguarde 12 s."],
+    [{ tipo: "servicoIndisponivel" }, "Serviço indisponível. Tente em instantes."],
+    [{ tipo: "semConexao" }, "Sem conexão com o servidor. Tente novamente."],
+    [{ tipo: "acessoNegado" }, "Você não tem permissão para esta ação."],
+  ] as const)("falha %j vira texto nosso", async (falha, mensagem) => {
+    mocks.autorizar.mockResolvedValue(falhou(falha));
+
+    expect(await autorizar(VALIDO)).toEqual({ tipo: "erro", causa: "geral", mensagem, campos: {} });
+  });
+
+  it("um adaptador que lanca nao e engolido", async () => {
+    mocks.autorizar.mockRejectedValue(new Error("falha do adaptador"));
+    await expect(autorizar(VALIDO)).rejects.toThrow("falha do adaptador");
+  });
+});
+
+describe("desativarServidor", () => {
+  it("desativa, relendo a lista antes, e atualiza a tela", async () => {
+    const estado = await desativar({ id: "3" });
+
+    expect(mocks.listar).toHaveBeenCalledTimes(1);
+    expect(mocks.desativar).toHaveBeenCalledTimes(1);
+    expect(mocks.desativar).toHaveBeenCalledWith(3);
+    expect(estado).toEqual({ tipo: "sucesso", mensagem: MSG_DESATIVADO });
+    expect(mocks.revalidatePath).toHaveBeenCalledWith("/admin/servidores");
+  });
+
+  it("desativa outro administrador quando ha mais de um ativo", async () => {
+    expect(await desativar({ id: "2" })).toMatchObject({ tipo: "sucesso" });
+    expect(mocks.desativar).toHaveBeenCalledWith(2);
+  });
+
+  it("ignora campos extras do formulario", async () => {
+    await desativar({ id: "3", ativo: "true", papel: "ADMINISTRADOR" });
+    expect(mocks.desativar).toHaveBeenCalledWith(3);
+  });
+
+  it.each(["", "0", "-1", "1.5", "abc", "3/../1", "03", "1e2", "99999999999999999999"])(
+    "id %j invalido: nada e lido nem escrito",
+    async (id) => {
+      const estado = await desativar({ id });
+
+      expect(estado).toMatchObject({ tipo: "erro", causa: "geral" });
+      expect(mocks.listar).not.toHaveBeenCalled();
+      expect(mocks.desativar).not.toHaveBeenCalled();
+    },
+  );
+
+  it("id ausente: nada e lido nem escrito", async () => {
+    expect(await desativar({})).toMatchObject({ tipo: "erro" });
+    expect(mocks.desativar).not.toHaveBeenCalled();
+  });
+
+  it("a propria conta (nome unico) e recusada antes do backend, mesmo com um id forjado", async () => {
+    const estado = await desativar({ id: "1" });
+
+    expect(estado).toEqual({ tipo: "erro", causa: "conflito", mensagem: MSG_NAO_PODE_DESATIVAR });
+    expect(mocks.desativar).not.toHaveBeenCalled();
+    expect(mocks.revalidatePath).toHaveBeenCalledWith("/admin/servidores");
+  });
+
+  it("o ultimo administrador ativo e recusado antes do backend", async () => {
+    mocks.listar.mockResolvedValue(ok([servidor(1, { nome: "Outra Pessoa", papel: "ADMINISTRADOR" }), COMUM]));
+
+    expect(await desativar({ id: "1" })).toEqual({
+      tipo: "erro",
+      causa: "conflito",
+      mensagem: MSG_NAO_PODE_DESATIVAR,
+    });
+    expect(mocks.desativar).not.toHaveBeenCalled();
+  });
+
+  it("nome ambiguo: a UI nao decide e o backend e consultado (ele responde 409 pela propria conta)", async () => {
+    mocks.listar.mockResolvedValue(ok([EU, servidor(4, { nome: NOME_DO_GESTOR }), OUTRA_ADMIN]));
+    mocks.desativar.mockResolvedValue(falhou({ tipo: "conflito" }));
+
+    expect(await desativar({ id: "1" })).toEqual({
+      tipo: "erro",
+      causa: "conflito",
+      mensagem: MSG_NAO_PODE_DESATIVAR,
+    });
+    expect(mocks.desativar).toHaveBeenCalledWith(1);
+  });
+
+  it("linha ja desativada: segue para o backend (204 idempotente)", async () => {
+    mocks.listar.mockResolvedValue(ok([EU, OUTRA_ADMIN, { ...COMUM, ativo: false }]));
+    expect(await desativar({ id: "3" })).toMatchObject({ tipo: "sucesso" });
+    expect(mocks.desativar).toHaveBeenCalledWith(3);
+  });
+
+  it("id que nao esta na lista: naoEncontrado, sem chamar o backend", async () => {
+    expect(await desativar({ id: "999" })).toEqual({
+      tipo: "erro",
+      causa: "naoEncontrado",
+      mensagem: MSG_NAO_ENCONTRADO,
+    });
+    expect(mocks.desativar).not.toHaveBeenCalled();
+    expect(mocks.revalidatePath).toHaveBeenCalledWith("/admin/servidores");
+  });
+
+  it("404 do backend depois da leitura: mesma resposta", async () => {
+    mocks.desativar.mockResolvedValue(falhou({ tipo: "naoEncontrado" }));
+    expect(await desativar({ id: "3" })).toMatchObject({ causa: "naoEncontrado", mensagem: MSG_NAO_ENCONTRADO });
+  });
+
+  it("409 do backend (outro administrador mudou a lista): mensagem de conflito e lista atualizada", async () => {
+    mocks.desativar.mockResolvedValue(falhou({ tipo: "conflito" }));
+
+    expect(await desativar({ id: "3" })).toEqual({
+      tipo: "erro",
+      causa: "conflito",
+      mensagem: MSG_NAO_PODE_DESATIVAR,
+    });
+    expect(mocks.revalidatePath).toHaveBeenCalledWith("/admin/servidores");
+  });
+
+  it("servidor comum (ou sem permissao): acessoNegado, nada e lido nem escrito", async () => {
+    mocks.papel.atual = "SERVIDOR_PUBLICO";
+
+    expect(await desativar({ id: "3" })).toEqual({
+      tipo: "erro",
+      causa: "geral",
+      mensagem: "Você não tem permissão para esta ação.",
+    });
+    expect(mocks.listar).not.toHaveBeenCalled();
+    expect(mocks.desativar).not.toHaveBeenCalled();
+  });
+
+  it("falha ao reler a lista: erro geral e nada e desativado", async () => {
+    mocks.listar.mockResolvedValue(falhou({ tipo: "servicoIndisponivel" }));
+
+    expect(await desativar({ id: "3" })).toEqual({
+      tipo: "erro",
+      causa: "geral",
+      mensagem: "Serviço indisponível. Tente em instantes.",
+    });
+    expect(mocks.desativar).not.toHaveBeenCalled();
+  });
+
+  it("401 (na leitura ou na escrita) manda para /entrar?expirou=1", async () => {
+    mocks.listar.mockResolvedValue(falhou({ tipo: "naoAutenticado" }));
+    expect(await destinoDoRedirect(desativar({ id: "3" }))).toBe("/entrar?expirou=1");
+
+    mocks.listar.mockResolvedValue(ok([EU, OUTRA_ADMIN, COMUM]));
+    mocks.desativar.mockResolvedValue(falhou({ tipo: "naoAutenticado" }));
+    expect(await destinoDoRedirect(desativar({ id: "3" }))).toBe("/entrar?expirou=1");
+  });
+
+  it("429 com Retry-After vira texto nosso com o tempo", async () => {
+    mocks.desativar.mockResolvedValue(falhou({ tipo: "limiteExcedido", segundos: 30 }));
+
+    expect(await desativar({ id: "3" })).toEqual({
+      tipo: "erro",
+      causa: "geral",
+      mensagem: "Muitas tentativas. Aguarde 30 s.",
+    });
+  });
+
+  it("um adaptador que lanca nao e engolido", async () => {
+    mocks.desativar.mockRejectedValue(new Error("falha do adaptador"));
+    await expect(desativar({ id: "3" })).rejects.toThrow("falha do adaptador");
+  });
+});

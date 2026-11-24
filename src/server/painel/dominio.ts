@@ -51,6 +51,36 @@ export type PedidoEntrada = { idToken: string; vinculo: string };
  */
 export const ID_TOKEN_DEMO = "demo-sem-google";
 
+/**
+ * A staff member of the allowlist (`GET /gestor/admin/servidores`, backend
+ * `GestorAdminResource`; PW5). `vinculado`: the Google account was linked (first
+ * login done). `ultimoLoginEm` is absent until the first login. Dates are ISO-8601 UTC.
+ * The backend never returns the Google `sub` nor who authorized the row.
+ */
+export type Servidor = {
+  id: number;
+  nome: string;
+  email: string;
+  papel: PapelAutorizavel;
+  ativo: boolean;
+  vinculado: boolean;
+  criadoEm: string;
+  ultimoLoginEm?: string;
+};
+
+/** Roles an administrator may grant (`USUARIO` is a backend `400`). Case-sensitive on the wire. */
+export type PapelAutorizavel = "SERVIDOR_PUBLICO" | "ADMINISTRADOR";
+
+export const PAPEIS_AUTORIZAVEIS: readonly PapelAutorizavel[] = [
+  "SERVIDOR_PUBLICO",
+  "ADMINISTRADOR",
+];
+
+export type AutorizarServidor = { email: string; papel: PapelAutorizavel };
+
+/** `201` is a new row, `200` a deactivated row that was reactivated. */
+export type ServidorAutorizado = { servidor: Servidor; reativado: boolean };
+
 export type Categoria = { id: number; codigo: string; nome: string };
 
 export type DemandaResumo = {

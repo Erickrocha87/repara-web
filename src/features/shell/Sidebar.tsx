@@ -19,6 +19,7 @@ export function Sidebar({
   gestor: Pick<Gestor, "nome" | "papel">;
   repositorio: PainelRepositorio;
 }) {
+  const administrador = gestor.papel === "ADMINISTRADOR";
   return (
     <aside
       aria-label="Barra lateral"
@@ -30,8 +31,8 @@ export function Sidebar({
       </div>
 
       <div className="flex-1">
-        <Suspense fallback={<MenuPrincipal carregando />}>
-          <MenuComContadores repositorio={repositorio} />
+        <Suspense fallback={<MenuPrincipal carregando administrador={administrador} />}>
+          <MenuComContadores repositorio={repositorio} administrador={administrador} />
         </Suspense>
       </div>
 

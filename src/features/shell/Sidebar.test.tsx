@@ -7,7 +7,9 @@ import { Sidebar } from "./Sidebar";
 
 // The async Server Component is tested on its own (MenuComContadores.test.tsx).
 vi.mock("./MenuComContadores", () => ({
-  MenuComContadores: () => <nav aria-label="Principal">menu</nav>,
+  MenuComContadores: ({ administrador }: { administrador?: boolean }) => (
+    <nav aria-label="Principal">{administrador === true ? "menu-admin" : "menu"}</nav>
+  ),
 }));
 vi.mock("@/features/entrar/actions", () => ({ sair: vi.fn() }));
 
@@ -29,5 +31,18 @@ describe("Sidebar", () => {
     expect(barra.textContent).toContain("Servidor público");
     const sair = screen.getByRole("button", { name: "Sair" });
     expect(sair.closest("form")).not.toBeNull();
+    // A regular servidor does not get the administrator menu.
+    expect(barra.textContent).not.toContain("menu-admin");
+  });
+
+  it("tells the menu the manager is an administrator only for that role", () => {
+    render(
+      <Sidebar
+        gestor={{ nome: "Ana Souza", papel: "ADMINISTRADOR" }}
+        repositorio={{} as PainelRepositorio}
+      />,
+    );
+
+    expect(screen.getByRole("navigation", { name: "Principal" }).textContent).toBe("menu-admin");
   });
 });

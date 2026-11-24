@@ -32,6 +32,16 @@ describe("MenuComContadores", () => {
     expect(screen.getByRole("link", { name: /Fila de demandas/ }).textContent).toContain("59");
   });
 
+  it("shows the Servidores entry only when told the manager is an administrator", async () => {
+    const repositorio = repositorioCom(ok({ demandasNaoEncerradas: 1, revisoes: 0 }));
+    const { unmount } = render(await MenuComContadores({ repositorio }));
+    expect(screen.queryByRole("link", { name: "Servidores" })).toBeNull();
+    unmount();
+
+    render(await MenuComContadores({ repositorio, administrador: true }));
+    expect(screen.getByRole("link", { name: "Servidores" })).toBeTruthy();
+  });
+
   it("still renders the menu, without numbers or server text, when the counters fail", async () => {
     render(
       await MenuComContadores({ repositorio: repositorioCom(falhou({ tipo: "servidor" })) }),

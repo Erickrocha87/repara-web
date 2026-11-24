@@ -11,7 +11,11 @@ import {
   descreverErroDeConfiguracao,
   type ErroDeConfiguracaoPainel,
 } from "@/server/painel/erro-configuracao";
-import type { Painel, PainelRepositorio } from "@/server/painel/portas";
+import type {
+  AdministracaoServidores,
+  Painel,
+  PainelRepositorio,
+} from "@/server/painel/portas";
 import { obterPainel } from "@/server/painel/repositorio";
 
 import { NOME_COOKIE, opcoesParaLimpar } from "./cookie";
@@ -37,6 +41,12 @@ export type SessaoPainel = {
   modo: Painel["modo"];
   /** Bound to the session token. Never serialize it into props. */
   repositorio: PainelRepositorio;
+  /**
+   * Staff administration bound to the session token (PW5). A function so the port is only
+   * built by the code that needs it, which must check the role first (`ehAdministrador`,
+   * `executarComoAdministrador`).
+   */
+  administracao: () => AdministracaoServidores;
 };
 
 export type FalhaDeSessao =
@@ -123,8 +133,14 @@ async function verificar(): Promise<ResultadoSessao> {
       gestor: { nome: atual.valor.nome, papel: atual.valor.papel },
       modo: painel.modo,
       repositorio: painel.repositorioPara(token),
+      administracao: () => painel.administracaoPara(token),
     },
   };
+}
+
+/** Whether the manager may use the staff administration (role from the backend, not the cookie). */
+export function ehAdministrador(gestor: Pick<Gestor, "papel">): boolean {
+  return gestor.papel === "ADMINISTRADOR";
 }
 
 // Pages and layouts of one render share the answer (one backend call per render).
@@ -216,6 +232,19 @@ export async function sessaoParaAcao(): Promise<ResultadoSessao> {
   const resultado = await verificar();
   if (!resultado.ok && sessaoMorta(resultado.falha)) await limparCookieDeSessao();
   return resultado;
+}
+
+/**
+ * Like `executarComSessao`, but only for an administrator: any other role gets `acessoNegado`
+ * and `fn` (hence the backend) is never called. The role is the one the backend just confirmed
+ * (`gestorAtual` runs on every call), never the sealed cookie's copy.
+ */
+export function executarComoAdministrador<T>(
+  fn: (sessao: SessaoPainel) => Promise<Resultado<T>>,
+): Promise<Resultado<T>> {
+  return executarComSessao((sessao) =>
+    ehAdministrador(sessao.gestor) ? fn(sessao) : Promise.resolve(falhou({ tipo: "acessoNegado" })),
+  );
 }
 
 /**

@@ -69,8 +69,11 @@ type Base = {
 
 export type RequisicaoSemLeitura = Base & { ler?: undefined };
 export type RequisicaoComLeitura<T> = Base & {
-  /** Validates the success JSON. Return `undefined` (or throw) when invalid. */
-  ler: (json: unknown) => T | undefined;
+  /**
+   * Validates the success JSON. Return `undefined` (or throw) when invalid. `status` is the
+   * 2xx status actually received, for routes whose meaning depends on it (`201` vs `200`).
+   */
+  ler: (json: unknown, status: number) => T | undefined;
 };
 
 export type ClienteBackend = {
@@ -244,7 +247,7 @@ export function criarClienteBackend(opcoes: OpcoesDoCliente): ClienteBackend {
     if (!jsonValido) return terminar({ tipo: "respostaInvalida" }, { status });
     let valor: unknown;
     try {
-      valor = requisicao.ler(json);
+      valor = requisicao.ler(json, status);
     } catch {
       valor = undefined;
     }

@@ -99,7 +99,8 @@ describe("autenticacao demo", () => {
     const { sessao } = await preparar();
     expect(sessao.token.length).toBeGreaterThan(10);
     expect(new Date(sessao.expiraEm).getTime()).toBeGreaterThan(AGORA.getTime());
-    expect(sessao.gestor.papel).toBe("SERVIDOR_PUBLICO");
+    // The demo manager is an administrator by default so the PW5 page can be tried in demo mode.
+    expect(sessao.gestor.papel).toBe("ADMINISTRADOR");
     expect(sessao.gestor.nome).toContain("fictício");
   });
 

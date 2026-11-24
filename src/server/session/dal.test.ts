@@ -9,6 +9,8 @@ import { AdaptadorIndisponivelError } from "@/server/painel/repositorio";
 import { NOME_COOKIE } from "./cookie";
 import {
   AcessoNegadoError,
+  ehAdministrador,
+  executarComoAdministrador,
   executarComSessao,
   getGestorAtual,
   lerSessaoPainel,
@@ -170,7 +172,8 @@ describe("sessao valida", () => {
     expect(sessao.gestor).toEqual(GESTOR);
     expect(sessao.modo).toBe("demo");
     expect(painel.repositorioPara).toHaveBeenCalledWith(TOKEN);
-    expect(Object.keys(sessao).sort()).toEqual(["gestor", "modo", "repositorio"]);
+    // `administracao` (PW5) is a function bound to the token, like `repositorio`: no token key.
+    expect(Object.keys(sessao).sort()).toEqual(["administracao", "gestor", "modo", "repositorio"]);
     expect(JSON.stringify(sessao.gestor)).not.toContain(TOKEN);
   });
 
@@ -288,6 +291,59 @@ describe("executarComSessao", () => {
   it("configuracao invalida vira falha de servidor", async () => {
     delete process.env.PAINEL_SESSION_SECRET;
     expect(await executarComSessao(vi.fn())).toEqual(falhou({ tipo: "servidor" }));
+  });
+});
+
+describe("executarComoAdministrador (PW5)", () => {
+  it("servidor comum: acessoNegado sem chamar a funcao e sem apagar o cookie", async () => {
+    mocks.jar.set(NOME_COOKIE, cookieValido());
+    const fn = vi.fn();
+    expect(await executarComoAdministrador(fn)).toEqual(falhou({ tipo: "acessoNegado" }));
+    expect(fn).not.toHaveBeenCalled();
+    expect(mocks.definidos).toHaveLength(0);
+  });
+
+  it("usa o papel que o backend acabou de confirmar, nao o da copia no cookie", async () => {
+    // The sealed cookie says administrator; the backend now says it is a plain servidor.
+    mocks.jar.set(NOME_COOKIE, selar(
+      { token: TOKEN, expiraEmSeg: Math.floor(Date.now() / 1000) + 3600, gestor: { nome: "G", papel: "ADMINISTRADOR" } },
+      SEGREDO_BYTES,
+    ));
+    const fn = vi.fn();
+    expect(await executarComoAdministrador(fn)).toEqual(falhou({ tipo: "acessoNegado" }));
+    expect(fn).not.toHaveBeenCalled();
+  });
+
+  it("administrador: chama a funcao e entrega a administracao ligada ao token", async () => {
+    mocks.jar.set(NOME_COOKIE, cookieValido());
+    painel.gestorAtual.mockResolvedValue(ok({ nome: "Admin", papel: "ADMINISTRADOR" }));
+    painel.administracaoPara = vi.fn((token: string) => ({ ligadaAoToken: token })) as never;
+    const r = await executarComoAdministrador(async (s) => ok(s.administracao()));
+    expect(r).toEqual(ok({ ligadaAoToken: TOKEN }));
+  });
+
+  it("sem cookie: naoAutenticado e nenhuma chamada ao backend", async () => {
+    const fn = vi.fn();
+    expect(await executarComoAdministrador(fn)).toEqual(falhou({ tipo: "naoAutenticado" }));
+    expect(fn).not.toHaveBeenCalled();
+    expect(painel.gestorAtual).not.toHaveBeenCalled();
+  });
+
+  it("a administracao so e construida quando a funcao a pede", async () => {
+    mocks.jar.set(NOME_COOKIE, cookieValido());
+    painel.gestorAtual.mockResolvedValue(ok({ nome: "Admin", papel: "ADMINISTRADOR" }));
+    const administracaoPara = vi.fn();
+    painel.administracaoPara = administracaoPara as never;
+    await executarComoAdministrador(async () => ok(undefined));
+    expect(administracaoPara).not.toHaveBeenCalled();
+  });
+});
+
+describe("ehAdministrador", () => {
+  it("so o papel ADMINISTRADOR", () => {
+    expect(ehAdministrador({ papel: "ADMINISTRADOR" })).toBe(true);
+    expect(ehAdministrador({ papel: "SERVIDOR_PUBLICO" })).toBe(false);
+    expect(ehAdministrador({ papel: "USUARIO" })).toBe(false);
   });
 });
 
