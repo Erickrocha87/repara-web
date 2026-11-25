@@ -48,3 +48,6 @@ CLAUDE.local.md
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# local-only notes (not versioned)
+docs/BACKEND_ROTAS_NECESSARIAS.md
