@@ -67,21 +67,6 @@ export function lerIdServidor(valor: unknown): number | undefined {
   return Number.isSafeInteger(id) ? id : undefined;
 }
 
-/**
- * Whether `servidor` is the signed-in manager's own row. The backend does not say which row is
- * the caller's (`GET /gestor/me` has no id or e-mail), so the only link is the name, and only
- * when it is unique in the list. This is a UX guard: an ambiguous name is not blocked here and
- * the backend answers `409` for the caller's own row.
- */
-export function ehLinhaDoGestor(
-  lista: readonly Servidor[],
-  servidor: Servidor,
-  nomeDoGestor: string,
-): boolean {
-  if (servidor.nome !== nomeDoGestor) return false;
-  return lista.filter((s) => s.nome === nomeDoGestor).length === 1;
-}
-
 /** True when `servidor` is the only active administrator (the backend refuses to deactivate it). */
 export function ehUltimoAdministrador(lista: readonly Servidor[], servidor: Servidor): boolean {
   if (!servidor.ativo || servidor.papel !== "ADMINISTRADOR") return false;

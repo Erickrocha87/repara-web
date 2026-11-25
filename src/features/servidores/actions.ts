@@ -19,12 +19,7 @@ import {
   type EstadoAutorizacao,
   type EstadoDesativacao,
 } from "./estado";
-import {
-  ehLinhaDoGestor,
-  ehUltimoAdministrador,
-  lerIdServidor,
-  lerPedidoAutorizacao,
-} from "./validacao";
+import { ehUltimoAdministrador, lerIdServidor, lerPedidoAutorizacao } from "./validacao";
 
 /**
  * Staff administration (spec AC-21, PW5). Same order as the other panel actions, on purpose:
@@ -35,8 +30,7 @@ import {
  *    a plain positive integer id;
  * 3. for a deactivation, a fresh read of the list: an unknown id is "not found", the last active
  *    administrator and the caller's own row are refused (UX only: the backend is the atomic
- *    authority and answers `409`; the list does not say which row is the caller's, so the own-row
- *    check goes by a unique name and the backend covers the rest);
+ *    authority and answers `409`; the own row is the one the backend marks `eu`);
  * 4. the call, built only from the validated fields (never from the raw form).
  *
  * Messages are app-owned pt-BR text chosen by the failure type; the e-mail typed or returned is
@@ -104,7 +98,7 @@ export async function desativarServidor(
   _anterior: EstadoDesativacao,
   formData: FormData,
 ): Promise<EstadoDesativacao> {
-  const resposta = await executarComoAdministrador(async ({ administracao, gestor }) => {
+  const resposta = await executarComoAdministrador(async ({ administracao }) => {
     const id = lerIdServidor(formData.get("id"));
     if (id === undefined) return falhou({ tipo: "requisicaoInvalida", campos: ["id"] });
 
@@ -113,10 +107,9 @@ export async function desativarServidor(
     if (!lista.ok) return lista;
     const alvo = lista.valor.find((s) => s.id === id);
     if (alvo === undefined) return falhou({ tipo: "naoEncontrado" });
-    if (
-      alvo.ativo &&
-      (ehLinhaDoGestor(lista.valor, alvo, gestor.nome) || ehUltimoAdministrador(lista.valor, alvo))
-    ) {
+    // Own row (`eu`, from the backend) and last administrator are refused before the call; the
+    // backend's 409 remains the safety net.
+    if (alvo.ativo && (alvo.eu || ehUltimoAdministrador(lista.valor, alvo))) {
       return falhou({ tipo: "conflito" });
     }
     const desativado = await porta.desativar(id);

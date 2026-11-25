@@ -54,8 +54,10 @@ export const ID_TOKEN_DEMO = "demo-sem-google";
 /**
  * A staff member of the allowlist (`GET /gestor/admin/servidores`, backend
  * `GestorAdminResource`; PW5). `vinculado`: the Google account was linked (first
- * login done). `ultimoLoginEm` is absent until the first login. Dates are ISO-8601 UTC.
- * The backend never returns the Google `sub` nor who authorized the row.
+ * login done). `eu`: this row is the signed-in manager's own (the backend derives it from the
+ * token; an older backend that omits it reads as `false`). `ultimoLoginEm` is absent until the
+ * first login. Dates are ISO-8601 UTC. The backend never returns the Google `sub` nor who
+ * authorized the row.
  */
 export type Servidor = {
   id: number;
@@ -64,6 +66,7 @@ export type Servidor = {
   papel: PapelAutorizavel;
   ativo: boolean;
   vinculado: boolean;
+  eu: boolean;
   criadoEm: string;
   ultimoLoginEm?: string;
 };

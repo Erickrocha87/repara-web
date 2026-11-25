@@ -68,7 +68,7 @@ From the T9 security review (M1/M2). They bind the real `foto(imagemId)` and are
 Requirements and limits to keep:
 
 1. The backend is the authority: `409 CONFLITO` for an already active e-mail, for the caller's own row and for the last active administrator; `403` for a non-administrator. The app checks the role and the e-mail rule first (UX), and before a deactivation re-reads the list (unknown id, last administrator, own row).
-2. `GET /gestor/me` carries no id or e-mail, so the caller's own row is recognized by a UNIQUE name only (`ehLinhaDoGestor`); an ambiguous name is not blocked in the UI and the backend's `409` is the answer. Ask the backend for a marker (`eu: true` on the list item, or an id in `/gestor/me`) to make this exact.
+2. The caller's own row is the one the backend marks `eu: true` on the list item (derived from the token, never from a parameter); `Servidor.eu` carries it and the table and the deactivation action block that row with certainty. The parser reads `eu` as a boolean and treats an absent field as `false` (older backend); a present non-boolean value is an invalid response. There is no name heuristic any more: with no `eu` row nothing is blocked as "own account" and the backend's `409` stays the safety net.
 3. The three routes share 60 requests per minute per staff session (fixed in the backend). A deactivation costs two (list, then deactivate).
 4. E-mails of staff are personal data: never logged (`rotaLog` is a template, messages never echo them).
 

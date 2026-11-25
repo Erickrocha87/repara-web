@@ -54,7 +54,7 @@ Os requisitos 1 a 15 do adaptador (atomicidade, autorização por foto, limite d
 5. **Demanda "unida".** `ck_demanda_status` aceita só 4 valores. Para "unida" falta uma coluna ou estado, e as rotas públicas precisam excluir demandas unidas.
 6. **Origem MANUAL.** Não é derivável do que existe hoje; só `AUTOMATICA` e `REVISAO`.
 7. **Auditoria das ações (B12).** O CHECK de `registro_acesso_gestor` é uma lista fechada de 6 eventos de acesso. Auditar ações exige migration ou tabela nova.
-8. **Paginação da revisão.** A porta `revisoes()` do painel devolve a lista inteira, sem paginação.
+8. **Paginação da revisão.** A porta `revisoes()` do painel devolve a lista inteira, sem paginação. 
 9. **Tamanho de foto.** O painel aceita até 16 MiB (`MAX_BYTES_FOTO`) e o envio do cidadão aceita 10 MiB. Se a imagem recodificada pode passar de 10 MiB é UNKNOWN.
 
 ## 4. Ordem sugerida de entrega
@@ -74,19 +74,22 @@ Os requisitos 1 a 15 do adaptador (atomicidade, autorização por foto, limite d
 
 ## 5. Decisões que dependem de você
 
-1. **Transições permitidas (Q2).** Quais mudanças de situação são válidas? Pode reabrir? Pode editar o protocolo? Qual o formato e a unicidade do `numeroProtocolo`? Ele fica visível ao cidadão?
-2. **Versão.** O que incrementa `versao`? A associação automática do matching incrementa?
-3. **Unir (Q3).** Qual demanda sobrevive? O que acontece com protocolo e situação divergentes? O que o cidadão vê de uma demanda unida?
-4. **Revisão (Q4).** Onde gravar a decisão com 0 ou N candidatas? `ASSOCIAR` aceita só as candidatas avaliadas?
-5. **Corrigir categoria.** Como tratar a unicidade de par e a demanda que fica vazia?
-6. **Privacidade (Q6, Q10).** O servidor pode ver o nome de outros servidores e do cidadão? O código de rastreio aparece inteiro ou mascarado?
-7. **Auditoria (B12).** Qual a estratégia (migration no CHECK ou tabela nova) e a retenção?
-8. **Endereço e bairro (B9).** Geocodificar ou cortar do MVP?
+1. **Transições permitidas (Q2).** Quais mudanças de situação são válidas? de review para matching, e abrir, fechar demanda pelo servidor Pode reabrir? pode, mas deve pedir um motivo Pode editar o protocolo? não,  Qual o formato e a unicidade do `numeroProtocolo`? não entendi Ele fica visível ao cidadão? sim
+2. **Versão.** O que incrementa `versao`? A associação automática do matching incrementa?v versão do que tu está falando ? 
+3. **Unir (Q3).** Qual demanda sobrevive? O que acontece com protocolo e situação divergentes? O que o cidadão vê de uma demanda unida? me explica melhor de onde tu tirou essa demanda unida, o que é o Q3?
+4. **Revisão (Q4).** Onde gravar a decisão com 0 ou N candidatas? `ASSOCIAR` aceita só as candidatas avaliadas? me explica melhor aqui
+
+5. **Corrigir categoria.** Como tratar a unicidade de par e a demanda que fica vazia? não entendi 
+6. **Privacidade (Q6, Q10).** O servidor pode ver o nome de outros servidores e do cidadão? apenas do servidor O código de rastreio aparece inteiro ou mascarado? inteiro
+7. **Auditoria (B12).** Qual a estratégia (migration no CHECK ou tabela nova) e a retenção? não entendi
+8. **Endereço e bairro (B9).** Geocodificar ou cortar do MVP? geocodificar, isso é na pesquisa certo ? 
 9. **Limites de taxa** das rotas novas.
-10. **Perfis.** Alguma ação deve ser só de `ADMINISTRADOR`?
-11. **Busca por código sem demanda.** Uma ocorrência `EM_REVISAO` não tem demanda: a busca devolve 404 ou leva à revisão?
-12. **Infra.** URL base do backend, TLS e `X-Forwarded-For`.
-13. **Imagem.** Limite de tamanho da imagem recodificada.
+10. **Perfis.** Alguma ação deve ser só de `ADMINISTRADOR`? destrutivos como excluir
+11. **Busca por código sem demanda.** Uma ocorrência `EM_REVISAO` não tem demanda: a busca devolve 404 ou leva à revisão? uma ocorrencia em revisão busca pelo status, agr quem criou a ocorreência ja vai ta registrado no aparelho dele, então ele ve o código
+
+12. **Infra.** URL base do backend, TLS e `X-Forwarded-For`. ainda n entendi, isso é só dps pra prd não ?
+
+13. **Imagem.** Limite de tamanho da imagem recodificada. qual tu acha ?
 
 O levantamento original listou 23 perguntas; estas são as principais. As demais são detalhes de cada rota e saem na especificação de cada etapa.
 

@@ -49,6 +49,7 @@ export function criarAdministracaoDemo(
     papel: opcoes.papel,
     ativo: true,
     vinculado: true,
+    eu: true,
     criadoEm: "2026-10-01T12:00:00Z",
     ultimoLoginEm: hoje,
   });
@@ -59,6 +60,7 @@ export function criarAdministracaoDemo(
     papel: "SERVIDOR_PUBLICO",
     ativo: true,
     vinculado: true,
+    eu: false,
     criadoEm: "2026-10-15T12:00:00Z",
     ultimoLoginEm: "2026-11-20T09:30:00Z",
   });
@@ -69,6 +71,7 @@ export function criarAdministracaoDemo(
     papel: "SERVIDOR_PUBLICO",
     ativo: true,
     vinculado: false,
+    eu: false,
     criadoEm: "2026-11-22T15:00:00Z",
   });
   semear({
@@ -78,6 +81,7 @@ export function criarAdministracaoDemo(
     papel: "SERVIDOR_PUBLICO",
     ativo: false,
     vinculado: true,
+    eu: false,
     criadoEm: "2026-09-01T12:00:00Z",
     ultimoLoginEm: "2026-10-30T18:00:00Z",
   });
@@ -113,6 +117,7 @@ export function criarAdministracaoDemo(
           papel: pedido.papel,
           ativo: true,
           vinculado: false,
+          eu: existente.eu,
           criadoEm: existente.criadoEm,
           ...(existente.ultimoLoginEm === undefined
             ? {}
@@ -129,6 +134,7 @@ export function criarAdministracaoDemo(
         papel: pedido.papel,
         ativo: true,
         vinculado: false,
+        eu: false,
         criadoEm: opcoes.agora().toISOString(),
       };
       servidores.set(novo.id, novo);

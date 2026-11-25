@@ -43,13 +43,16 @@ function lerPapel(valor: unknown): PapelAutorizavel | undefined {
 
 function lerServidor(json: unknown): Servidor | undefined {
   if (!ehObjeto(json)) return undefined;
-  const { id, nome, email, ativo, vinculado, criadoEm, ultimoLoginEm } = json;
+  const { id, nome, email, ativo, vinculado, eu, criadoEm, ultimoLoginEm } = json;
   const papel = lerPapel(json.papel);
   if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1) return undefined;
   if (typeof nome !== "string" || nome === "" || nome.length > MAX_NOME) return undefined;
   if (typeof email !== "string" || email === "" || email.length > MAX_EMAIL) return undefined;
   if (papel === undefined) return undefined;
   if (typeof ativo !== "boolean" || typeof vinculado !== "boolean") return undefined;
+  // `eu` is a boolean; an older backend that omits it reads as `false` (the backend's 409 on the
+  // caller's own row stays the safety net). A present but non-boolean value is invalid.
+  if (eu !== undefined && typeof eu !== "boolean") return undefined;
   if (!instanteValido(criadoEm)) return undefined;
   // `ultimoLoginEm` is omitted until the first login; a present but bad value is invalid.
   if (ultimoLoginEm !== undefined && !instanteValido(ultimoLoginEm)) return undefined;
@@ -60,6 +63,7 @@ function lerServidor(json: unknown): Servidor | undefined {
     papel,
     ativo,
     vinculado,
+    eu: eu === true,
     criadoEm,
     ...(ultimoLoginEm === undefined ? {} : { ultimoLoginEm }),
   };

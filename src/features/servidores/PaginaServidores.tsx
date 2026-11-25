@@ -14,8 +14,8 @@ import { AreaServidores } from "./AreaServidores";
  * would answer `403` anyway). A backend 401 shows "Entrar novamente"; other failures show
  * app-owned text. A repository that throws goes to `error.tsx`.
  *
- * Only display data goes to the Client Component: the rows and the manager's own name (to mark
- * "your account"). No token, no repository.
+ * Only display data goes to the Client Component: the rows (each carries `eu`, the backend's
+ * marker of the manager's own row). No token, no repository.
  */
 export async function PaginaServidores() {
   const resultado = await sessaoOuTela();
@@ -28,7 +28,7 @@ export async function PaginaServidores() {
     <main className="flex flex-col gap-6 p-8">
       <h1 className="text-[28px] font-extrabold tracking-[-0.03em] text-ink">Servidores</h1>
       {lista.ok ? (
-        <AreaServidores servidores={lista.valor} nomeDoGestor={gestor.nome} />
+        <AreaServidores servidores={lista.valor} />
       ) : (
         <ErroDaDemanda
           titulo="Não foi possível carregar os servidores."

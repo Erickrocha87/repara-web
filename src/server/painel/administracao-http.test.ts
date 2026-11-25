@@ -57,6 +57,7 @@ const LINHA = {
   papel: "SERVIDOR_PUBLICO",
   ativo: true,
   vinculado: true,
+  eu: false,
   criadoEm: "2026-11-01T10:00:00Z",
   ultimoLoginEm: "2026-11-20T08:00:00Z",
 };
@@ -88,6 +89,29 @@ describe("listar (GET /gestor/admin/servidores)", () => {
     expect(r.ok && "ultimoLoginEm" in (r.valor[0] ?? {})).toBe(false);
 
     expect(await montar(json({ itens: [] })).adm.listar()).toEqual({ ok: true, valor: [] });
+  });
+
+  it("le eu: true so na linha que o backend marca", async () => {
+    const { adm } = montar(json({ itens: [{ ...LINHA, eu: true }, { ...LINHA, id: 4 }] }));
+    const r = await adm.listar();
+    expect(r.ok && r.valor.map((s) => s.eu)).toEqual([true, false]);
+  });
+
+  it("eu ausente (backend antigo) le como false, sem invalidar a lista", async () => {
+    const semEu: Record<string, unknown> = { ...LINHA };
+    delete semEu.eu;
+    const r = await montar(json({ itens: [semEu] })).adm.listar();
+    expect(r).toEqual({ ok: true, valor: [{ ...LINHA, eu: false }] });
+  });
+
+  it.each([
+    ["texto", "true"],
+    ["numero", 1],
+    ["nulo", null],
+  ])("eu %s (presente e nao booleano) e respostaInvalida", async (_nome, eu) => {
+    expect(tipo(await montar(json({ itens: [{ ...LINHA, eu }] })).adm.listar())).toBe(
+      "respostaInvalida",
+    );
   });
 
   it("ignora campos desconhecidos e nao os repassa", async () => {

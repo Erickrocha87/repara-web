@@ -4,7 +4,7 @@ import { Button } from "@/ui/Button";
 import { Table, Td, Th } from "@/ui/Table";
 
 import { ROTULO_DO_PAPEL } from "./estado";
-import { ehLinhaDoGestor, ehUltimoAdministrador } from "./validacao";
+import { ehUltimoAdministrador } from "./validacao";
 
 function situacao(servidor: Servidor): string {
   if (!servidor.ativo) return "Desativado";
@@ -12,12 +12,9 @@ function situacao(servidor: Servidor): string {
 }
 
 /** Why "Desativar" is unavailable for this row, or `undefined` when it is available. */
-function motivoDoBloqueio(
-  lista: readonly Servidor[],
-  servidor: Servidor,
-  nomeDoGestor: string,
-): string | undefined {
-  if (ehLinhaDoGestor(lista, servidor, nomeDoGestor)) return "Esta é a sua conta.";
+function motivoDoBloqueio(lista: readonly Servidor[], servidor: Servidor): string | undefined {
+  // `eu` comes from the backend (derived from the token), so the own row is certain.
+  if (servidor.eu) return "Esta é a sua conta.";
   if (ehUltimoAdministrador(lista, servidor)) return "Último administrador ativo.";
   return undefined;
 }
@@ -31,11 +28,9 @@ function motivoDoBloqueio(
  */
 export function TabelaServidores({
   servidores,
-  nomeDoGestor,
   onDesativar,
 }: {
   servidores: readonly Servidor[];
-  nomeDoGestor: string;
   onDesativar: (servidor: Servidor) => void;
 }) {
   return (
@@ -53,7 +48,7 @@ export function TabelaServidores({
         </thead>
         <tbody>
           {servidores.map((servidor) => {
-            const motivo = servidor.ativo ? motivoDoBloqueio(servidores, servidor, nomeDoGestor) : undefined;
+            const motivo = servidor.ativo ? motivoDoBloqueio(servidores, servidor) : undefined;
             const idMotivo = `motivo-servidor-${servidor.id}`;
             return (
               <tr key={servidor.id}>

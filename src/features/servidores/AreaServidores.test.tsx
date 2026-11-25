@@ -28,13 +28,14 @@ function servidor(id: number, extra: Partial<Servidor> = {}): Servidor {
     papel: "SERVIDOR_PUBLICO",
     ativo: true,
     vinculado: true,
+    eu: false,
     criadoEm: "2026-11-01T10:00:00Z",
     ultimoLoginEm: "2026-11-20T15:30:00Z",
     ...extra,
   };
 }
 
-const EU = servidor(1, { nome: NOME_DO_GESTOR, papel: "ADMINISTRADOR" });
+const EU = servidor(1, { nome: NOME_DO_GESTOR, papel: "ADMINISTRADOR", eu: true });
 const OUTRA_ADMIN = servidor(2, { papel: "ADMINISTRADOR" });
 const COMUM = servidor(3);
 const AGUARDANDO = servidor(4, { vinculado: false, ultimoLoginEm: undefined });
@@ -49,7 +50,7 @@ beforeEach(() => {
 
 function montar(lista: readonly Servidor[] = [EU, OUTRA_ADMIN, COMUM, AGUARDANDO, DESATIVADA]) {
   const user = userEvent.setup();
-  const resultado = render(<AreaServidores servidores={lista} nomeDoGestor={NOME_DO_GESTOR} />);
+  const resultado = render(<AreaServidores servidores={lista} />);
   return { user, ...resultado };
 }
 
@@ -110,10 +111,8 @@ describe("AreaServidores: bloqueios do botao Desativar", () => {
 
   it("o ultimo administrador ativo fica bloqueado com motivo proprio", async () => {
     const user = userEvent.setup();
-    // The caller's name is not in the list: only the last-administrator rule applies.
-    render(
-      <AreaServidores servidores={[servidor(8, { papel: "ADMINISTRADOR" }), COMUM]} nomeDoGestor="Outra Pessoa" />,
-    );
+    // No row is marked `eu`: only the last-administrator rule applies.
+    render(<AreaServidores servidores={[servidor(8, { papel: "ADMINISTRADOR" }), COMUM]} />);
 
     const botao = botaoDesativar("Pessoa 8");
     expect(botao.getAttribute("aria-disabled")).toBe("true");
@@ -133,12 +132,17 @@ describe("AreaServidores: bloqueios do botao Desativar", () => {
     expect(within(linha("Pessoa 5")).queryByRole("button")).toBeNull();
   });
 
-  it("nome repetido nao marca ninguem como a propria conta (o backend decide)", () => {
+  it("nome repetido: so a linha marcada eu fica bloqueada como a propria conta", () => {
     montar([EU, servidor(9, { nome: NOME_DO_GESTOR }), OUTRA_ADMIN]);
 
-    for (const botao of screen.getAllByRole("button", { name: `Desativar ${NOME_DO_GESTOR}` })) {
-      expect(botao.getAttribute("aria-disabled")).toBeNull();
-    }
+    const botoes = screen.getAllByRole("button", { name: `Desativar ${NOME_DO_GESTOR}` });
+    expect(botoes.map((b) => b.getAttribute("aria-disabled"))).toEqual(["true", null]);
+  });
+
+  it("sem nenhuma linha eu, nem o nome igual ao do gestor bloqueia (o backend decide com 409)", () => {
+    montar([servidor(1, { nome: NOME_DO_GESTOR, papel: "ADMINISTRADOR" }), OUTRA_ADMIN]);
+
+    expect(botaoDesativar(NOME_DO_GESTOR).getAttribute("aria-disabled")).toBeNull();
   });
 });
 

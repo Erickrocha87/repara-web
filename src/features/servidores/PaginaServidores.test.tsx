@@ -25,6 +25,7 @@ const LINHA: Servidor = {
   papel: "SERVIDOR_PUBLICO",
   ativo: true,
   vinculado: true,
+  eu: false,
   criadoEm: "2026-11-01T10:00:00Z",
 };
 

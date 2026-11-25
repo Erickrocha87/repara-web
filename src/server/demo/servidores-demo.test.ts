@@ -41,6 +41,8 @@ describe("administracao demo", () => {
     const eu = lista.find((s) => s.id === ID_GESTOR_DEMO);
     expect(eu?.nome).toBe(sessao.gestor.nome);
     expect(eu?.papel).toBe("ADMINISTRADOR");
+    // `eu` marks only the demo manager's own row, like the backend.
+    expect(lista.filter((s) => s.eu).map((s) => s.id)).toEqual([ID_GESTOR_DEMO]);
   });
 
   it("devolve copias: mudar o resultado nao muda o estado", async () => {

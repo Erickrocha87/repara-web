@@ -57,12 +57,13 @@ function servidor(id: number, extra: Partial<Servidor> = {}): Servidor {
     papel: "SERVIDOR_PUBLICO",
     ativo: true,
     vinculado: true,
+    eu: false,
     criadoEm: "2026-11-01T10:00:00Z",
     ...extra,
   };
 }
 
-const EU = servidor(1, { nome: NOME_DO_GESTOR, papel: "ADMINISTRADOR" });
+const EU = servidor(1, { nome: NOME_DO_GESTOR, papel: "ADMINISTRADOR", eu: true });
 const OUTRA_ADMIN = servidor(2, { papel: "ADMINISTRADOR" });
 const COMUM = servidor(3);
 
@@ -269,7 +270,7 @@ describe("desativarServidor", () => {
     expect(mocks.desativar).not.toHaveBeenCalled();
   });
 
-  it("a propria conta (nome unico) e recusada antes do backend, mesmo com um id forjado", async () => {
+  it("a propria conta (eu) e recusada antes do backend, mesmo com um id forjado", async () => {
     const estado = await desativar({ id: "1" });
 
     expect(estado).toEqual({ tipo: "erro", causa: "conflito", mensagem: MSG_NAO_PODE_DESATIVAR });
@@ -288,8 +289,11 @@ describe("desativarServidor", () => {
     expect(mocks.desativar).not.toHaveBeenCalled();
   });
 
-  it("nome ambiguo: a UI nao decide e o backend e consultado (ele responde 409 pela propria conta)", async () => {
-    mocks.listar.mockResolvedValue(ok([EU, servidor(4, { nome: NOME_DO_GESTOR }), OUTRA_ADMIN]));
+  it("o nome igual ao do gestor nao decide: so o marcador eu bloqueia, e o 409 do backend e a rede de seguranca", async () => {
+    // Same name as the signed-in manager, but not marked `eu` (e.g. a backend that omits it).
+    mocks.listar.mockResolvedValue(
+      ok([servidor(1, { nome: NOME_DO_GESTOR, papel: "ADMINISTRADOR" }), OUTRA_ADMIN]),
+    );
     mocks.desativar.mockResolvedValue(falhou({ tipo: "conflito" }));
 
     expect(await desativar({ id: "1" })).toEqual({

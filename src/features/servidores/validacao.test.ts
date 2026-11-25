@@ -4,7 +4,6 @@ import type { Servidor } from "@/server/painel/dominio";
 
 import { MSG_EMAIL_INVALIDO, MSG_EMAIL_VAZIO, MSG_PAPEL_INVALIDO } from "./estado";
 import {
-  ehLinhaDoGestor,
   ehUltimoAdministrador,
   emailValido,
   erroDeEmail,
@@ -159,29 +158,11 @@ function servidor(id: number, extra: Partial<Servidor> = {}): Servidor {
     papel: "SERVIDOR_PUBLICO",
     ativo: true,
     vinculado: true,
+    eu: false,
     criadoEm: "2026-11-01T10:00:00Z",
     ...extra,
   };
 }
-
-describe("ehLinhaDoGestor", () => {
-  it("reconhece a linha pelo nome quando ele e unico", () => {
-    const lista = [servidor(1), servidor(2)];
-    expect(ehLinhaDoGestor(lista, lista[0]!, "Nome 1")).toBe(true);
-    expect(ehLinhaDoGestor(lista, lista[1]!, "Nome 1")).toBe(false);
-  });
-
-  it("nome repetido e ambiguo: ninguem e marcado (o backend decide com 409)", () => {
-    const lista = [servidor(1, { nome: "Ana" }), servidor(2, { nome: "Ana" })];
-    expect(ehLinhaDoGestor(lista, lista[0]!, "Ana")).toBe(false);
-    expect(ehLinhaDoGestor(lista, lista[1]!, "Ana")).toBe(false);
-  });
-
-  it("sem nenhuma linha com o nome do gestor, ninguem e marcado", () => {
-    const lista = [servidor(1)];
-    expect(ehLinhaDoGestor(lista, lista[0]!, "Outra pessoa")).toBe(false);
-  });
-});
 
 describe("ehUltimoAdministrador", () => {
   const admin = (id: number, extra: Partial<Servidor> = {}) => servidor(id, { papel: "ADMINISTRADOR", ...extra });

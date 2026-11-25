@@ -21,13 +21,7 @@ type Aviso = { numero: number; mensagem: string };
  * named by its message (`aria-labelledby`) is the one announcement (it is not also a live
  * region) and gives focus a place to land; a new notice is a new element, so it takes focus again.
  */
-export function AreaServidores({
-  servidores,
-  nomeDoGestor,
-}: {
-  servidores: readonly Servidor[];
-  nomeDoGestor: string;
-}) {
+export function AreaServidores({ servidores }: { servidores: readonly Servidor[] }) {
   const [aviso, setAviso] = useState<Aviso | undefined>(undefined);
   const [alvo, setAlvo] = useState<Servidor | undefined>(undefined);
   const contador = useRef(0);
@@ -65,7 +59,6 @@ export function AreaServidores({
       ) : (
         <TabelaServidores
           servidores={servidores}
-          nomeDoGestor={nomeDoGestor}
           onDesativar={(servidor) => {
             setAviso(undefined);
             setAlvo(servidor);
