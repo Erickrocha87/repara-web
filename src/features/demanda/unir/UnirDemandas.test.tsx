@@ -214,6 +214,13 @@ describe("UnirDemandas: candidates", () => {
     ).toBeTruthy();
   });
 
+  it("does not promise an address search when the repository has no address", async () => {
+    await abrir({ buscaPorEndereco: false });
+
+    expect(await screen.findByLabelText("Buscar por protocolo ou número")).toBeTruthy();
+    expect(screen.queryByLabelText("Buscar por endereço ou número")).toBeNull();
+  });
+
   it("limits the search field to 100 characters", async () => {
     await abrir();
 

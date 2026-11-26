@@ -501,6 +501,16 @@ describe("buscarCandidatasUniao", () => {
     expect(mocks.candidatasUniao).not.toHaveBeenCalled();
   });
 
+  it.each(["7K3M9QX2", "RPR.7K3M.9QX2", "codigo 7K3M9QX2"])(
+    "a typed tracking code (%j) never goes to the repository (A-15)",
+    async (busca) => {
+      const resposta = await buscarCandidatasUniao(42, busca);
+
+      expect(resposta).toEqual({ tipo: "erro", mensagem: MSG_BUSCA_INVALIDA });
+      expect(mocks.candidatasUniao).not.toHaveBeenCalled();
+    },
+  );
+
   it("a non-string search is refused", async () => {
     const resposta = await buscarCandidatasUniao(42, 5 as unknown as string);
 

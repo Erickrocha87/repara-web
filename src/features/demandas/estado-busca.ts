@@ -16,4 +16,8 @@ export type EstadoBusca =
 
 export const ESTADO_BUSCA_INICIAL: EstadoBusca = { tipo: "inicial" };
 
-export const MSG_CODIGO_NAO_ENCONTRADO = "Nenhuma demanda para este código.";
+export const MSG_CODIGO_NAO_ENCONTRADO =
+  "Nenhuma demanda para este código. Se for um protocolo, busque só uma parte dele.";
+
+export const MSG_CODIGO_NO_TEXTO =
+  "Para buscar pelo código de rastreio, digite só o código (RPR-XXXX-XXXX).";

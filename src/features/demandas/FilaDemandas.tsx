@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
 
 import { sessaoOuTela } from "@/features/shell/sessao-ou-tela";
 import { falhou, mensagemDaFalha, type Resultado } from "@/server/api/falhas";
@@ -15,6 +16,7 @@ import {
   lerParametrosFila,
   paraFiltro,
   TAMANHO_PAGINA,
+  temCodigoNaUrl,
   temFiltros,
   type ParametrosBrutos,
 } from "./parametros";
@@ -37,6 +39,13 @@ export async function FilaDemandas({ searchParams }: { searchParams: Promise<Par
   const { repositorio } = resultado.sessao;
 
   const bruto = await searchParams;
+  // A tracking code in the address is removed from it, not only ignored (A-15). Done before
+  // any data call; the categoria is kept by shape (the next load checks it against the list).
+  if (temCodigoNaUrl(bruto)) {
+    redirect(
+      hrefDaFila(lerParametrosFila(bruto, { suportaBairro: repositorio.suportaBairro })),
+    );
+  }
   const categorias = await repositorio.categorias();
   const listaDeCategorias = categorias.ok ? categorias.valor : [];
   const parametros = lerParametrosFila(bruto, {
@@ -56,7 +65,8 @@ export async function FilaDemandas({ searchParams }: { searchParams: Promise<Par
     <main className="flex flex-col gap-6 p-8">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <h1 className="text-[28px] font-extrabold tracking-[-0.03em] text-ink">Fila de demandas</h1>
-        <BuscaDemanda parametros={parametros} />
+        {/* Address search exists only where the repository has address data (B9). */}
+        <BuscaDemanda parametros={parametros} buscaPorEndereco={repositorio.suportaBairro} />
       </div>
 
       {fila.ok ? (

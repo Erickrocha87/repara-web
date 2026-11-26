@@ -101,6 +101,12 @@ export type DemandaResumo = {
 
 export type Aba = "abertas" | "encerradas";
 
+/** Largest page size of the queue and of the occurrence listing (backend rule). */
+export const MAX_TAMANHO_PAGINA = 100;
+
+/** Deepest offset of the queue, `(pagina - 1) * tamanho` (backend rule). */
+export const MAX_DESLOCAMENTO_FILA = 10_000;
+
 export type FiltroFila = {
   aba: Aba;
   /** Must belong to the tab. */
@@ -131,7 +137,11 @@ export type EventoHistorico = {
 export type DemandaDetalhe = DemandaResumo & {
   raioAgrupamentoMetros: number;
   historico: readonly EventoHistorico[];
-  /** Statuses the manager may move this demanda to; empty when closed. */
+  /**
+   * Statuses the manager may move this demanda to. The HTTP backend lists the reopening
+   * targets for a closed demanda (the demo lists none), so a non-empty list does NOT mean
+   * open: check the status and `encerradoEm`. Reopening is not in the screens yet (WD3).
+   */
   transicoesPermitidas: readonly StatusDemanda[];
   /** Optimistic-concurrency token; send it back on every mutation. */
   versao: string;
@@ -151,7 +161,8 @@ export type Ocorrencia = {
   distanciaMetros: number;
   /** Whether the author has an account. The identity is never exposed (A3). */
   identificada: boolean;
-  origem: OrigemOcorrencia;
+  /** Who last linked the occurrence to the demanda; absent when the backend does not say. */
+  origem?: OrigemOcorrencia;
   revisadaPor?: string;
   imagens: readonly ImagemRef[];
 };

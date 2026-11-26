@@ -15,6 +15,8 @@ export const TIMEOUT_LEITURA_MS = 15_000;
 export const TIMEOUT_MUTACAO_MS = 30_000;
 /** Largest response body read (1 MiB); above it the response is invalid. */
 export const LIMITE_CORPO_BYTES = 1_048_576;
+/** Highest cap a request may ask for (16 MiB). */
+export const LIMITE_CORPO_MAXIMO_BYTES = 16 * 1_048_576;
 export const ROTA_NAO_REGISTRADA = "(sem rota registrada)";
 
 export type Metodo = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
@@ -65,6 +67,12 @@ type Base = {
    * panel key, only on `/gestor/**` routes and only when the client has a key.
    */
   ipCliente?: string;
+  /**
+   * Response body cap of this request, for the few routes whose legitimate answer
+   * can exceed `LIMITE_CORPO_BYTES` (the default). Honoured only as an integer from 1
+   * to `LIMITE_CORPO_MAXIMO_BYTES`; any other value means the default.
+   */
+  limiteCorpoBytes?: number;
 };
 
 export type RequisicaoSemLeitura = Base & { ler?: undefined };
@@ -90,8 +98,8 @@ function caminhoSeguro(caminho: string): boolean {
   return !caminho.split("/").some((s) => s === "." || s === "..");
 }
 
-/** Reads the body as text; `null` when it exceeds `LIMITE_CORPO_BYTES`. */
-async function lerCorpoLimitado(resposta: Response): Promise<string | null> {
+/** Reads the body as text; `null` when it exceeds `limite` bytes. */
+async function lerCorpoLimitado(resposta: Response, limite: number): Promise<string | null> {
   if (resposta.body === null) return "";
   const leitor = resposta.body.getReader();
   const decodificador = new TextDecoder();
@@ -101,13 +109,22 @@ async function lerCorpoLimitado(resposta: Response): Promise<string | null> {
     const { done, value } = await leitor.read();
     if (done) break;
     total += value.byteLength;
-    if (total > LIMITE_CORPO_BYTES) {
+    if (total > limite) {
       await leitor.cancel().catch(() => undefined);
       return null;
     }
     texto += decodificador.decode(value, { stream: true });
   }
   return texto + decodificador.decode();
+}
+
+function limiteDoCorpo(pedido: number | undefined): number {
+  return pedido !== undefined &&
+    Number.isSafeInteger(pedido) &&
+    pedido >= 1 &&
+    pedido <= LIMITE_CORPO_MAXIMO_BYTES
+    ? pedido
+    : LIMITE_CORPO_BYTES;
 }
 
 function montarUrl(
@@ -212,7 +229,7 @@ export function criarClienteBackend(opcoes: OpcoesDoCliente): ClienteBackend {
       );
       status = resposta.status;
       retryAfter = resposta.headers.get("Retry-After");
-      texto = await lerCorpoLimitado(resposta);
+      texto = await lerCorpoLimitado(resposta, limiteDoCorpo(requisicao.limiteCorpoBytes));
     } catch (erro) {
       return terminar({ tipo: ehTimeout(erro) ? "tempoEsgotado" : "semConexao" });
     }

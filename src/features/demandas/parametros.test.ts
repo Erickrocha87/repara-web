@@ -5,6 +5,7 @@ import {
   lerParametrosFila,
   paraFiltro,
   parametrosDeFormulario,
+  temCodigoNaUrl,
   temFiltros,
   TAMANHO_PAGINA,
   type ParametrosFila,
@@ -62,6 +63,20 @@ describe("lerParametrosFila", () => {
     expect(lerParametrosFila({ pagina }, COM_BAIRRO).pagina).toBe(1);
   });
 
+  it("accepts the last page within the offset limit and falls back to 1 past it", () => {
+    expect(lerParametrosFila({ pagina: "201" }, COM_BAIRRO).pagina).toBe(201);
+    expect(lerParametrosFila({ pagina: "202" }, COM_BAIRRO).pagina).toBe(1);
+  });
+
+  it("cleans q with the backend rules: refused characters out, 100 code points", () => {
+    expect(lerParametrosFila({ q: "ab​‮cd " }, COM_BAIRRO).q).toBe("abcd");
+    expect(lerParametrosFila({ q: "\u{1f600}".repeat(101) }, COM_BAIRRO).q).toBe("\u{1f600}".repeat(100));
+  });
+
+  it("an invisible character does not smuggle a tracking code into the URL", () => {
+    expect(lerParametrosFila({ q: "7K2M​Q9XT" }, COM_BAIRRO).q).toBeUndefined();
+  });
+
   it("ignores the bairro when the repository does not support it", () => {
     expect(lerParametrosFila({ bairro: "Centro" }, { suportaBairro: false }).bairro).toBeUndefined();
   });
@@ -94,24 +109,56 @@ describe("lerParametrosFila", () => {
     },
   );
 
-  it("keeps a code-shaped q only with literal=1 (the action's fallback), remembering the flag", () => {
-    expect(lerParametrosFila({ q: "STAMP123", literal: "1" }, COM_BAIRRO)).toEqual({
-      aba: "abertas",
-      q: "STAMP123",
-      textoLivre: true,
-      pagina: 1,
-    });
-    expect(lerParametrosFila({ q: "STAMP123", literal: "yes" }, COM_BAIRRO).q).toBeUndefined();
-  });
+  it.each(["STAMP123", "7K2MQ9XT", "RPR-7K2M-Q9XT"])(
+    "literal=1 is no escape hatch: a code-shaped q (%j) yields no q (A-14)",
+    (q) => {
+      expect(lerParametrosFila({ q, literal: "1" }, COM_BAIRRO)).toEqual({ aba: "abertas", pagina: 1 });
+    },
+  );
 
-  it("literal=1 alone does nothing and does not mark a normal text", () => {
-    expect(lerParametrosFila({ literal: "1" }, COM_BAIRRO)).toEqual({ aba: "abertas", pagina: 1 });
+  it("an unknown literal parameter is ignored", () => {
     expect(lerParametrosFila({ q: "rua a", literal: "1" }, COM_BAIRRO)).toEqual({
       aba: "abertas",
       q: "rua a",
       pagina: 1,
     });
   });
+
+  it.each([
+    "RPR7K2MQ9XT",
+    "RPR—7K2M—Q9XT",
+    "7K2M–Q9XT",
+    "o código é RPR-7K2M-Q9XT, obrigado",
+    "veja\tRPR-7K2M-Q9XT",
+    `${"a ".repeat(46)}RPR-7K2M-Q9XT`,
+  ])("drops a q carrying a tracking code in another form (%j)", (q) => {
+    expect(lerParametrosFila({ q }, COM_BAIRRO).q).toBeUndefined();
+  });
+
+  it.each([
+    "2026/0001",
+    "2026/12345",
+    "123/2026",
+    "SEMOP-2026-0042",
+    "RPR-2026-000123",
+    "PROT-2026-000123",
+    "RPR 2026/0001",
+    "000123",
+    "buraco na calçada",
+  ])("keeps the ordinary search %j", (q) => {
+    expect(lerParametrosFila({ q }, COM_BAIRRO).q).toBe(q);
+    expect(temCodigoNaUrl({ q })).toBe(false);
+  });
+
+  it.each(["7K3M9QX2", "RPR.7K3M.9QX2", "codigo 7K3M9QX2"])(
+    "drops a bairro carrying a code (%j), also for the search action",
+    (bairro) => {
+      expect(lerParametrosFila({ bairro }, COM_BAIRRO).bairro).toBeUndefined();
+      expect(
+        lerParametrosFila({ bairro }, { ...COM_BAIRRO, aceitarCodigo: true }).bairro,
+      ).toBeUndefined();
+    },
+  );
 
   it("aceitarCodigo (the search action only) keeps the typed code", () => {
     expect(lerParametrosFila({ q: "7K2MQ9XT" }, { ...COM_BAIRRO, aceitarCodigo: true }).q).toBe("7K2MQ9XT");
@@ -137,9 +184,10 @@ describe("hrefDaFila", () => {
     expect(href).toBe("/demandas?bairro=S%C3%A3o+Jos%C3%A9&q=a%26b%3Dc+%23x");
   });
 
-  it("carries literal=1 only together with q", () => {
-    expect(hrefDaFila({ ...base, q: "STAMP123", textoLivre: true })).toBe("/demandas?q=STAMP123&literal=1");
-    expect(hrefDaFila({ ...base, q: "STAMP123", textoLivre: true }, { q: undefined })).toBe("/demandas");
+  it("never writes literal, even if an extra property asks for it (A-14)", () => {
+    const forjado = { ...base, q: "rua", literal: "1", textoLivre: true } as ParametrosFila;
+
+    expect(hrefDaFila(forjado)).toBe("/demandas?q=rua");
   });
 
   it("applies overrides and lets undefined clear a value", () => {
@@ -151,6 +199,29 @@ describe("hrefDaFila", () => {
     expect(hrefDaFila(atuais, { aba: "abertas", situacao: undefined, pagina: 1 })).toBe(
       "/demandas?categoria=2",
     );
+  });
+});
+
+describe("temCodigoNaUrl", () => {
+  it.each([
+    { q: "RPR-7K3M-9QX2" },
+    { bairro: "7K3M/9QX2" },
+    { q: ["rua", "7K3M9QX2"] },
+    { q: `${"a ".repeat(60)}RPR-7K3M-9QX2` },
+    // The cut leaves a code-shaped word behind: dropped, so also removed from the address.
+    { q: `${"-".repeat(92)}7K3M9QX2ZZ` },
+  ])("finds the code in %j, and the clean address has none (no loop)", (bruto) => {
+    expect(temCodigoNaUrl(bruto)).toBe(true);
+
+    const destino = hrefDaFila(lerParametrosFila(bruto, COM_BAIRRO));
+    const consulta = Object.fromEntries(new URL(destino, "http://painel.test").searchParams);
+
+    expect(temCodigoNaUrl(consulta)).toBe(false);
+  });
+
+  it("is false without q and bairro", () => {
+    expect(temCodigoNaUrl({})).toBe(false);
+    expect(temCodigoNaUrl({ q: "", bairro: "Centro" })).toBe(false);
   });
 });
 

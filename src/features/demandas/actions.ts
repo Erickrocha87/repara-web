@@ -2,11 +2,11 @@
 
 import { redirect } from "next/navigation";
 
-import { normalizarCodigoRastreio } from "@/lib/format/codigo";
-import { mensagemDaFalha } from "@/server/api/falhas";
+import { contemCodigoRastreio, normalizarCodigoRastreio } from "@/lib/format/codigo";
+import { mensagemDaFalha, ok } from "@/server/api/falhas";
 import { executarComSessao } from "@/server/session/dal";
 
-import { MSG_CODIGO_NAO_ENCONTRADO, type EstadoBusca } from "./estado-busca";
+import { MSG_CODIGO_NAO_ENCONTRADO, MSG_CODIGO_NO_TEXTO, type EstadoBusca } from "./estado-busca";
 import { hrefDaFila, lerParametrosFila, parametrosDeFormulario } from "./parametros";
 
 /**
@@ -16,12 +16,10 @@ import { hrefDaFila, lerParametrosFila, parametrosDeFormulario } from "./paramet
  * queue's own URL (the current filters ride along as hidden fields, the page
  * goes back to 1). Messages are app-owned; no server text is returned.
  *
- * A code-shaped text that matches no demanda (an 8-letter word such as a street
- * name can look like a code) falls back to the text search instead of a dead end:
- * AC-15 read literally says "a code goes to the demanda", the fallback only adds
- * a way out when there is no such demanda (docs/RELATORIO_DECISOES.md, decision 13).
- * It sends `literal=1` so the page keeps this `q`; a text that was never confirmed
- * unknown is never put in the URL.
+ * A code-shaped text that matches no demanda is an error and never becomes `q`
+ * (decision A-14: a real tracking code must not reach the URL, history or logs). The
+ * typed text goes back only in the action state. A text that carries a code in another
+ * form is refused the same way, without a lookup.
  */
 export async function buscarDemanda(
   _anterior: EstadoBusca,
@@ -36,11 +34,31 @@ export async function buscarDemanda(
   const q = parametros.q;
 
   const codigo = q === undefined ? undefined : normalizarCodigoRastreio(q);
-  // The non-code path skips the DAL on purpose: it only builds a URL for the
-  // queue page, reads no data and calls no backend. The page it redirects to
-  // checks the session itself (`sessaoOuTela`), so nothing is exposed without it.
+  // Without a `bairro`, the non-code path skips the DAL on purpose: it only builds a
+  // URL for the queue page, reads no data and calls no backend. The page it redirects
+  // to checks the session itself (`sessaoOuTela`), so nothing is exposed without it.
+  // The uncut field is checked too: the length cap must not leave part of a code in `q`.
+  const digitado = formData.get("q");
+  if (
+    q !== undefined &&
+    codigo === undefined &&
+    (contemCodigoRastreio(q) || (typeof digitado === "string" && contemCodigoRastreio(digitado)))
+  ) {
+    return { tipo: "erro", mensagem: MSG_CODIGO_NO_TEXTO, q };
+  }
   if (q === undefined || codigo === undefined) {
-    redirect(hrefDaFila(parametros, { pagina: 1 }));
+    // `bairro` goes into the URL only if the repository backs it (the parser already
+    // dropped one carrying a code). Only then is the DAL needed.
+    let bairro = parametros.bairro;
+    if (bairro !== undefined) {
+      const apoio = await executarComSessao(async (sessao) =>
+        ok(sessao.repositorio.suportaBairro),
+      );
+      if (!apoio.ok && apoio.falha.tipo === "naoAutenticado") redirect("/entrar?expirou=1");
+      // Any other failure drops the filter; the queue page reports the failure itself.
+      if (!apoio.ok || !apoio.valor) bairro = undefined;
+    }
+    redirect(hrefDaFila(parametros, { bairro, pagina: 1 }));
   }
 
   const resposta = await executarComSessao((sessao) => sessao.repositorio.demandaPorCodigo(codigo));
@@ -51,7 +69,6 @@ export async function buscarDemanda(
       // `executarComSessao` already cleared the cookie, so this cannot loop.
       return redirect("/entrar?expirou=1");
     case "naoEncontrado":
-      return redirect(hrefDaFila(parametros, { pagina: 1, textoLivre: true }));
     case "requisicaoInvalida":
       return { tipo: "erro", mensagem: MSG_CODIGO_NAO_ENCONTRADO, q };
     default:

@@ -106,6 +106,24 @@ describe("lerBusca", () => {
     expect(lerBusca(texto)).toBeUndefined();
   });
 
+  it.each(["7K3M9QX2", "RPR-7K3M-9QX2", "RPR: 7K3M-9QX2", "7K3M/9QX2", "codigo 7K3M9QX2"])(
+    "refuses a text carrying a tracking code (%j)",
+    (texto) => {
+      expect(lerBusca(texto)).toBeUndefined();
+      expect(lerPedidoUniao(formulario({ ...PEDIDO, busca: texto }))).toEqual({
+        ok: false,
+        campos: ["origemId"],
+      });
+    },
+  );
+
+  it.each(["2026/0001", "2026/12345", "123/2026", "SEMOP-2026-0042", "42", "Rua das Flores, 100"])(
+    "keeps the ordinary search %j",
+    (texto) => {
+      expect(lerBusca(texto)).toBe(texto);
+    },
+  );
+
   it.each([undefined, null, 5, {}, ["a"]])("refuses a non-string (%j)", (valor) => {
     expect(lerBusca(valor)).toBeUndefined();
   });

@@ -1,4 +1,5 @@
 import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { falhou, ok } from "@/server/api/falhas";
@@ -17,7 +18,10 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/features/shell/sessao-ou-tela", () => ({ sessaoOuTela: mocks.sessaoOuTela }));
 vi.mock("next/navigation", () => ({ notFound: mocks.notFound }));
 vi.mock("./situacao/actions", () => ({ alterarSituacao: vi.fn() }));
-vi.mock("./unir/actions", () => ({ unirDemandas: vi.fn(), buscarCandidatasUniao: vi.fn() }));
+vi.mock("./unir/actions", () => ({
+  unirDemandas: vi.fn(),
+  buscarCandidatasUniao: vi.fn().mockResolvedValue({ tipo: "ok", candidatas: [] }),
+}));
 vi.mock("./ocorrencia/actions", () => ({
   separarOcorrencia: vi.fn(),
   corrigirCategoriaOcorrencia: vi.fn(),
@@ -52,13 +56,14 @@ function ocorrencia(id: number, extra: Partial<Ocorrencia> = {}): Ocorrencia {
 
 const PAGINA: PaginaOcorrencias = { itens: [ocorrencia(2), ocorrencia(1)], total: 2 };
 
-function sessao() {
+function sessao(suportaBairro = true) {
   return {
     ok: true,
     sessao: {
       gestor: { nome: "G", papel: "SERVIDOR_PUBLICO" },
       modo: "demo",
       repositorio: {
+        suportaBairro,
         demanda: mocks.demanda,
         ocorrencias: mocks.ocorrencias,
         categorias: mocks.categorias,
@@ -198,6 +203,18 @@ describe("DetalheDemanda: success", () => {
     expect(separar).toHaveLength(2);
     expect(corrigir).toHaveLength(2);
     for (const botao of [...separar, ...corrigir]) expect(botao.getAttribute("aria-disabled")).toBeNull();
+  });
+
+  it.each([
+    [true, "Buscar por endereço ou número"],
+    [false, "Buscar por protocolo ou número"],
+  ])("labels the union search from suportaBairro=%s", async (suportaBairro, rotulo) => {
+    mocks.sessaoOuTela.mockResolvedValue(sessao(suportaBairro));
+    await renderizar();
+
+    await userEvent.setup().click(screen.getByRole("button", { name: "Unir" }));
+
+    expect(await screen.findByLabelText(rotulo)).toBeTruthy();
   });
 
   it("a demanda with a single occurrence disables Separar with its own reason, not Corrigir", async () => {

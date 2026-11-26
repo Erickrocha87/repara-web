@@ -90,6 +90,7 @@ export async function DetalheDemanda({
               versao={demanda.valor.versao}
               encerrada={estaEncerrada(demanda.valor)}
               descritoPor={ID_AVISO_ENCERRADA}
+              buscaPorEndereco={repositorio.suportaBairro}
             />
             <AlterarSituacao
               demandaId={demanda.valor.id}

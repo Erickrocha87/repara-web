@@ -215,6 +215,17 @@ describe("alterarSituacao: input and transitions", () => {
     expect(mocks.revalidatePath).toHaveBeenCalledWith("/demandas/42");
   });
 
+  it("a closed demanda that lists reopening transitions is still refused (reopening is not offered yet)", async () => {
+    mocks.demanda.mockResolvedValue(
+      ok({ ...ATUAL, status: "RESOLVIDA", transicoesPermitidas: ["ABERTA", "EM_ANDAMENTO"] }),
+    );
+
+    const estado = await enviar();
+
+    expect(estado).toEqual({ tipo: "erro", causa: "geral", mensagem: MSG_ENCERRADA, campos: {} });
+    expect(mocks.alterarSituacao).not.toHaveBeenCalled();
+  });
+
   it.each(["", "0", "-3", "1.5", "abc"])("a forged id (%j) is a generic error and calls nothing", async (id) => {
     const estado = await enviar({ ...PEDIDO, demandaId: id });
 

@@ -8,6 +8,7 @@ import type { DemandaDetalhe } from "@/server/painel/dominio";
 import { executarComSessao } from "@/server/session/dal";
 import { rotuloSituacao } from "@/ui/StatusPill";
 
+import { estaEncerrada } from "../CabecalhoDemanda";
 import {
   mensagemDeSucesso,
   MSG_CONFLITO,
@@ -97,8 +98,9 @@ export async function alterarSituacao(
     const atual = await repositorio.demanda(pedido.demandaId);
     if (!atual.ok) return atual;
     if (atual.valor.versao !== pedido.versao) return falhou({ tipo: "conflito" });
-    if (atual.valor.transicoesPermitidas.length === 0) {
-      // Closed (no way out): say so instead of the generic "invalid status".
+    // A closed demanda may list reopening transitions, but reopening is not offered yet (WD3).
+    if (estaEncerrada(atual.valor) || atual.valor.transicoesPermitidas.length === 0) {
+      // Closed (or no way out): say so instead of the generic "invalid status".
       lido.encerrada = true;
       return falhou({ tipo: "requisicaoInvalida", campos: ["status"] });
     }

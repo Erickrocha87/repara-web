@@ -1,13 +1,22 @@
-import { normalizarCodigoRastreio } from "@/lib/format/codigo";
+import { limparTextoDeBusca } from "@/lib/format/busca";
+import { contemCodigoRastreio, normalizarCodigoRastreio } from "@/lib/format/codigo";
 import type { Aba, FiltroFila, StatusDemanda } from "@/server/painel/dominio";
-import { STATUS_ABERTOS, STATUS_ENCERRADOS } from "@/server/painel/dominio";
+import {
+  MAX_DESLOCAMENTO_FILA,
+  STATUS_ABERTOS,
+  STATUS_ENCERRADOS,
+} from "@/server/painel/dominio";
 
 /** Items per page of the queue (spec A8). */
 export const TAMANHO_PAGINA = 50;
 
+/** Last page whose offset the backend still accepts. */
+export function ultimaPaginaPermitida(tamanho: number): number {
+  return Math.floor(MAX_DESLOCAMENTO_FILA / tamanho) + 1;
+}
+
 export const ROTA_FILA = "/demandas";
 
-const MAX_TEXTO_BUSCA = 100;
 const MAX_BAIRRO = 80;
 
 /** The queue state kept in the URL (spec AC-13), already validated and normalized. */
@@ -17,12 +26,6 @@ export type ParametrosFila = {
   categoria?: number;
   bairro?: string;
   q?: string;
-  /**
-   * Set (`literal=1` in the URL) only by the search action, after it looked a
-   * code-shaped text up and found nothing: `q` is then a plain word that happens
-   * to look like a code, so the page keeps it as a text search (see `lerParametrosFila`).
-   */
-  textoLivre?: boolean;
   /** 1-based. */
   pagina: number;
 };
@@ -39,7 +42,7 @@ export type OpcoesDeLeitura = {
    */
   categoriaIds?: readonly number[];
   /**
-   * Keep a `q` that normalizes to a tracking code. Only the search action sets it,
+   * Keep a `q` that is or carries a tracking code (never a `bairro`). Only the search action sets it,
    * because it must see the typed code to look it up. A page never does: a code is a
    * read capability and must not sit in the URL or the history (AC-15).
    */
@@ -68,6 +71,35 @@ export function statusDaAba(aba: Aba): readonly StatusDemanda[] {
   return aba === "abertas" ? STATUS_ABERTOS : STATUS_ENCERRADOS;
 }
 
+/** Whether a value is or carries a tracking code (decisions A-14 and A-15). */
+function ehOuContemCodigo(valor: string): boolean {
+  return normalizarCodigoRastreio(valor) !== undefined || contemCodigoRastreio(valor);
+}
+
+// The uncut text is checked too, so the length cap cannot leave part of a code behind.
+function carregaCodigo(bruto: string, limpo: string | undefined): boolean {
+  return ehOuContemCodigo(bruto) || (limpo !== undefined && ehOuContemCodigo(limpo));
+}
+
+function limparBairro(bruto: string): string | undefined {
+  return limpar(bruto, MAX_BAIRRO);
+}
+
+/**
+ * Whether the address has a tracking code in `q` or `bairro` (repeated keys included), which
+ * `lerParametrosFila` drops. The page then redirects to the clean address. The values that
+ * function keeps never answer `true` here, so the redirect cannot loop.
+ */
+export function temCodigoNaUrl(bruto: ParametrosBrutos): boolean {
+  const campos = [
+    { valor: bruto.q, limparCampo: limparTextoDeBusca },
+    { valor: bruto.bairro, limparCampo: limparBairro },
+  ];
+  return campos.some(({ valor, limparCampo }) =>
+    [valor ?? []].flat().some((item) => carregaCodigo(item, limparCampo(item))),
+  );
+}
+
 /**
  * Validates and normalizes the query string with own code (no schema library).
  * Every invalid value falls back to its default; nothing is echoed back.
@@ -88,33 +120,29 @@ export function lerParametrosFila(
     if (opcoes.categoriaIds === undefined || opcoes.categoriaIds.includes(id)) categoria = id;
   }
 
-  const bairro = opcoes.suportaBairro ? limpar(texto(bruto.bairro), MAX_BAIRRO) : undefined;
-  let q = limpar(texto(bruto.q), MAX_TEXTO_BUSCA);
-  // A code-shaped `q` in a URL is ignored (it would sit in the history). The only
-  // exception is `literal=1`, which the search action adds for a word that looked
-  // like a code but matched no demanda (nothing secret in it).
-  const textoLivre = texto(bruto.literal) === "1";
-  if (
-    q !== undefined &&
-    !opcoes.aceitarCodigo &&
-    !textoLivre &&
-    normalizarCodigoRastreio(q) !== undefined
-  ) {
+  // A `bairro` that carries a tracking code is always ignored.
+  const textoDoBairro = opcoes.suportaBairro ? texto(bruto.bairro) : undefined;
+  let bairro = textoDoBairro === undefined ? undefined : limparBairro(textoDoBairro);
+  if (textoDoBairro !== undefined && carregaCodigo(textoDoBairro, bairro)) bairro = undefined;
+  // The search text follows the backend's rules (code points, refused characters).
+  const textoDaBusca = texto(bruto.q);
+  let q = textoDaBusca === undefined ? undefined : limparTextoDeBusca(textoDaBusca);
+  // A `q` that is or carries a tracking code is ignored, with no exception on a page: it
+  // would sit in the history and reach the backend (decision A-14).
+  if (textoDaBusca !== undefined && !opcoes.aceitarCodigo && carregaCodigo(textoDaBusca, q)) {
     q = undefined;
   }
 
   const paginaBruta = texto(bruto.pagina);
-  const pagina =
+  const paginaPedida =
     paginaBruta !== undefined && /^[1-9]\d{0,5}$/.test(paginaBruta) ? Number(paginaBruta) : 1;
+  const pagina = paginaPedida <= ultimaPaginaPermitida(TAMANHO_PAGINA) ? paginaPedida : 1;
 
   const resultado: ParametrosFila = { aba, pagina };
   if (situacao !== undefined) resultado.situacao = situacao;
   if (categoria !== undefined) resultado.categoria = categoria;
   if (bairro !== undefined) resultado.bairro = bairro;
-  if (q !== undefined) {
-    resultado.q = q;
-    if (textoLivre && normalizarCodigoRastreio(q) !== undefined) resultado.textoLivre = true;
-  }
+  if (q !== undefined) resultado.q = q;
   return resultado;
 }
 
@@ -139,10 +167,7 @@ export function hrefDaFila(
   if (p.situacao !== undefined) busca.set("situacao", p.situacao);
   if (p.categoria !== undefined) busca.set("categoria", String(p.categoria));
   if (p.bairro !== undefined) busca.set("bairro", p.bairro);
-  if (p.q !== undefined) {
-    busca.set("q", p.q);
-    if (p.textoLivre) busca.set("literal", "1");
-  }
+  if (p.q !== undefined) busca.set("q", p.q);
   if (p.pagina !== undefined && p.pagina > 1) busca.set("pagina", String(p.pagina));
   const consulta = busca.toString();
   return consulta === "" ? ROTA_FILA : `${ROTA_FILA}?${consulta}`;

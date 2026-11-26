@@ -93,19 +93,6 @@ describe("FiltrosFila", () => {
     expect((screen.getByLabelText("Bairro") as HTMLInputElement).value).toBe("Centro");
   });
 
-  it("carries literal=1 along with a code-shaped text the action confirmed unknown", () => {
-    render(
-      <FiltrosFila
-        parametros={{ aba: "abertas", q: "STAMP123", textoLivre: true, pagina: 1 }}
-        categorias={[]}
-        suportaBairro={false}
-      />,
-    );
-
-    const form = screen.getByRole("form", { name: "Filtros" });
-    expect((form.querySelector("input[name=literal]") as HTMLInputElement).value).toBe("1");
-  });
-
   it("is a GET form to /demandas that carries the tab and the search text", () => {
     render(
       <FiltrosFila parametros={{ aba: "encerradas", q: "rua", pagina: 3 }} categorias={[]} suportaBairro={false} />,
@@ -117,6 +104,7 @@ describe("FiltrosFila", () => {
     expect((form.querySelector("input[name=aba]") as HTMLInputElement).value).toBe("encerradas");
     expect((form.querySelector("input[name=q]") as HTMLInputElement).value).toBe("rua");
     expect(form.querySelector("input[name=pagina]")).toBeNull();
+    expect(form.querySelector("input[name=literal]")).toBeNull();
   });
 });
 
@@ -143,6 +131,21 @@ describe("Paginacao", () => {
 
     expect(screen.getByRole("link", { name: "Anterior" }).getAttribute("href")).toBe("/demandas");
     expect(screen.getByRole("link", { name: "Próxima" }).getAttribute("href")).toBe("/demandas?pagina=3");
+  });
+
+  it("does not offer a page past the offset limit and says why", () => {
+    render(<Paginacao parametros={{ ...BASE, pagina: 201 }} total={20_000} tamanho={50} />);
+
+    expect(screen.getByText("Página 201 de 201")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Próxima" })).toBeNull();
+    expect(screen.getByText(/A fila mostra até 10050 demandas/)).toBeTruthy();
+  });
+
+  it("shows no limit note when every page is reachable", () => {
+    render(<Paginacao parametros={BASE} total={10_050} tamanho={50} />);
+
+    expect(screen.getByText("Página 1 de 201")).toBeTruthy();
+    expect(screen.queryByText(/A fila mostra até/)).toBeNull();
   });
 
   it("on the last page, 'Próxima' is not a link", () => {
@@ -193,6 +196,22 @@ describe("CarregandoFila", () => {
 });
 
 describe("BuscaDemanda", () => {
+  it("does not promise an address search when the repository has no address", () => {
+    render(<BuscaDemanda parametros={BASE} buscaPorEndereco={false} />);
+
+    const campo = screen.getByRole("searchbox") as HTMLInputElement;
+    expect(campo.getAttribute("aria-label")).toBe("Buscar por código, protocolo ou número da demanda");
+    expect(campo.placeholder).toBe("Código, protocolo ou número");
+  });
+
+  it("keeps the address in the labels by default (demo)", () => {
+    render(<BuscaDemanda parametros={BASE} />);
+
+    expect((screen.getByRole("searchbox") as HTMLInputElement).placeholder).toBe(
+      "Código, protocolo ou endereço",
+    );
+  });
+
   it("is a labelled search with the current text, and carries the filters as hidden fields", () => {
     render(
       <BuscaDemanda

@@ -48,6 +48,8 @@ export type UnirDemandasProps = {
   encerrada: boolean;
   /** Id of the element that explains why the button is disabled (the header's "Demanda encerrada."). */
   descritoPor?: string;
+  /** Whether the repository searches by address (the label must not promise it otherwise). */
+  buscaPorEndereco?: boolean;
 };
 
 export function UnirDemandas({
@@ -56,6 +58,7 @@ export function UnirDemandas({
   versao,
   encerrada,
   descritoPor,
+  buscaPorEndereco = true,
 }: UnirDemandasProps) {
   const [aberto, setAberto] = useState(false);
   const [aviso, setAviso] = useState("");
@@ -89,6 +92,7 @@ export function UnirDemandas({
           relatos={relatos}
           versao={versao}
           encerrada={encerrada}
+          buscaPorEndereco={buscaPorEndereco}
           onOcupado={(valor) => {
             ocupado.current = valor;
           }}
@@ -129,10 +133,12 @@ function ConteudoUniao({
   relatos,
   versao,
   encerrada,
+  buscaPorEndereco,
   onOcupado,
   onSucesso,
   onCancelar,
 }: Pick<UnirDemandasProps, "demandaId" | "relatos" | "versao" | "encerrada"> & {
+  buscaPorEndereco: boolean;
   onOcupado: (ocupado: boolean) => void;
   onSucesso: (mensagem: string) => void;
   onCancelar: () => void;
@@ -238,7 +244,9 @@ function ConteudoUniao({
     <div className="flex flex-col gap-4">
       <form role="search" onSubmit={aoBuscar} className="flex items-end gap-3">
         <TextField
-          label="Buscar por endereço ou número"
+          label={
+            buscaPorEndereco ? "Buscar por endereço ou número" : "Buscar por protocolo ou número"
+          }
           name="busca"
           value={texto}
           onChange={(evento) => setTexto(evento.target.value)}

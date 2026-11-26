@@ -10,19 +10,38 @@ import { ESTADO_BUSCA_INICIAL, type EstadoBusca } from "./estado-busca";
 import type { ParametrosFila } from "./parametros";
 
 /**
- * Search box of the queue (spec AC-15): tracking code, official protocol or address.
- * Works without JavaScript (a form posting to the Server Action). The current
- * filters travel as hidden fields; only plain values cross into this Client
- * Component, never the repository or the session.
+ * Search box of the queue (spec AC-15): tracking code, official protocol and, when the
+ * repository has it, address (otherwise the demanda number). Works without JavaScript
+ * (a form posting to the Server Action). The current filters travel as hidden fields;
+ * only plain values cross into this Client Component, never the repository or the session.
  */
-export function BuscaDemanda({ parametros }: { parametros: ParametrosFila }) {
+export function BuscaDemanda({
+  parametros,
+  buscaPorEndereco = true,
+}: {
+  parametros: ParametrosFila;
+  /** Whether the repository searches by address (the labels must not promise it otherwise). */
+  buscaPorEndereco?: boolean;
+}) {
   // The URL is the source of truth: when it changes (tab, filter, page, a new `q`)
   // the form starts over, so an old error message or typed text never outlives the
   // state it was about. `useActionState` keeps its state across prop changes, hence the key.
-  return <FormularioDeBusca key={JSON.stringify(parametros)} parametros={parametros} />;
+  return (
+    <FormularioDeBusca
+      key={JSON.stringify(parametros)}
+      parametros={parametros}
+      buscaPorEndereco={buscaPorEndereco}
+    />
+  );
 }
 
-function FormularioDeBusca({ parametros }: { parametros: ParametrosFila }) {
+function FormularioDeBusca({
+  parametros,
+  buscaPorEndereco,
+}: {
+  parametros: ParametrosFila;
+  buscaPorEndereco: boolean;
+}) {
   const [estado, acao, pendente] = useActionState<EstadoBusca, FormData>(
     buscarDemanda,
     ESTADO_BUSCA_INICIAL,
@@ -48,8 +67,14 @@ function FormularioDeBusca({ parametros }: { parametros: ParametrosFila }) {
             key={valor}
             type="search"
             name="q"
-            aria-label="Buscar por código, protocolo ou endereço"
-            placeholder="Código, protocolo ou endereço"
+            aria-label={
+              buscaPorEndereco
+                ? "Buscar por código, protocolo ou endereço"
+                : "Buscar por código, protocolo ou número da demanda"
+            }
+            placeholder={
+              buscaPorEndereco ? "Código, protocolo ou endereço" : "Código, protocolo ou número"
+            }
             defaultValue={valor}
             maxLength={100}
             aria-invalid={mensagem ? true : undefined}

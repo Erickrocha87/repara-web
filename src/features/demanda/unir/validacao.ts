@@ -1,3 +1,4 @@
+import { contemCodigoRastreio } from "@/lib/format/codigo";
 import type { UnirDemandas } from "@/server/painel/dominio";
 
 import { lerIdDemanda } from "../parametros";
@@ -59,10 +60,14 @@ export function lerPedidoUniao(formData: FormData): LeituraUniao {
   return { ok: true, pedido: { demandaId, origemId, versao }, busca };
 }
 
-/** The trimmed search text, or `undefined` when it is not acceptable. Empty is valid (no filter). */
+/**
+ * The trimmed search text, or `undefined` when it is not acceptable. Empty is valid (no filter).
+ * A text carrying a tracking code is refused: it never goes to the backend (A-15).
+ */
 export function lerBusca(bruto: unknown): string | undefined {
   if (typeof bruto !== "string") return undefined;
   const busca = bruto.trim();
   if (Array.from(busca).length > MAX_BUSCA || CARACTERE_INVISIVEL.test(busca)) return undefined;
+  if (contemCodigoRastreio(busca)) return undefined;
   return busca;
 }

@@ -11,8 +11,19 @@ const mocks = vi.hoisted(() => ({
   sessaoOuTela: vi.fn(),
   fila: vi.fn(),
   categorias: vi.fn(),
+  redirect: vi.fn(),
 }));
 
+class Redirecionou extends Error {
+  constructor(destino: string) {
+    super(`redirect:${destino}`);
+  }
+}
+
+vi.mock("next/navigation", async (importarOriginal) => ({
+  ...(await importarOriginal<typeof import("next/navigation")>()),
+  redirect: mocks.redirect,
+}));
 vi.mock("@/features/shell/sessao-ou-tela", () => ({ sessaoOuTela: mocks.sessaoOuTela }));
 vi.mock("./actions", () => ({ buscarDemanda: vi.fn() }));
 
@@ -60,6 +71,9 @@ beforeEach(() => {
   mocks.sessaoOuTela.mockReset().mockResolvedValue(sessao());
   mocks.fila.mockReset().mockResolvedValue(ok(pagina([demanda(7)])));
   mocks.categorias.mockReset().mockResolvedValue(ok(CATEGORIAS));
+  mocks.redirect.mockReset().mockImplementation((destino: string) => {
+    throw new Redirecionou(destino);
+  });
 });
 
 describe("FilaDemandas: session", () => {
@@ -167,6 +181,19 @@ describe("FilaDemandas: success", () => {
     expect(screen.getByLabelText("Bairro")).toBeTruthy();
   });
 
+  it.each([
+    [true, "Buscar por código, protocolo ou endereço", "Código, protocolo ou endereço"],
+    [false, "Buscar por código, protocolo ou número da demanda", "Código, protocolo ou número"],
+  ])("labels the search from suportaBairro=%s", async (suportaBairro, rotulo, dica) => {
+    mocks.sessaoOuTela.mockResolvedValue(sessao(suportaBairro));
+
+    await renderizar();
+
+    const campo = screen.getByRole("searchbox") as HTMLInputElement;
+    expect(campo.getAttribute("aria-label")).toBe(rotulo);
+    expect(campo.placeholder).toBe(dica);
+  });
+
   it("keeps working without the category list: no categoria filter, the queue still loads", async () => {
     mocks.categorias.mockResolvedValue(falhou({ tipo: "servidor" }));
 
@@ -238,18 +265,34 @@ describe("FilaDemandas: expired session on a backend call", () => {
 });
 
 describe("FilaDemandas: a tracking code in the URL", () => {
-  it("ignores a q that normalizes to a code: not queried, not shown in the field", async () => {
-    await renderizar({ q: "RPR-7K2M-Q9XT" });
+  it.each([
+    [{ q: "RPR-7K2M-Q9XT" }, "/demandas"],
+    // A crafted literal=1 is no escape hatch (A-14).
+    [{ q: "STAMP123", literal: "1" }, "/demandas"],
+    [{ q: ["rua", "7K3M9QX2"] }, "/demandas"],
+    [{ bairro: "RPR.7K3M.9QX2", q: "rua" }, "/demandas?q=rua"],
+    [
+      { aba: "encerradas", categoria: "2", bairro: "Centro", q: "7K3M/9QX2", pagina: "2" },
+      "/demandas?aba=encerradas&categoria=2&bairro=Centro&pagina=2",
+    ],
+  ])("redirects %j to the clean address before any data call", async (params, destino) => {
+    await expect(renderizar(params)).rejects.toThrow(new Redirecionou(destino));
 
-    expect(mocks.fila).toHaveBeenCalledWith({ aba: "abertas", pagina: 1, tamanho: TAMANHO_PAGINA });
-    expect((screen.getByRole("searchbox") as HTMLInputElement).value).toBe("");
-    expect(document.body.innerHTML).not.toContain("7K2M");
+    expect(mocks.categorias).not.toHaveBeenCalled();
+    expect(mocks.fila).not.toHaveBeenCalled();
   });
 
-  it("keeps a code-shaped word the search action marked literal=1 as a text search", async () => {
-    await renderizar({ q: "STAMP123", literal: "1" });
+  it("also redirects when the repository does not back the bairro", async () => {
+    mocks.sessaoOuTela.mockResolvedValue(sessao(false));
 
-    expect(mocks.fila).toHaveBeenCalledWith({ aba: "abertas", q: "STAMP123", pagina: 1, tamanho: TAMANHO_PAGINA });
+    await expect(renderizar({ bairro: "7K3M9QX2" })).rejects.toThrow(new Redirecionou("/demandas"));
+  });
+
+  it("the redirect target renders without redirecting again", async () => {
+    await renderizar({ aba: "encerradas", categoria: "2", bairro: "Centro", pagina: "2" });
+
+    expect(mocks.redirect).not.toHaveBeenCalled();
+    expect(mocks.fila).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   criarClienteBackend,
   LIMITE_CORPO_BYTES,
+  LIMITE_CORPO_MAXIMO_BYTES,
   ROTA_NAO_REGISTRADA,
   TIMEOUT_LEITURA_MS,
   TIMEOUT_MUTACAO_MS,
@@ -434,6 +435,43 @@ describe("limite do corpo", () => {
     );
     const r = await cliente.requisitar({ metodo: "GET", caminho: "/a" });
     expect(r).toEqual({ ok: false, falha: { tipo: "respostaInvalida" } });
+  });
+
+  async function pedirComLimite(tamanho: number, limiteCorpoBytes: number): Promise<boolean> {
+    const corpo = `"${"a".repeat(tamanho - 2)}"`;
+    const { cliente } = montar(async () => new Response(corpo, { status: 200 }));
+    const r = await cliente.requisitar({
+      metodo: "GET",
+      caminho: "/a",
+      limiteCorpoBytes,
+      ler: lerTudo,
+    });
+    return r.ok;
+  }
+
+  it("honra um limite valido, maior ou menor que o padrao", async () => {
+    expect(await pedirComLimite(LIMITE_CORPO_BYTES + 1, 2 * LIMITE_CORPO_BYTES)).toBe(true);
+    expect(await pedirComLimite(11, 10)).toBe(false);
+    expect(await pedirComLimite(10, 10)).toBe(true);
+  });
+
+  it("honra exatamente o maximo de 16 MiB e corta acima dele", async () => {
+    expect(LIMITE_CORPO_MAXIMO_BYTES).toBe(16 * 1_048_576);
+    expect(await pedirComLimite(LIMITE_CORPO_MAXIMO_BYTES, LIMITE_CORPO_MAXIMO_BYTES)).toBe(true);
+    expect(await pedirComLimite(LIMITE_CORPO_MAXIMO_BYTES + 1, LIMITE_CORPO_MAXIMO_BYTES)).toBe(false);
+  });
+
+  it.each([
+    0,
+    -1,
+    1.5,
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    Number.MAX_SAFE_INTEGER + 1,
+    LIMITE_CORPO_MAXIMO_BYTES + 1,
+  ])("limite invalido (%s) usa o padrao de 1 MiB", async (limite) => {
+    expect(await pedirComLimite(LIMITE_CORPO_BYTES, limite)).toBe(true);
+    expect(await pedirComLimite(LIMITE_CORPO_BYTES + 1, limite)).toBe(false);
   });
 
   it("corta a leitura sem consumir o resto do fluxo", async () => {

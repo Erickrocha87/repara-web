@@ -5,7 +5,7 @@ import { falhou, ok, type PainelFailure, type Resultado } from "@/server/api/fal
 import type { SessaoPainel } from "@/server/session/dal";
 
 import { buscarDemanda } from "./actions";
-import { ESTADO_BUSCA_INICIAL, MSG_CODIGO_NAO_ENCONTRADO } from "./estado-busca";
+import { ESTADO_BUSCA_INICIAL, MSG_CODIGO_NAO_ENCONTRADO, MSG_CODIGO_NO_TEXTO } from "./estado-busca";
 
 class Redirecionou extends Error {
   constructor(readonly destino: string) {
@@ -60,18 +60,44 @@ describe("buscarDemanda", () => {
     expect(mocks.demandaPorCodigo).toHaveBeenCalledWith("7K2MQ9XT");
   });
 
-  it("falls back to a text search (literal=1) when the code-shaped text matches no demanda", async () => {
+  it("a code-shaped text with no demanda is an error: no redirect, no queue search (A-14)", async () => {
     mocks.demandaPorCodigo.mockResolvedValue(falhou({ tipo: "naoEncontrado" }));
+    const fila = vi.fn();
+    mocks.executarComSessao.mockImplementation(
+      (fn: (sessao: SessaoPainel) => Promise<Resultado<unknown>>) =>
+        fn({
+          repositorio: { demandaPorCodigo: mocks.demandaPorCodigo, fila },
+        } as unknown as SessaoPainel),
+    );
 
-    const destino = await destinoDe(
-      buscarDemanda(ESTADO_BUSCA_INICIAL, formulario({ q: "STAMP123", aba: "encerradas", pagina: "3" })),
+    // A redirect would reject this promise (the mock throws).
+    const estado = await buscarDemanda(
+      ESTADO_BUSCA_INICIAL,
+      formulario({ q: "STAMP123", aba: "encerradas", pagina: "3" }),
     );
 
     expect(mocks.demandaPorCodigo).toHaveBeenCalledWith("STAMP123");
-    expect(destino).toBe("/demandas?aba=encerradas&q=STAMP123&literal=1");
+    expect(estado).toEqual({ tipo: "erro", mensagem: MSG_CODIGO_NAO_ENCONTRADO, q: "STAMP123" });
+    expect(fila).not.toHaveBeenCalled();
   });
 
-  it("a code that DOES exist never reaches the URL, with or without the fallback", async () => {
+  it.each(["RPR7K2MQ9XT", "RPR–7K2M–Q9XT", "ver RPR-7K2M-Q9XT hoje", `${"a ".repeat(46)}RPR-7K2M-Q9XT`])(
+    "a text carrying a code (%j) stays in the action state: no redirect, no backend",
+    async (q) => {
+      const estado = await buscarDemanda(ESTADO_BUSCA_INICIAL, formulario({ q }));
+
+      expect(estado).toMatchObject({ tipo: "erro", mensagem: MSG_CODIGO_NO_TEXTO });
+      expect(mocks.executarComSessao).not.toHaveBeenCalled();
+    },
+  );
+
+  it("a part of a protocol is still a text search", async () => {
+    const destino = await destinoDe(buscarDemanda(ESTADO_BUSCA_INICIAL, formulario({ q: "2026/00" })));
+
+    expect(destino).toBe("/demandas?q=2026%2F00");
+  });
+
+  it("a code that DOES exist never reaches the URL", async () => {
     mocks.demandaPorCodigo.mockResolvedValue(ok({ id: 9 }));
 
     const destino = await destinoDe(buscarDemanda(ESTADO_BUSCA_INICIAL, formulario({ q: "7K2MQ9XT" })));
@@ -80,7 +106,7 @@ describe("buscarDemanda", () => {
     expect(destino).not.toContain("7K2M");
   });
 
-  it("answers 'Nenhuma demanda para este código.' on an invalid lookup request, keeping the text", async () => {
+  it("answers the 'no demanda for this code' message on an invalid lookup request, keeping the text", async () => {
     mocks.demandaPorCodigo.mockResolvedValue(falhou({ tipo: "requisicaoInvalida", campos: [] }));
 
     const estado = await buscarDemanda(ESTADO_BUSCA_INICIAL, formulario({ q: "7K2MQ9XT" }));
@@ -128,6 +154,62 @@ describe("buscarDemanda", () => {
 
     expect(destino).toBe("/demandas?aba=encerradas");
   });
+
+  function comSuporteABairro(suportaBairro: boolean) {
+    mocks.executarComSessao.mockImplementation(
+      (fn: (sessao: SessaoPainel) => Promise<Resultado<unknown>>) =>
+        fn({ repositorio: { suportaBairro } } as unknown as SessaoPainel),
+    );
+  }
+
+  it.each([
+    [true, "/demandas?bairro=Centro&q=rua"],
+    [false, "/demandas?q=rua"],
+  ])("keeps the bairro only if the repository backs it (%s)", async (suporta, esperado) => {
+    comSuporteABairro(suporta);
+
+    const destino = await destinoDe(
+      buscarDemanda(ESTADO_BUSCA_INICIAL, formulario({ q: "rua", bairro: "Centro" })),
+    );
+
+    expect(destino).toBe(esperado);
+  });
+
+  it.each(["7K3M9QX2", "RPR: 7K3M-9QX2", `${"a ".repeat(46)}RPR-7K3M-9QX2`])(
+    "never puts a bairro carrying a code (%j) in the URL",
+    async (bairro) => {
+      comSuporteABairro(true);
+
+      const destino = await destinoDe(
+        buscarDemanda(ESTADO_BUSCA_INICIAL, formulario({ q: "rua", bairro })),
+      );
+
+      expect(destino).toBe("/demandas?q=rua");
+    },
+  );
+
+  it.each([
+    [{ tipo: "naoAutenticado" } as const, "/entrar?expirou=1"],
+    [{ tipo: "servidor" } as const, "/demandas?q=rua"],
+  ])("with a bairro and a failed session check (%j) goes to %s", async (falha, esperado) => {
+    mocks.executarComSessao.mockResolvedValue(falhou(falha));
+
+    const destino = await destinoDe(
+      buscarDemanda(ESTADO_BUSCA_INICIAL, formulario({ q: "rua", bairro: "Centro" })),
+    );
+
+    expect(destino).toBe(esperado);
+  });
+
+  it.each(["7K3M.9QX2", "RPR.7K3M.9QX2", "RPR-7K3M-9QX23", "codigo 7K3M9QX2"])(
+    "refuses the A-15 form %j without redirect or backend",
+    async (q) => {
+      const estado = await buscarDemanda(ESTADO_BUSCA_INICIAL, formulario({ q }));
+
+      expect(estado).toMatchObject({ tipo: "erro", mensagem: MSG_CODIGO_NO_TEXTO });
+      expect(mocks.executarComSessao).not.toHaveBeenCalled();
+    },
+  );
 
   it("ignores invalid hidden fields instead of reflecting them", async () => {
     const destino = await destinoDe(

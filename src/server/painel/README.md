@@ -53,6 +53,16 @@ From the T9 security review (M1/M2). They bind the real `foto(imagemId)` and are
 
 `/sessao/expirada` (same review): it does not clear the cookie when the browser marks the request `Sec-Fetch-Site: cross-site` or `same-site`; it answers 303 to `/demandas`.
 
+## HTTP read adapter (WD1)
+
+`leitura-http.ts` (`criarLeituraHttp(cliente, token)`) implements the reads of `PainelRepositorio`: `suportaBairro` (`false`), `contadores`, `categorias`, `fila`, `demandaPorCodigo`, `demanda`, `ocorrencias`. It is NOT plugged into `criarPainel` (WD7); photo, review and mutations are other tasks (WD2 to WD6). The facts are in `docs/API_CONTRACT.md`, which overrides requirements 10 to 15 above where they differ; everything is `RT`.
+
+- Responses are validated by hand: a missing or malformed field invalidates the whole answer; unknown fields (`atualizadoEm`, `statusAnterior`, `motivo`, `unioes`, ...) are not passed on; an unknown `origem` or transition value is left out. `versao` and image ids become strings (a mutation must send `versao` back as a JSON integer).
+- An unknown demanda status (queue item, detail or history entry) invalidates the whole response. This is deliberate: the status decides the tab, the "closed" rule and the offered actions, so the panel shows an error rather than guess or silently hide a demanda.
+- Refused without a request: invalid ids, `tamanho` outside 1..100, a queue offset above 10 000, a blank or over-64 code. `q` is cleaned with the backend rules (`src/lib/format/busca.ts`) and `bairro` is never sent.
+- Requirement 9: the backend allows `tamanho` 100, so the occurrences are one request. That route alone has a 2 MiB body cap.
+- A closed demanda lists reopening transitions: decide "closed" by status or `encerradoEm`, never by an empty list.
+
 ## Configuration errors (AC-1)
 
 `obterPainel()` rejects with `ConfigInvalidaError` (invalid environment, demo in production) or `AdaptadorIndisponivelError` (`api` mode before T15). The error page (T5/T7) calls `descreverErroDeConfiguracao(erro)` from `erro-configuracao.ts`, which returns a pt-BR title, message and variable names (never values), or `undefined` for any other error (rethrow it).
