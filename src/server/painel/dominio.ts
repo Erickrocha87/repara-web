@@ -227,7 +227,8 @@ export type DecisaoRevisao =
 export type Contadores = { demandasNaoEncerradas: number; revisoes: number };
 
 export type FotoBytes = {
-  bytes: Uint8Array;
+  /** Backed by a plain `ArrayBuffer`, so the proxy can send them as they are, without a copy. */
+  bytes: Uint8Array<ArrayBuffer>;
   /** Allow-list: `image/jpeg` or `image/png`. */
   contentType: "image/jpeg" | "image/png";
 };

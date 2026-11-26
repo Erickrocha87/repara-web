@@ -25,7 +25,7 @@ Every panel page, Server Action and Route Handler must call the session DAL itse
 
 ## Photo proxy (T9)
 
-`src/app/api/fotos/[id]/route.ts` (GET only) delegates to `servirFoto` in `fotos.ts`. The DAL (`executarComSessao`) runs first, then the id must match `ID_FOTO`, then `repositorio.foto(id)` is called with a 10 s limit; the answer is checked again (type allow-list, signature, size cap) because the repository is not trusted. Replies carry no body on failure (401, 403, 404, 429, 502). An HTTP adapter (T15) must build the backend path only by appending the validated id to its own fixed route and must enforce its own timeout (the port has no `AbortSignal`). The one Route Handler that does not call the DAL is `src/app/sessao/expirada/route.ts` (clears the caller's own cookie, no data); see its comment.
+`src/app/api/fotos/[id]/route.ts` (GET only) delegates to `servirFoto` in `fotos.ts`. The DAL (`executarComSessao`) runs first, then the id must match `ID_FOTO`, then `repositorio.foto(id)` is called with a 40 s backstop; the answer is checked again (type allow-list, signature, size cap, all in `regras-foto.ts`) because the repository is not trusted. Replies carry no body on failure (401, 403, 404, 429, 502, 503; `Retry-After` on 429 and 503 when known). The HTTP adapter (below) builds the backend path only by appending the validated id to its own fixed route and enforces its own timeout (the port has no `AbortSignal`). The one Route Handler that does not call the DAL is `src/app/sessao/expirada/route.ts` (clears the caller's own cookie, no data); see its comment.
 
 ## Requirements for the HTTP adapter (T15)
 
@@ -62,6 +62,17 @@ From the T9 security review (M1/M2). They bind the real `foto(imagemId)` and are
 - Refused without a request: invalid ids, `tamanho` outside 1..100, a queue offset above 10 000, a blank or over-64 code. `q` is cleaned with the backend rules (`src/lib/format/busca.ts`) and `bairro` is never sent.
 - Requirement 9: the backend allows `tamanho` 100, so the occurrences are one request. That route alone has a 2 MiB body cap.
 - A closed demanda lists reopening transitions: decide "closed" by status or `encerradoEm`, never by an empty list.
+
+## HTTP photo adapter (WD2)
+
+`foto-http.ts` (`criarFotoHttp({ baseUrl, fetch }, token)`) implements `foto` and meets requirements 1 to 8 (tests in `foto-http.test.ts`). It is NOT plugged into `criarPainel` (WD7); `RT`.
+
+- Own `fetch` (the shared client reads only JSON up to 1 MiB). Only the backend id `[1-9][0-9]{0,18}` produces a request; the proxy's `ID_FOTO` stays wider for the demo ids.
+- One 35 s timeout covers headers and body (backend: 2 s slot wait plus 30 s storage default). The 16 MiB cap is applied while streaming, and the photo is fully buffered before the panel answers.
+- `503` keeps `Retry-After` as `servicoIndisponivel.segundos`; the route passes it on. No retry on the server.
+- Grid (`features/demanda/carregamento-foto.ts`): at most 4 thumbnails load at once per tab, only near the viewport (`IntersectionObserver`, no native `loading="lazy"`); one still queued leaves the queue when it leaves the viewport, while one already loading keeps its slot and its `<img>` until `load`, `error` or the 60 s watchdog (removing an `<img>` does not reliably abort the request). On unmount or `<Activity>` hide the slot and `<img>` are dropped at once (a hidden tree has no watchdog, so a kept slot could stall the queue); those requests may still finish, outside the limit. A failure is retried after about 5, 15 and 45 s (an `<img>` cannot read the status or `Retry-After`, so 404 is retried too), then "Foto indisponível" with a manual retry (also in the enlarged picture). A request with no `load` or `error` after 60 s counts as a failure.
+- Every photo request also runs the DAL, hence one `GET /gestor/me` (120/min per session), a lower limit than the 300/min of the photos. Retries do not absorb that limit (each one is another `GET /gestor/me`). Interim mitigation (decision A-16 of the backend routes spec): after a burst of 8, a tab starts one thumbnail every 800 ms (at most 83 in any 60 s, retries and manual retries of thumbnails included), and 5 failures in a row pause the queue for 15 s.
+- Residual risk until the owner approves the A-16 change to the photo route (a session-flow change): the pace is per tab, so two or more tabs of one session can pass 120/min; enlarged pictures (and their retries) are not paced; pages and actions spend the same quota. Past the limit, photos and the session check of other requests fail until the window passes.
 
 ## Configuration errors (AC-1)
 

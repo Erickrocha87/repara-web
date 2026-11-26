@@ -18,7 +18,8 @@ export type PainelFailure =
   | { tipo: "conflito" }
   | { tipo: "requisicaoInvalida"; campos: readonly string[] }
   | { tipo: "limiteExcedido"; segundos?: number }
-  | { tipo: "servicoIndisponivel" }
+  /** `segundos`: wait asked by `Retry-After`, kept only where an adapter reads it (photos). */
+  | { tipo: "servicoIndisponivel"; segundos?: number }
   | { tipo: "servidor" }
   | { tipo: "semConexao" }
   | { tipo: "tempoEsgotado" }

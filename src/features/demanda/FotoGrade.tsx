@@ -1,19 +1,132 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 
+import { Button } from "@/ui/Button";
 import { Dialog } from "@/ui/Dialog";
+
+import { filaDeMiniaturas, useCarregamentoDeFoto } from "./carregamento-foto";
 
 /**
  * Thumbnails of one occurrence (spec AC-18). The pictures come only from the photo proxy
  * (`/api/fotos/{id}`, same origin, session required); there is no remote URL and no
  * `next/image` (its optimizer would cache citizen photos on the server disk, spec "Fotos
  * de cidadãos"), so a plain `<img>` is used on purpose. Each opens enlarged in an
- * accessible dialog. A photo that fails to load shows "Foto indisponível" instead of a
- * broken image.
+ * accessible dialog. Thumbnails load a few at a time, at a limited pace, when near the
+ * viewport (one already loading is not dropped on scroll-away); one that fails is retried
+ * later and only then shows "Foto indisponível", which can be clicked to try again (see
+ * `carregamento-foto.ts`). No `loading="lazy"`: the
+ * queue already waits for the viewport, and a lazy image the browser puts off would keep
+ * its slot.
  */
 
 const rotaDaFoto = (id: string): string => `/api/fotos/${encodeURIComponent(id)}`;
+
+function Miniatura({
+  id,
+  numero,
+  data,
+  aoAmpliar,
+}: {
+  id: string;
+  /** Position in the occurrence, from 1. */
+  numero: number;
+  data: string;
+  aoAmpliar: () => void;
+}) {
+  const item = useRef<HTMLLIElement>(null);
+  const { src, indisponivel, aoCarregar, aoFalhar, tentarDeNovo } = useCarregamentoDeFoto(
+    rotaDaFoto(id),
+    { elemento: item, fila: filaDeMiniaturas },
+  );
+
+  return (
+    <li ref={item}>
+      {/* One button in every state: the dialog gives focus back to it on close, and a
+          replaced element would lose that focus. */}
+      <button
+        type="button"
+        // Starts with the visible text, so it can be asked for by what is on screen.
+        aria-label={
+          indisponivel
+            ? `Foto indisponível. Tentar de novo: foto ${numero} do relato de ${data}`
+            : `Ampliar foto ${numero} do relato de ${data}`
+        }
+        onClick={indisponivel ? tentarDeNovo : aoAmpliar}
+        className={
+          indisponivel
+            ? "flex h-24 w-24 cursor-pointer flex-col items-center justify-center gap-1 rounded-10 border border-line bg-canvas p-2 text-center text-[12.5px] text-ink-3"
+            : "flex h-24 w-24 cursor-pointer items-center justify-center overflow-hidden rounded-10 border border-line"
+        }
+      >
+        {indisponivel ? (
+          <>
+            <span>Foto indisponível</span>
+            <span className="font-bold underline">Tentar de novo</span>
+          </>
+        ) : src === undefined ? (
+          <span className="p-2 text-center text-[12.5px] text-ink-3">Carregando foto…</span>
+        ) : (
+          // eslint-disable-next-line @next/next/no-img-element -- spec "Fotos de cidadãos": same-origin proxy, next/image forbidden
+          <img
+            key={src}
+            src={src}
+            alt={`Foto ${numero} do relato de ${data}`}
+            decoding="async"
+            referrerPolicy="no-referrer"
+            onLoad={aoCarregar}
+            onError={aoFalhar}
+            className="h-24 w-24 object-cover"
+          />
+        )}
+      </button>
+      {/* Always mounted: only a change inside an existing live region is announced. */}
+      <span aria-live="polite" className="sr-only">
+        {indisponivel ? `Foto ${numero} do relato de ${data} indisponível.` : ""}
+      </span>
+    </li>
+  );
+}
+
+/** The enlarged picture. Asked for by the user, so it does not wait in the thumbnail queue. */
+function Ampliada({ id }: { id: string }) {
+  const area = useRef<HTMLDivElement>(null);
+  const { src, indisponivel, aoCarregar, aoFalhar, tentarDeNovo } = useCarregamentoDeFoto(
+    rotaDaFoto(id),
+  );
+
+  function pedirDeNovo() {
+    // The button goes away: focus stays in the dialog, so Esc and Tab keep working.
+    area.current?.closest("dialog")?.focus();
+    tentarDeNovo();
+  }
+
+  return (
+    // Stays mounted, so the change from loading to unavailable is announced.
+    <div ref={area} aria-live="polite">
+      {indisponivel ? (
+        <div className="flex flex-col items-start gap-3">
+          <p className="text-[14.5px] text-ink-2">Foto indisponível.</p>
+          <Button onClick={pedirDeNovo}>Tentar de novo</Button>
+        </div>
+      ) : src === undefined ? (
+        <p className="text-[14.5px] text-ink-2">Carregando foto…</p>
+      ) : (
+        // eslint-disable-next-line @next/next/no-img-element -- spec "Fotos de cidadãos": same-origin proxy, next/image forbidden
+        <img
+          key={src}
+          src={src}
+          // Decorative on purpose: the dialog title already names the photo.
+          alt=""
+          referrerPolicy="no-referrer"
+          onLoad={aoCarregar}
+          onError={aoFalhar}
+          className="mx-auto max-h-[70vh] w-auto max-w-full object-contain"
+        />
+      )}
+    </div>
+  );
+}
 
 export function FotoGrade({
   fotos,
@@ -24,70 +137,29 @@ export function FotoGrade({
   data: string;
 }) {
   const [aberta, setAberta] = useState<number | undefined>(undefined);
-  const [quebradas, setQuebradas] = useState<ReadonlySet<string>>(new Set());
-
-  const marcarQuebrada = (id: string) => setQuebradas((atual) => new Set(atual).add(id));
-  const alt = (indice: number) => `Foto ${indice + 1} do relato de ${data}`;
   const aberto = aberta === undefined ? undefined : fotos[aberta];
 
   return (
     <>
       <ul className="flex flex-wrap gap-2">
         {fotos.map((foto, indice) => (
-          <li key={foto.id}>
-            {/* The button stays mounted even when the picture breaks: the dialog gives focus
-                back to it on close, and a replaced element would lose that focus. */}
-            {quebradas.has(foto.id) ? (
-              <button
-                type="button"
-                aria-disabled="true"
-                aria-label={`Foto ${indice + 1} do relato de ${data} indisponível`}
-                className="flex h-24 w-24 cursor-not-allowed items-center justify-center rounded-10 border border-line bg-canvas p-2 text-center text-[12.5px] text-ink-3"
-              >
-                Foto indisponível
-              </button>
-            ) : (
-              <button
-                type="button"
-                aria-label={`Ampliar foto ${indice + 1} do relato de ${data}`}
-                onClick={() => setAberta(indice)}
-                className="cursor-pointer overflow-hidden rounded-10 border border-line"
-              >
-                {/* eslint-disable-next-line @next/next/no-img-element -- spec "Fotos de cidadãos": same-origin proxy, next/image forbidden */}
-                <img
-                  src={rotaDaFoto(foto.id)}
-                  alt={alt(indice)}
-                  loading="lazy"
-                  decoding="async"
-                  referrerPolicy="no-referrer"
-                  onError={() => marcarQuebrada(foto.id)}
-                  className="h-24 w-24 object-cover"
-                />
-              </button>
-            )}
-          </li>
+          <Miniatura
+            key={foto.id}
+            id={foto.id}
+            numero={indice + 1}
+            data={data}
+            aoAmpliar={() => setAberta(indice)}
+          />
         ))}
       </ul>
 
       <Dialog
         open={aberto !== undefined}
         onClose={() => setAberta(undefined)}
-        title={aberta === undefined ? "" : alt(aberta)}
+        title={aberta === undefined ? "" : `Foto ${aberta + 1} do relato de ${data}`}
         className="w-[min(900px,94vw)]"
       >
-        {aberto === undefined ? null : quebradas.has(aberto.id) ? (
-          <p className="text-[14.5px] text-ink-2">Foto indisponível.</p>
-        ) : (
-          // eslint-disable-next-line @next/next/no-img-element -- spec "Fotos de cidadãos": same-origin proxy, next/image forbidden
-          <img
-            src={rotaDaFoto(aberto.id)}
-            // Decorative on purpose: the dialog title already names the photo.
-            alt=""
-            referrerPolicy="no-referrer"
-            onError={() => marcarQuebrada(aberto.id)}
-            className="mx-auto max-h-[70vh] w-auto max-w-full object-contain"
-          />
-        )}
+        {aberto === undefined ? null : <Ampliada key={aberto.id} id={aberto.id} />}
       </Dialog>
     </>
   );

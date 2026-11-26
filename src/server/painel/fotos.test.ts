@@ -5,6 +5,7 @@ import { falhou, ok, type PainelFailure, type Resultado } from "@/server/api/fal
 import type { SessaoPainel } from "@/server/session/dal";
 
 import type { FotoBytes } from "./dominio";
+import { TIMEOUT_FOTO_MS } from "./foto-http";
 import { ID_FOTO, LIMITE_MS_FOTO, MAX_BYTES_FOTO, servirFoto } from "./fotos";
 
 const mocks = vi.hoisted(() => ({ executarComSessao: vi.fn(), foto: vi.fn() }));
@@ -197,7 +198,7 @@ describe("servirFoto: what the repository returns is not trusted", () => {
 describe("servirFoto: failures are app-owned and silent", () => {
   it.each<[PainelFailure, number]>([
     [{ tipo: "servidor" }, 502],
-    [{ tipo: "servicoIndisponivel" }, 502],
+    [{ tipo: "servicoIndisponivel" }, 503],
     [{ tipo: "semConexao" }, 502],
     [{ tipo: "tempoEsgotado" }, 502],
     [{ tipo: "respostaInvalida" }, 502],
@@ -220,6 +221,32 @@ describe("servirFoto: failures are app-owned and silent", () => {
 
     expect(resposta.status).toBe(429);
     expect(resposta.headers.get("retry-after")).toBe("8");
+  });
+
+  it("a busy backend becomes 503 and keeps Retry-After", async () => {
+    mocks.foto.mockResolvedValue(falhou({ tipo: "servicoIndisponivel", segundos: 5 }));
+
+    const resposta = await pedir("11-1");
+
+    expect(resposta.status).toBe(503);
+    expect(resposta.headers.get("retry-after")).toBe("5");
+    expect(resposta.headers.get("cache-control")).toBe("private, no-store");
+    expect(await resposta.text()).toBe("");
+  });
+
+  it("a 503 without a known wait has no Retry-After", async () => {
+    mocks.foto.mockResolvedValue(falhou({ tipo: "servicoIndisponivel" }));
+
+    const resposta = await pedir("11-1");
+
+    expect(resposta.status).toBe(503);
+    expect(resposta.headers.get("retry-after")).toBeNull();
+  });
+
+  it("waits longer than the HTTP adapter, whose timeout covers the slot wait and the storage", () => {
+    // Backend: up to 2 s for a slot plus the 30 s storage default.
+    expect(TIMEOUT_FOTO_MS).toBeGreaterThan(32_000);
+    expect(LIMITE_MS_FOTO).toBeGreaterThan(TIMEOUT_FOTO_MS);
   });
 
   it("an exception from the repository is a 502 that shows nothing", async () => {
@@ -249,5 +276,7 @@ describe("servirFoto: failures are app-owned and silent", () => {
 
     expect(resposta.headers.get("cache-control")).toBe("private, no-store");
     expect(resposta.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(resposta.headers.get("content-security-policy")).toBe("default-src 'none'; sandbox");
+    expect(resposta.headers.get("cross-origin-resource-policy")).toBe("same-origin");
   });
 });
