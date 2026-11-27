@@ -32,7 +32,10 @@ export function CicloDeVida({ status }: { status: StatusDemanda }) {
   );
 }
 
-/** Status history as the repository gave it (spec AC-19): status, date and time, "pelo sistema" or "por {nome}". */
+/**
+ * Status history as the repository gave it (spec AC-19): status, date and time, "pelo sistema"
+ * or "por {nome}", and the reason of a reopening (free text typed by a manager: text only).
+ */
 export function HistoricoSituacao({ historico }: { historico: DemandaDetalhe["historico"] }) {
   return (
     <Panel title="Histórico de situação" headingLevel={2}>
@@ -49,6 +52,11 @@ export function HistoricoSituacao({ historico }: { historico: DemandaDetalhe["hi
                   {quando ?? "Data indisponível"} ·{" "}
                   {evento.gestorNome ? `por ${evento.gestorNome}` : "pelo sistema"}
                 </span>
+                {evento.motivo ? (
+                  <span className="text-[13.5px] break-words text-ink-2">
+                    Motivo da reabertura: {evento.motivo}
+                  </span>
+                ) : null}
               </li>
             );
           })}

@@ -7,6 +7,17 @@
  * (AC-5, AC-6). User-facing text comes from `mensagemDaFalha`.
  */
 
+/** Why a mutation was refused with a conflict, when the backend says so. */
+export type CausaConflito =
+  /** `409 CONFLITO` naming `numeroProtocolo`: another demanda holds that protocol. */
+  | "protocoloEmUso"
+  /** `409 PROTOCOLO_DEFINIDO`: the demanda already has a different protocol. */
+  | "protocoloDefinido"
+  /** `409 DEMANDA_ENCERRADA`. */
+  | "demandaEncerrada"
+  /** `409 OCORRENCIA_UNICA`: split of the only occurrence. */
+  | "ocorrenciaUnica";
+
 export type PainelFailure =
   | { tipo: "naoAutenticado" }
   /** `401 TOKEN_GOOGLE_INVALIDO`: Google ID token or nonce rejected (any reason). */
@@ -15,8 +26,14 @@ export type PainelFailure =
   | { tipo: "gestorNaoAutorizado" }
   | { tipo: "acessoNegado" }
   | { tipo: "naoEncontrado" }
-  | { tipo: "conflito" }
-  | { tipo: "requisicaoInvalida"; campos: readonly string[] }
+  /** `causa` is absent for a plain conflict (stale data, already decided, ...). */
+  | { tipo: "conflito"; causa?: CausaConflito }
+  | {
+      tipo: "requisicaoInvalida";
+      campos: readonly string[];
+      /** `422 TRANSICAO_INVALIDA`: status change not allowed. */
+      causa?: "transicaoInvalida";
+    }
   | { tipo: "limiteExcedido"; segundos?: number }
   /** `segundos`: wait asked by `Retry-After`, kept only where an adapter reads it (photos). */
   | { tipo: "servicoIndisponivel"; segundos?: number }

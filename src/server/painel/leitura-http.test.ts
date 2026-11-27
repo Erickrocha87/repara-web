@@ -274,12 +274,12 @@ describe("fila", () => {
 
   it("cleans q with the backend rules and leaves a blank one out", async () => {
     const sujo = montar(json(PAGINA));
-    await sujo.leitura.fila({ ...FILTRO, q: ` a​b${"\u{1f600}".repeat(120)} ` });
+    await sujo.leitura.fila({ ...FILTRO, q: ` a\u200Bb${"\u{1f600}".repeat(120)} ` });
     const enviado = new URL(sujo.chamadas[0]?.url ?? "").searchParams.get("q");
     expect(enviado).toBe(`ab${"\u{1f600}".repeat(98)}`);
 
     const vazio = montar(json(PAGINA));
-    await vazio.leitura.fila({ ...FILTRO, q: " ​ " });
+    await vazio.leitura.fila({ ...FILTRO, q: " \u200B " });
     expect(vazio.chamadas[0]?.url).toBe(`${BASE}/gestor/demandas?aba=abertas&pagina=1&tamanho=50`);
   });
 
@@ -378,11 +378,43 @@ describe("demanda", () => {
         transicoesPermitidas: ["RESOLVIDA", "REJEITADA"],
         historico: [
           { status: "ABERTA", em: "2026-11-20T10:00:00Z" },
-          { status: "EM_ANDAMENTO", em: "2026-11-21T10:00:00Z", gestorNome: "Maria Silva" },
+          {
+            status: "EM_ANDAMENTO",
+            statusAnterior: "ABERTA",
+            em: "2026-11-21T10:00:00Z",
+            gestorNome: "Maria Silva",
+            motivo: "MOTIVO-SENTINELA",
+          },
         ],
       },
     });
-    expect(JSON.stringify(r)).not.toContain("MOTIVO-SENTINELA");
+    expect(JSON.stringify(r)).not.toContain("unioes");
+  });
+
+  it("accepts a history reason of 1000 UTF-16 units and never logs it", async () => {
+    const motivo = "m".repeat(1000);
+    const evento = { status: "ABERTA", statusAnterior: "RESOLVIDA", em: "2026-11-20T10:00:00Z", motivo };
+    const { leitura, eventos } = montar(json({ ...DETALHE, historico: [evento] }));
+
+    const r = await leitura.demanda(42);
+
+    expect(r.ok && r.valor.historico).toStrictEqual([evento]);
+    expect(JSON.stringify(eventos)).not.toContain(motivo);
+  });
+
+  it.each([
+    ["null statusAnterior", { statusAnterior: null }],
+    ["unknown statusAnterior", { statusAnterior: "NOVA" }],
+    ["statusAnterior not text", { statusAnterior: 1 }],
+    ["null motivo", { motivo: null }],
+    ["empty motivo", { motivo: "" }],
+    ["motivo not text", { motivo: 3 }],
+    ["motivo too long", { motivo: "m".repeat(1001) }],
+  ])("a history entry with %s is respostaInvalida", async (_caso, mudanca) => {
+    const evento = { status: "ABERTA", em: "2026-11-20T10:00:00Z", ...mudanca };
+    const { leitura } = montar(json({ ...DETALHE, historico: [evento] }));
+
+    expect(tipo(await leitura.demanda(42))).toBe("respostaInvalida");
   });
 
   it.each(["RESOLVIDA", "REJEITADA"])("carries the reopening transitions of a %s demanda", async (status) => {

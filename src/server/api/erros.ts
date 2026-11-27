@@ -98,7 +98,22 @@ export function mapearErro(
     case "RECURSO_NAO_ENCONTRADO":
       return { tipo: "naoEncontrado" };
     case "CONFLITO":
-      return { tipo: "conflito" };
+      // The only `CONFLITO` with fields in the contract is the duplicate protocol.
+      return campos.includes("numeroProtocolo")
+        ? { tipo: "conflito", causa: "protocoloEmUso" }
+        : { tipo: "conflito" };
+    case "PROTOCOLO_DEFINIDO":
+      return { tipo: "conflito", causa: "protocoloDefinido" };
+    case "DEMANDA_ENCERRADA":
+      return { tipo: "conflito", causa: "demandaEncerrada" };
+    case "OCORRENCIA_UNICA":
+      return { tipo: "conflito", causa: "ocorrenciaUnica" };
+    case "TRANSICAO_INVALIDA":
+      return {
+        tipo: "requisicaoInvalida",
+        campos: [],
+        causa: "transicaoInvalida",
+      };
     case "VALIDACAO_FALHOU":
     case "CORPO_ILEGIVEL":
     case "PARAMETRO_AUSENTE":

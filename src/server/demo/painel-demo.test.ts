@@ -2,13 +2,19 @@
 import { describe, expect, it } from "vitest";
 
 import type { Resultado } from "@/server/api/falhas";
-import { ID_TOKEN_DEMO, type FiltroFila } from "@/server/painel/dominio";
+import { ID_TOKEN_DEMO, type FiltroFila, type StatusDemanda } from "@/server/painel/dominio";
 import type { Painel, PainelRepositorio } from "@/server/painel/portas";
 
 import { CATEGORIAS_DEMO, FOTO_DEMO_PNG_BASE64 } from "./fixtures";
 import { criarPainelDemo } from "./painel-demo";
 
 const AGORA = new Date("2026-11-22T12:00:00Z");
+
+const TRANSICAO_RECUSADA = {
+  tipo: "requisicaoInvalida",
+  campos: [],
+  causa: "transicaoInvalida",
+} as const;
 
 function valor<T>(r: Resultado<T>): T {
   if (!r.ok) throw new Error(`falha inesperada: ${r.falha.tipo}`);
@@ -281,14 +287,16 @@ describe("demanda e ocorrencias", () => {
     const d = valor(await repo.demanda(1));
     expect(d.relatos).toBe(3);
     expect(d.totalOcorrencias).toBe(3);
-    expect(d.transicoesPermitidas).toEqual(["EM_ANDAMENTO", "REJEITADA"]);
+    expect(d.transicoesPermitidas).toEqual(["EM_ANDAMENTO", "RESOLVIDA", "REJEITADA"]);
     expect(d.historico[0]!.status).toBe("ABERTA");
     expect(d.raioAgrupamentoMetros).toBe(50);
   });
 
-  it("encerrada nao tem transicoes", async () => {
+  it("encerrada oferece so as transicoes de reabertura", async () => {
     const { repo } = await preparar();
-    expect(valor(await repo.demanda(5)).transicoesPermitidas).toEqual([]);
+    for (const id of [5, 6]) {
+      expect(valor(await repo.demanda(id)).transicoesPermitidas).toEqual(["ABERTA", "EM_ANDAMENTO"]);
+    }
   });
 
   it("id inexistente e naoEncontrado", async () => {
@@ -355,22 +363,302 @@ describe("alterarSituacao", () => {
     expect(novo.transicoesPermitidas).toEqual(["RESOLVIDA", "REJEITADA"]);
   });
 
-  it("estado terminal grava encerradoEm, vai para a aba encerradas e nao aceita mais", async () => {
+  it("estado terminal grava encerradoEm, vai para a aba encerradas e so aceita reabrir", async () => {
     const { repo } = await preparar();
     const d = valor(await repo.demanda(3));
     const fechada = valor(await repo.alterarSituacao({ demandaId: 3, status: "RESOLVIDA", versao: d.versao }));
     expect(fechada.encerradoEm).toBe(AGORA.toISOString());
-    expect(fechada.transicoesPermitidas).toEqual([]);
+    expect(fechada.transicoesPermitidas).toEqual(["ABERTA", "EM_ANDAMENTO"]);
     expect(await ids(repo, { aba: "encerradas", pagina: 1, tamanho: 50 })).toEqual([3, 5, 6]);
     const outra = await repo.alterarSituacao({ demandaId: 3, status: "REJEITADA", versao: fechada.versao });
-    expect(tipoDaFalha(outra)).toBe("requisicaoInvalida");
+    expect(!outra.ok && outra.falha).toStrictEqual(TRANSICAO_RECUSADA);
   });
 
-  it("transicao nao permitida e requisicao invalida", async () => {
+  const TODOS: readonly StatusDemanda[] = ["ABERTA", "EM_ANDAMENTO", "RESOLVIDA", "REJEITADA"];
+  // Contract table ("Status rules"). Seed demanda in each starting status.
+  const TABELA: ReadonlyArray<[StatusDemanda, number, readonly StatusDemanda[]]> = [
+    ["ABERTA", 1, ["EM_ANDAMENTO", "RESOLVIDA", "REJEITADA"]],
+    ["EM_ANDAMENTO", 3, ["RESOLVIDA", "REJEITADA"]],
+    ["RESOLVIDA", 5, ["ABERTA", "EM_ANDAMENTO"]],
+    ["REJEITADA", 6, ["ABERTA", "EM_ANDAMENTO"]],
+  ];
+
+  it.each(TABELA)("a partir de %s so aceita as transicoes do contrato", async (origem, id, permitidas) => {
+    for (const status of TODOS) {
+      const { repo } = await preparar();
+      const d = valor(await repo.demanda(id));
+      expect(d.status).toBe(origem);
+      expect(d.transicoesPermitidas).toEqual(permitidas);
+      const reabertura = origem === "RESOLVIDA" || origem === "REJEITADA";
+
+      const r = await repo.alterarSituacao({
+        demandaId: id,
+        status,
+        versao: d.versao,
+        ...(d.numeroProtocolo === undefined && status === "EM_ANDAMENTO"
+          ? { numeroProtocolo: "DEMO-TABELA" }
+          : {}),
+        ...(reabertura ? { motivo: "Motivo de demonstração" } : {}),
+      });
+
+      if (permitidas.includes(status)) {
+        expect(valor(r).status, status).toBe(status);
+      } else {
+        expect(!r.ok && r.falha, status).toStrictEqual(TRANSICAO_RECUSADA);
+        expect(valor(await repo.demanda(id))).toStrictEqual(d);
+      }
+    }
+  });
+
+  it("reabrir sem motivo e recusado no campo motivo e nada muda", async () => {
+    const { repo } = await preparar();
+    const antes = valor(await repo.demanda(5));
+    const r = await repo.alterarSituacao({ demandaId: 5, status: "ABERTA", versao: antes.versao });
+    expect(!r.ok && r.falha).toStrictEqual({ tipo: "requisicaoInvalida", campos: ["motivo"] });
+    expect(valor(await repo.demanda(5))).toStrictEqual(antes);
+  });
+
+  it("motivo fora de uma reabertura e recusado e nada muda", async () => {
+    const { repo } = await preparar();
+    const antes = valor(await repo.demanda(1));
+    const r = await repo.alterarSituacao({
+      demandaId: 1,
+      status: "REJEITADA",
+      versao: antes.versao,
+      motivo: "Motivo de demonstração",
+    });
+    expect(!r.ok && r.falha).toStrictEqual({ tipo: "requisicaoInvalida", campos: ["motivo"] });
+    expect(valor(await repo.demanda(1))).toStrictEqual(antes);
+  });
+
+  it.each([
+    ["vazio", ""],
+    ["so espacos", "   "],
+    ["com quebra de linha", "linha um\nlinha dois"],
+    ["com tabulacao", "um\tdois"],
+    ["com largura zero", "um\u200Bdois"],
+    ["com separador de linha", "um\u2028dois"],
+    ["com uso privado", "um\uE000dois"],
+    ["com surrogate solto", "um\uD800dois"],
+    ["com quatro marcas seguidas", "a\u0301\u0301\u0301\u0301\u0301"],
+    ["com 501 caracteres", "m".repeat(501)],
+  ])("motivo %s e invalido", async (_caso, motivo) => {
+    const { repo } = await preparar();
+    const d = valor(await repo.demanda(5));
+    const r = await repo.alterarSituacao({ demandaId: 5, status: "ABERTA", versao: d.versao, motivo });
+    expect(!r.ok && r.falha).toStrictEqual({ tipo: "requisicaoInvalida", campos: ["motivo"] });
+  });
+
+  it("motivo de 500 emojis e aceito, aparado", async () => {
+    const { repo } = await preparar();
+    const d = valor(await repo.demanda(5));
+    const motivo = "\u{1F600}".repeat(500);
+    const novo = valor(
+      await repo.alterarSituacao({ demandaId: 5, status: "ABERTA", versao: d.versao, motivo: `  ${motivo}\n` }),
+    );
+    expect(novo.historico.at(-1)!.motivo).toBe(motivo);
+  });
+
+  it("reabrir limpa encerradoEm, volta para as abertas e grava statusAnterior e motivo", async () => {
+    const { repo } = await preparar();
+    const d = valor(await repo.demanda(5));
+    expect(d.encerradoEm).toBeDefined();
+
+    const novo = valor(
+      await repo.alterarSituacao({
+        demandaId: 5,
+        status: "ABERTA",
+        versao: d.versao,
+        motivo: "  Motivo de demonstração ",
+      }),
+    );
+
+    expect(novo.encerradoEm).toBeUndefined();
+    expect(novo.numeroProtocolo).toBe("DEMO-0005");
+    expect(novo.versao).not.toBe(d.versao);
+    expect(novo.historico.at(-1)).toStrictEqual({
+      status: "ABERTA",
+      statusAnterior: "RESOLVIDA",
+      em: AGORA.toISOString(),
+      gestorNome: novo.historico.at(-1)!.gestorNome,
+      motivo: "Motivo de demonstração",
+    });
+    expect(await ids(repo, { aba: "encerradas", pagina: 1, tamanho: 50 })).toEqual([6]);
+    expect(await ids(repo, ABERTAS)).toContain(5);
+  });
+
+  it("mudanca sem reabertura grava statusAnterior e nenhum motivo", async () => {
     const { repo } = await preparar();
     const d = valor(await repo.demanda(1));
-    const r = await repo.alterarSituacao({ demandaId: 1, status: "RESOLVIDA", versao: d.versao });
-    expect(!r.ok && r.falha).toEqual({ tipo: "requisicaoInvalida", campos: ["status"] });
+    const novo = valor(await repo.alterarSituacao({ demandaId: 1, status: "RESOLVIDA", versao: d.versao }));
+    const evento = novo.historico.at(-1)!;
+    expect(evento.statusAnterior).toBe("ABERTA");
+    expect(evento).not.toHaveProperty("motivo");
+    expect(novo).not.toHaveProperty("numeroProtocolo");
+  });
+
+  it("reabrir para EM_ANDAMENTO sem protocolo definido exige o protocolo", async () => {
+    const { repo } = await preparar();
+    const d = valor(await repo.demanda(6));
+    const pedido = {
+      demandaId: 6,
+      status: "EM_ANDAMENTO" as const,
+      versao: d.versao,
+      motivo: "Motivo de demonstração",
+    };
+    const r = await repo.alterarSituacao(pedido);
+    expect(!r.ok && r.falha).toStrictEqual({ tipo: "requisicaoInvalida", campos: ["numeroProtocolo"] });
+    const novo = valor(await repo.alterarSituacao({ ...pedido, numeroProtocolo: "DEMO-0006" }));
+    expect(novo.numeroProtocolo).toBe("DEMO-0006");
+  });
+
+  it("com protocolo definido, EM_ANDAMENTO nao exige protocolo", async () => {
+    const { repo } = await preparar();
+    const d = valor(await repo.demanda(5));
+    const novo = valor(
+      await repo.alterarSituacao({
+        demandaId: 5,
+        status: "EM_ANDAMENTO",
+        versao: d.versao,
+        motivo: "Motivo de demonstração",
+      }),
+    );
+    expect(novo.numeroProtocolo).toBe("DEMO-0005");
+  });
+
+  it("o mesmo protocolo, em outra caixa e com outros espacos, e aceito e ignorado", async () => {
+    const { repo } = await preparar();
+    const d = valor(await repo.demanda(3));
+    const novo = valor(
+      await repo.alterarSituacao({
+        demandaId: 3,
+        status: "RESOLVIDA",
+        versao: d.versao,
+        numeroProtocolo: "\u00A0demo-0003 ",
+      }),
+    );
+    expect(novo.numeroProtocolo).toBe("DEMO-0003");
+  });
+
+  it("protocolo diferente do definido e protocoloDefinido e nada muda", async () => {
+    const { repo } = await preparar();
+    const antes = valor(await repo.demanda(3));
+    const r = await repo.alterarSituacao({
+      demandaId: 3,
+      status: "RESOLVIDA",
+      versao: antes.versao,
+      numeroProtocolo: "DEMO-OUTRO",
+    });
+    expect(!r.ok && r.falha).toStrictEqual({ tipo: "conflito", causa: "protocoloDefinido" });
+    expect(valor(await repo.demanda(3))).toStrictEqual(antes);
+  });
+
+  it.each(["DEMO-0003", "demo-0005"])(
+    "protocolo %s ja usado (aberta ou encerrada) e protocoloEmUso e nada muda",
+    async (numeroProtocolo) => {
+      const { repo } = await preparar();
+      const antes = valor(await repo.demanda(1));
+      const r = await repo.alterarSituacao({
+        demandaId: 1,
+        status: "REJEITADA",
+        versao: antes.versao,
+        numeroProtocolo,
+      });
+      expect(!r.ok && r.falha).toStrictEqual({ tipo: "conflito", causa: "protocoloEmUso" });
+      expect(valor(await repo.demanda(1))).toStrictEqual(antes);
+    },
+  );
+
+  it("o protocolo de uma demanda absorvida continua em uso", async () => {
+    const { repo } = await preparar();
+    const quatro = valor(await repo.demanda(4));
+    valor(
+      await repo.alterarSituacao({
+        demandaId: 4,
+        status: "EM_ANDAMENTO",
+        versao: quatro.versao,
+        numeroProtocolo: "DEMO-0004",
+      }),
+    );
+    valor(await repo.unir({ demandaId: 1, origemId: 4, versao: valor(await repo.demanda(1)).versao }));
+
+    const sete = valor(await repo.demanda(7));
+    const r = await repo.alterarSituacao({
+      demandaId: 7,
+      status: "EM_ANDAMENTO",
+      versao: sete.versao,
+      numeroProtocolo: "demo-0004",
+    });
+    expect(!r.ok && r.falha).toStrictEqual({ tipo: "conflito", causa: "protocoloEmUso" });
+  });
+
+  it("protocolo e opcional fora de EM_ANDAMENTO e, se enviado, fica gravado na forma canonica", async () => {
+    const { repo } = await preparar();
+    const d = valor(await repo.demanda(1));
+    const novo = valor(
+      await repo.alterarSituacao({
+        demandaId: 1,
+        status: "RESOLVIDA",
+        versao: d.versao,
+        numeroProtocolo: " ＤEMO\u00A0\u202F 0001 ",
+      }),
+    );
+    expect(novo.numeroProtocolo).toBe("DEMO 0001");
+  });
+
+  it.each([
+    ["vazio", ""],
+    ["com quebra de linha", "DEMO\n1"],
+    ["com largura zero", "DEMO\u200B1"],
+    ["com preenchimento invisivel", "DEMO\u28001"],
+    ["com seletor de variacao", "DEMO\uFE0F1"],
+    ["com 51 emojis", "\u{1F600}".repeat(51)],
+  ])("protocolo %s e invalido mesmo quando opcional", async (_caso, numeroProtocolo) => {
+    const { repo } = await preparar();
+    const d = valor(await repo.demanda(1));
+    const r = await repo.alterarSituacao({
+      demandaId: 1,
+      status: "REJEITADA",
+      versao: d.versao,
+      numeroProtocolo,
+    });
+    expect(!r.ok && r.falha).toStrictEqual({ tipo: "requisicaoInvalida", campos: ["numeroProtocolo"] });
+  });
+
+  it.each([
+    ["numeroProtocolo", { numeroProtocolo: `a${" ".repeat(100_000)}b` }],
+    ["motivo", { motivo: `a${" ".repeat(100_000)}` }],
+  ])("%s enorme e recusado antes de normalizar", async (campo, texto) => {
+    const { repo } = await preparar();
+    const d = valor(await repo.demanda(5));
+    const r = await repo.alterarSituacao({
+      demandaId: 5,
+      status: "ABERTA",
+      versao: d.versao,
+      motivo: "Motivo de demonstração",
+      ...texto,
+    });
+    expect(!r.ok && r.falha).toStrictEqual({ tipo: "requisicaoInvalida", campos: [campo] });
+  });
+
+  it("protocolo de 50 emojis conta 50 e e aceito", async () => {
+    const { repo } = await preparar();
+    const d = valor(await repo.demanda(1));
+    const numeroProtocolo = "\u{1F600}".repeat(50);
+    const novo = valor(
+      await repo.alterarSituacao({ demandaId: 1, status: "REJEITADA", versao: d.versao, numeroProtocolo }),
+    );
+    expect(novo.numeroProtocolo).toBe(numeroProtocolo);
+  });
+
+  it.each([
+    ["a mesma situacao", 1, "ABERTA"],
+    ["voltar de EM_ANDAMENTO para ABERTA", 3, "ABERTA"],
+  ] as const)("%s e transicaoInvalida", async (_caso, demandaId, status) => {
+    const { repo } = await preparar();
+    const d = valor(await repo.demanda(demandaId));
+    const r = await repo.alterarSituacao({ demandaId, status, versao: d.versao });
+    expect(!r.ok && r.falha).toStrictEqual(TRANSICAO_RECUSADA);
   });
 
   it("versao velha e conflito e nada muda", async () => {

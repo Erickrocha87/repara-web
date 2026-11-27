@@ -71,6 +71,72 @@ describe("mapearErro por internalCode", () => {
   });
 });
 
+describe("mapearErro com causa especifica", () => {
+  const tabela: ReadonlyArray<[string, number, PainelFailure]> = [
+    [
+      "PROTOCOLO_DEFINIDO",
+      409,
+      { tipo: "conflito", causa: "protocoloDefinido" },
+    ],
+    [
+      "DEMANDA_ENCERRADA",
+      409,
+      { tipo: "conflito", causa: "demandaEncerrada" },
+    ],
+    [
+      "OCORRENCIA_UNICA",
+      409,
+      { tipo: "conflito", causa: "ocorrenciaUnica" },
+    ],
+    [
+      "TRANSICAO_INVALIDA",
+      422,
+      { tipo: "requisicaoInvalida", campos: [], causa: "transicaoInvalida" },
+    ],
+  ];
+
+  it.each(tabela)("%s (%i) leva a causa", (internalCode, status, esperado) => {
+    expect(mapear(status, { statusCode: status, internalCode })).toStrictEqual(
+      esperado,
+    );
+  });
+
+  it("CONFLITO no campo numeroProtocolo vira protocoloEmUso, sem o texto do servidor", () => {
+    const falha = mapear(409, {
+      internalCode: "CONFLITO",
+      message: "texto do servidor",
+      response: [{ campo: "numeroProtocolo", mensagem: "texto do validador" }],
+    });
+    expect(falha).toStrictEqual({ tipo: "conflito", causa: "protocoloEmUso" });
+  });
+
+  it.each([
+    ["sem response", undefined],
+    ["com response vazio", []],
+    ["com outro campo", [{ campo: "versao" }]],
+  ])("CONFLITO %s continua um conflito simples", (_caso, response) => {
+    expect(
+      mapear(409, { internalCode: "CONFLITO", response }),
+    ).toStrictEqual({ tipo: "conflito" });
+  });
+
+  it("codigo desconhecido com numeroProtocolo nao ganha causa", () => {
+    expect(
+      mapear(409, {
+        internalCode: "CODIGO_NOVO",
+        response: [{ campo: "numeroProtocolo" }],
+      }),
+    ).toStrictEqual({ tipo: "conflito" });
+  });
+
+  it("422 com codigo desconhecido nao ganha causa", () => {
+    expect(mapear(422, { internalCode: "CODIGO_NOVO" })).toStrictEqual({
+      tipo: "requisicaoInvalida",
+      campos: [],
+    });
+  });
+});
+
 describe("mapearErro por status (sem envelope ou codigo desconhecido)", () => {
   const tabela: ReadonlyArray<[number, PainelFailure["tipo"]]> = [
     [400, "requisicaoInvalida"],

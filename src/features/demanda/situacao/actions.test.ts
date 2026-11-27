@@ -10,10 +10,17 @@ import {
   ESTADO_SITUACAO_INICIAL,
   MSG_CONFLITO,
   MSG_ENCERRADA,
+  MSG_MOTIVO_INVALIDO,
+  MSG_MOTIVO_OBRIGATORIO,
   MSG_NAO_ENCONTRADA,
+  MSG_PROTOCOLO_DEFINIDO,
+  MSG_PROTOCOLO_EM_USO,
+  MSG_PROTOCOLO_INVALIDO,
   MSG_PROTOCOLO_OBRIGATORIO,
   MSG_REVISE,
+  MSG_SEM_OPCOES,
   MSG_STATUS_INVALIDO,
+  MSG_TRANSICAO_INVALIDA,
 } from "./estado";
 
 class Redirecionou extends Error {
@@ -111,12 +118,60 @@ describe("alterarSituacao: success", () => {
     expect(estado).toMatchObject({ tipo: "sucesso", status: "RESOLVIDA", mensagem: "Situação alterada para Resolvida." });
   });
 
-  it("sends no protocol for a status that does not take one, even if the browser sent one", async () => {
+  it("sends an optional protocol with another status when the demanda has none", async () => {
     mocks.demanda.mockResolvedValue(ok({ ...ATUAL, transicoesPermitidas: ["RESOLVIDA"] }));
 
-    await enviar({ ...PEDIDO, status: "RESOLVIDA", numeroProtocolo: "FORJADO" });
+    await enviar({ ...PEDIDO, status: "RESOLVIDA", numeroProtocolo: " 2026/2 " });
+
+    expect(mocks.alterarSituacao).toHaveBeenCalledWith({
+      demandaId: 42,
+      status: "RESOLVIDA",
+      numeroProtocolo: "2026/2",
+      versao: "v1",
+    });
+  });
+
+  it("sends no protocol when the optional one is blank", async () => {
+    mocks.demanda.mockResolvedValue(ok({ ...ATUAL, transicoesPermitidas: ["RESOLVIDA"] }));
+
+    await enviar({ ...PEDIDO, status: "RESOLVIDA", numeroProtocolo: "  " });
 
     expect(mocks.alterarSituacao).toHaveBeenCalledWith({ demandaId: 42, status: "RESOLVIDA", versao: "v1" });
+  });
+
+  it.each(["EM_ANDAMENTO", "REJEITADA"])(
+    "never sends a protocol when the fresh demanda has one (%s), valid or not",
+    async (status) => {
+      mocks.demanda.mockResolvedValue(ok({ ...ATUAL, numeroProtocolo: "2026/9" }));
+
+      for (const numeroProtocolo of ["FORJADO", "a\nb", ""]) {
+        await enviar({ ...PEDIDO, status, numeroProtocolo });
+        expect(mocks.alterarSituacao).toHaveBeenLastCalledWith({ demandaId: 42, status, versao: "v1" });
+      }
+      expect(mocks.alterarSituacao).toHaveBeenCalledTimes(3);
+    },
+  );
+
+  it("drops a reason on a transition that is not a reopening, even an invalid one", async () => {
+    for (const motivo of ["Motivo forjado", "a\nb", "x".repeat(501)]) {
+      const estado = await enviar({ ...PEDIDO, motivo });
+
+      expect(estado).toMatchObject({ tipo: "sucesso" });
+      expect(mocks.alterarSituacao).toHaveBeenLastCalledWith({
+        demandaId: 42,
+        status: "EM_ANDAMENTO",
+        numeroProtocolo: "2026/1",
+        versao: "v1",
+      });
+    }
+  });
+
+  it("never echoes the protocol or the reason in the returned state", async () => {
+    mocks.alterarSituacao.mockResolvedValue(falhou({ tipo: "servidor" }));
+
+    const estado = await enviar({ ...PEDIDO, numeroProtocolo: "SEGREDO-P", motivo: "SEGREDO-M" });
+
+    expect(JSON.stringify(estado)).not.toContain("SEGREDO");
   });
 
   it("ignores forged extra fields (author, account, dates)", async () => {
@@ -178,14 +233,25 @@ describe("alterarSituacao: input and transitions", () => {
       mensagem: MSG_REVISE,
       campos: { numeroProtocolo: MSG_PROTOCOLO_OBRIGATORIO },
     });
-    expect(mocks.demanda).not.toHaveBeenCalled();
+    // The requirement comes from the fresh read; nothing is changed or refreshed.
+    expect(mocks.demanda).toHaveBeenCalledWith(42);
     expect(mocks.alterarSituacao).not.toHaveBeenCalled();
+    expect(mocks.revalidatePath).not.toHaveBeenCalled();
   });
 
   it("a protocol above 50 characters is a field error", async () => {
     const estado = await enviar({ ...PEDIDO, numeroProtocolo: "x".repeat(51) });
 
-    expect(estado).toMatchObject({ causa: "campo", campos: { numeroProtocolo: MSG_PROTOCOLO_OBRIGATORIO } });
+    expect(estado).toMatchObject({ causa: "campo", campos: { numeroProtocolo: MSG_PROTOCOLO_INVALIDO } });
+    expect(mocks.alterarSituacao).not.toHaveBeenCalled();
+  });
+
+  it("an invalid optional protocol is a field error, not silently dropped", async () => {
+    mocks.demanda.mockResolvedValue(ok({ ...ATUAL, transicoesPermitidas: ["RESOLVIDA"] }));
+
+    const estado = await enviar({ ...PEDIDO, status: "RESOLVIDA", numeroProtocolo: "a\u200Bb" });
+
+    expect(estado).toMatchObject({ causa: "campo", campos: { numeroProtocolo: MSG_PROTOCOLO_INVALIDO } });
     expect(mocks.alterarSituacao).not.toHaveBeenCalled();
   });
 
@@ -215,15 +281,14 @@ describe("alterarSituacao: input and transitions", () => {
     expect(mocks.revalidatePath).toHaveBeenCalledWith("/demandas/42");
   });
 
-  it("a closed demanda that lists reopening transitions is still refused (reopening is not offered yet)", async () => {
-    mocks.demanda.mockResolvedValue(
-      ok({ ...ATUAL, status: "RESOLVIDA", transicoesPermitidas: ["ABERTA", "EM_ANDAMENTO"] }),
-    );
+  it("an open demanda with no transitions says there is none and refreshes the page", async () => {
+    mocks.demanda.mockResolvedValue(ok({ ...ATUAL, transicoesPermitidas: [] }));
 
     const estado = await enviar();
 
-    expect(estado).toEqual({ tipo: "erro", causa: "geral", mensagem: MSG_ENCERRADA, campos: {} });
+    expect(estado).toEqual({ tipo: "erro", causa: "geral", mensagem: MSG_SEM_OPCOES, campos: {} });
     expect(mocks.alterarSituacao).not.toHaveBeenCalled();
+    expect(mocks.revalidatePath).toHaveBeenCalledWith("/demandas/42");
   });
 
   it.each(["", "0", "-3", "1.5", "abc"])("a forged id (%j) is a generic error and calls nothing", async (id) => {
@@ -271,6 +336,179 @@ describe("alterarSituacao: conflict", () => {
 
     expect(estado).toMatchObject({ tipo: "erro", causa: "conflito", mensagem: "Esta demanda mudou enquanto você editava." });
     expect(mocks.revalidatePath).toHaveBeenCalledWith("/demandas/42");
+  });
+});
+
+describe("alterarSituacao: reopening", () => {
+  const ENCERRADA: DemandaDetalhe = {
+    ...ATUAL,
+    status: "RESOLVIDA",
+    encerradoEm: "2026-11-20T15:00:00Z",
+    numeroProtocolo: "2026/9",
+    transicoesPermitidas: ["ABERTA", "EM_ANDAMENTO"],
+  };
+
+  beforeEach(() => {
+    mocks.demanda.mockResolvedValue(ok(ENCERRADA));
+    mocks.alterarSituacao.mockResolvedValue(ok({ ...ATUAL, versao: "v2" }));
+  });
+
+  const reabrir = (extra: Record<string, string> = {}) =>
+    enviar({ demandaId: "42", versao: "v1", status: "ABERTA", ...extra });
+
+  it.each(["ABERTA", "EM_ANDAMENTO"])("reopens to %s with the normalized reason", async (status) => {
+    await reabrir({ status, motivo: "  O buraco abriu de novo c\u0327  " });
+
+    expect(mocks.alterarSituacao).toHaveBeenCalledWith({
+      demandaId: 42,
+      status,
+      versao: "v1",
+      motivo: "O buraco abriu de novo ç",
+    });
+    expect(mocks.revalidatePath).toHaveBeenCalledWith("/demandas/42");
+  });
+
+  it("decides by the fresh status: `encerradoEm` on an open status is not a reopening", async () => {
+    mocks.demanda.mockResolvedValue(ok({ ...ENCERRADA, status: "ABERTA", transicoesPermitidas: ["EM_ANDAMENTO"] }));
+
+    const estado = await reabrir({ status: "EM_ANDAMENTO", motivo: "Voltou" });
+
+    expect(estado).toMatchObject({ tipo: "sucesso" });
+    expect(mocks.alterarSituacao).toHaveBeenCalledWith({ demandaId: 42, status: "EM_ANDAMENTO", versao: "v1" });
+  });
+
+  it("decides by the fresh status: a closed status without `encerradoEm` needs the reason", async () => {
+    mocks.demanda.mockResolvedValue(ok({ ...ENCERRADA, encerradoEm: undefined }));
+
+    const estado = await reabrir();
+
+    expect(estado).toMatchObject({ campos: { motivo: MSG_MOTIVO_OBRIGATORIO } });
+    expect(mocks.alterarSituacao).not.toHaveBeenCalled();
+  });
+
+  it("refuses an oversized protocol or reason without calling the change", async () => {
+    mocks.demanda.mockResolvedValue(ok({ ...ENCERRADA, numeroProtocolo: undefined }));
+    const enorme = `a${" ".repeat(100_000)}b`;
+
+    const estado = await reabrir({ numeroProtocolo: enorme, motivo: enorme });
+
+    expect(estado).toMatchObject({
+      campos: { numeroProtocolo: MSG_PROTOCOLO_INVALIDO, motivo: MSG_MOTIVO_INVALIDO },
+    });
+    expect(mocks.alterarSituacao).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, "", "   "])("a missing reason (%j) is a field error and nothing is changed", async (motivo) => {
+    const estado = await reabrir(motivo === undefined ? {} : { motivo });
+
+    expect(estado).toEqual({
+      tipo: "erro",
+      causa: "campo",
+      mensagem: MSG_REVISE,
+      campos: { motivo: MSG_MOTIVO_OBRIGATORIO },
+    });
+    expect(mocks.alterarSituacao).not.toHaveBeenCalled();
+    expect(mocks.revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it.each(["a\nb", "a\u200Bb", "a\u2028b", "x".repeat(501)])(
+    "an invalid reason is a field error and nothing is changed",
+    async (motivo) => {
+      const estado = await reabrir({ motivo });
+
+      expect(estado).toMatchObject({ causa: "campo", campos: { motivo: MSG_MOTIVO_INVALIDO } });
+      expect(mocks.alterarSituacao).not.toHaveBeenCalled();
+    },
+  );
+
+  it("reopening to EM_ANDAMENTO without any protocol requires both fields", async () => {
+    mocks.demanda.mockResolvedValue(ok({ ...ENCERRADA, numeroProtocolo: undefined }));
+
+    const estado = await reabrir({ status: "EM_ANDAMENTO" });
+
+    expect(estado).toMatchObject({
+      campos: { numeroProtocolo: MSG_PROTOCOLO_OBRIGATORIO, motivo: MSG_MOTIVO_OBRIGATORIO },
+    });
+    expect(mocks.alterarSituacao).not.toHaveBeenCalled();
+  });
+
+  it("reopening to EM_ANDAMENTO without a protocol sends both when given", async () => {
+    mocks.demanda.mockResolvedValue(ok({ ...ENCERRADA, numeroProtocolo: undefined }));
+
+    await reabrir({ status: "EM_ANDAMENTO", numeroProtocolo: "2026/3", motivo: "Voltou" });
+
+    expect(mocks.alterarSituacao).toHaveBeenCalledWith({
+      demandaId: 42,
+      status: "EM_ANDAMENTO",
+      versao: "v1",
+      numeroProtocolo: "2026/3",
+      motivo: "Voltou",
+    });
+  });
+
+  it("a status outside the fresh reopening targets is refused", async () => {
+    const estado = await reabrir({ status: "REJEITADA", motivo: "Voltou" });
+
+    expect(estado).toMatchObject({ causa: "campo", campos: { status: MSG_STATUS_INVALIDO } });
+    expect(mocks.alterarSituacao).not.toHaveBeenCalled();
+  });
+
+  it("a reason refused by the backend shows on the field", async () => {
+    mocks.alterarSituacao.mockResolvedValue(falhou({ tipo: "requisicaoInvalida", campos: ["motivo"] }));
+
+    const estado = await reabrir({ motivo: "Voltou" });
+
+    expect(estado).toEqual({
+      tipo: "erro",
+      causa: "campo",
+      mensagem: MSG_REVISE,
+      campos: { motivo: MSG_MOTIVO_INVALIDO },
+    });
+    expect(mocks.revalidatePath).not.toHaveBeenCalled();
+  });
+});
+
+describe("alterarSituacao: refusals with a cause", () => {
+  it("a protocol already in use is a field error, without refreshing the page", async () => {
+    mocks.alterarSituacao.mockResolvedValue(falhou({ tipo: "conflito", causa: "protocoloEmUso" }));
+
+    const estado = await enviar();
+
+    expect(estado).toEqual({
+      tipo: "erro",
+      causa: "campo",
+      mensagem: MSG_REVISE,
+      campos: { numeroProtocolo: MSG_PROTOCOLO_EM_USO },
+    });
+    expect(MSG_PROTOCOLO_EM_USO).toBe("Este protocolo já está em uso em outra demanda.");
+    expect(mocks.revalidatePath).not.toHaveBeenCalled();
+  });
+
+  const antigos: ReadonlyArray<[string, PainelFailure, string]> = [
+    ["protocoloDefinido", { tipo: "conflito", causa: "protocoloDefinido" }, "Esta demanda já tem um protocolo oficial."],
+    [
+      "transicaoInvalida",
+      { tipo: "requisicaoInvalida", campos: [], causa: "transicaoInvalida" },
+      "Esta mudança de situação não é mais permitida.",
+    ],
+    ["demandaEncerrada", { tipo: "conflito", causa: "demandaEncerrada" }, MSG_CONFLITO],
+    ["ocorrenciaUnica", { tipo: "conflito", causa: "ocorrenciaUnica" }, MSG_CONFLITO],
+  ];
+
+  it.each(antigos)("%s is a summary and refreshes the page", async (_nome, falha, mensagem) => {
+    mocks.alterarSituacao.mockResolvedValue(falhou(falha));
+
+    const estado = await enviar();
+
+    expect(estado).toEqual({ tipo: "erro", causa: "conflito", mensagem, campos: {} });
+    expect(mocks.revalidatePath).toHaveBeenCalledWith("/demandas/42");
+    expect(mocks.revalidatePath).toHaveBeenCalledWith("/demandas");
+    expect(mocks.revalidatePath).toHaveBeenCalledWith("/", "layout");
+  });
+
+  it("the exported texts are the ones of the acceptance criteria", () => {
+    expect(MSG_PROTOCOLO_DEFINIDO).toBe("Esta demanda já tem um protocolo oficial.");
+    expect(MSG_TRANSICAO_INVALIDA).toBe("Esta mudança de situação não é mais permitida.");
   });
 });
 
@@ -330,9 +568,21 @@ describe("alterarSituacao: failures become app-owned text", () => {
       tipo: "erro",
       causa: "campo",
       mensagem: MSG_REVISE,
-      campos: { numeroProtocolo: MSG_PROTOCOLO_OBRIGATORIO },
+      campos: { numeroProtocolo: MSG_PROTOCOLO_INVALIDO },
     });
     expect(JSON.stringify(estado)).not.toContain("campoSecreto");
+    expect(mocks.revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it("a backend field error on an empty optional protocol says it is required", async () => {
+    mocks.demanda.mockResolvedValue(ok({ ...ATUAL, transicoesPermitidas: ["RESOLVIDA"] }));
+    mocks.alterarSituacao.mockResolvedValue(
+      falhou({ tipo: "requisicaoInvalida", campos: ["numeroProtocolo"] }),
+    );
+
+    const estado = await enviar({ ...PEDIDO, status: "RESOLVIDA", numeroProtocolo: "" });
+
+    expect(estado).toMatchObject({ campos: { numeroProtocolo: MSG_PROTOCOLO_OBRIGATORIO } });
   });
 
   it("a backend validation error on a field the form does not own is the generic text", async () => {

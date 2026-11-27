@@ -59,22 +59,67 @@ const DURACAO_NONCE_MS = 10 * 60 * 1000;
 const MS_DIA = 24 * 60 * 60 * 1000;
 const MS_HORA = 60 * 60 * 1000;
 const MAX_PROTOCOLO = 50;
+const MAX_MOTIVO = 500;
+/** Bounds of the raw text (UTF-16 units), applied before any trim or normalization. */
+const MAX_BRUTO_PROTOCOLO = 300;
+const MAX_BRUTO_MOTIVO = 4000;
 const MAX_VINCULOS_PENDENTES = 100;
 const MAX_TAMANHO_PAGINA = 100;
 
-// DEMO ASSUMPTION, not a backend fact: the real status transitions (and who may
-// perform them) are UNKNOWN until the backend publishes its contract (B1 to B14).
+// Source: backend contract, "change the status" (`docs/API_CONTRACT.md`, "Status rules").
+// Leaving a closed status is a reopening.
 const TRANSICOES: Readonly<Record<StatusDemanda, readonly StatusDemanda[]>> = {
-  ABERTA: ["EM_ANDAMENTO", "REJEITADA"],
+  ABERTA: ["EM_ANDAMENTO", "RESOLVIDA", "REJEITADA"],
   EM_ANDAMENTO: ["RESOLVIDA", "REJEITADA"],
-  RESOLVIDA: [],
-  REJEITADA: [],
+  RESOLVIDA: ["ABERTA", "EM_ANDAMENTO"],
+  REJEITADA: ["ABERTA", "EM_ANDAMENTO"],
 };
+
+// Characters refused in a reopening reason and in a protocol (same source).
+const CARACTERE_RECUSADO = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Co}\p{Cn}\p{Cs}]/u;
+const MARCAS_EM_EXCESSO = /\p{M}{4,}/u;
+/** Invisible or blank fillers refused in a protocol only ("Canonical protocol form"). */
+const PREENCHIMENTO_INVISIVEL =
+  /\u034F|[\u115F\u1160\u17B4\u17B5\u2800\u3164\uFFA0\u{16FE4}\u{1D159}\u{E0000}-\u{E0FFF}]|[\u180B-\u180F]|[\uFE00-\uFE0F]/u;
+
+/** `texto` when it has 1 to `maximo` code points and only accepted characters. */
+function textoAceito(texto: string, maximo: number): string | undefined {
+  const pontos = Array.from(texto).length;
+  return pontos >= 1 &&
+    pontos <= maximo &&
+    !CARACTERE_RECUSADO.test(texto) &&
+    !MARCAS_EM_EXCESSO.test(texto)
+    ? texto
+    : undefined;
+}
+
+const motivoCanonico = (bruto: string): string | undefined =>
+  bruto.length > MAX_BRUTO_MOTIVO
+    ? undefined
+    : textoAceito(bruto.normalize("NFC").trim(), MAX_MOTIVO);
+
+/** NFKC, every space as one ordinary space, collapsed and trimmed. */
+function protocoloCanonico(bruto: string): string | undefined {
+  if (bruto.length > MAX_BRUTO_PROTOCOLO) return undefined;
+  const texto = bruto
+    .normalize("NFKC")
+    .replace(/\p{Zs}+/gu, " ")
+    .trim();
+  return PREENCHIMENTO_INVISIVEL.test(texto) ? undefined : textoAceito(texto, MAX_PROTOCOLO);
+}
+
+const mesmoProtocolo = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 
 /** A seed offset from the start of the current day, or a fixed instant. */
 type Momento = { fixo: Date } | { atrasMs: number };
 
-type EventoEstado = { status: StatusDemanda; em: Momento; gestorNome?: string };
+type EventoEstado = {
+  status: StatusDemanda;
+  statusAnterior?: StatusDemanda;
+  em: Momento;
+  gestorNome?: string;
+  motivo?: string;
+};
 
 type DemandaEstado = {
   id: number;
@@ -238,8 +283,10 @@ export function criarPainelDemo(opcoes: OpcoesDemo = {}): Painel {
       historico: d.historico.map(
         (e): EventoHistorico => ({
           status: e.status,
+          ...(e.statusAnterior === undefined ? {} : { statusAnterior: e.statusAnterior }),
           em: instante(e.em),
           ...(e.gestorNome === undefined ? {} : { gestorNome: e.gestorNome }),
+          ...(e.motivo === undefined ? {} : { motivo: e.motivo }),
         }),
       ),
       transicoesPermitidas: TRANSICOES[d.status],
@@ -516,23 +563,58 @@ export function criarPainelDemo(opcoes: OpcoesDemo = {}): Painel {
 
       alterarSituacao: (pedido: AlterarSituacao) =>
         com(() => {
+          // Same order of refusals as the backend: field format, demanda, version,
+          // transition, reason, protocol.
+          const protocolo =
+            pedido.numeroProtocolo === undefined
+              ? undefined
+              : protocoloCanonico(pedido.numeroProtocolo);
+          if (pedido.numeroProtocolo !== undefined && protocolo === undefined) {
+            return invalido("numeroProtocolo");
+          }
+          const motivo = pedido.motivo === undefined ? undefined : motivoCanonico(pedido.motivo);
+          if (pedido.motivo !== undefined && motivo === undefined) return invalido("motivo");
+
           const d = demandaVisivel(pedido.demandaId);
           if (d === undefined) return naoEncontrado();
           if (pedido.versao !== String(d.versao)) return conflito();
-          if (!TRANSICOES[d.status].includes(pedido.status)) return invalido("status");
-          let protocolo = d.numeroProtocolo;
-          if (pedido.status === "EM_ANDAMENTO") {
-            const texto = pedido.numeroProtocolo?.trim() ?? "";
-            if (texto.length < 1 || texto.length > MAX_PROTOCOLO) {
-              return invalido("numeroProtocolo");
-            }
-            protocolo = texto;
+          if (!TRANSICOES[d.status].includes(pedido.status)) {
+            return falhou({ tipo: "requisicaoInvalida", campos: [], causa: "transicaoInvalida" });
           }
+          // Required when reopening, forbidden otherwise.
+          if (encerrada(d) !== (motivo !== undefined)) return invalido("motivo");
+          // A defined protocol is immutable: the same value is ignored.
+          const atual = d.numeroProtocolo;
+          if (atual !== undefined && protocolo !== undefined && !mesmoProtocolo(atual, protocolo)) {
+            return falhou({ tipo: "conflito", causa: "protocoloDefinido" });
+          }
+          const novo = atual === undefined ? protocolo : undefined;
+          if (pedido.status === "EM_ANDAMENTO" && atual === undefined && novo === undefined) {
+            return invalido("numeroProtocolo");
+          }
+          // Unique across every demanda, absorbed ones included.
+          if (
+            novo !== undefined &&
+            [...demandas.values()].some(
+              (x) => x.numeroProtocolo !== undefined && mesmoProtocolo(x.numeroProtocolo, novo),
+            )
+          ) {
+            return falhou({ tipo: "conflito", causa: "protocoloEmUso" });
+          }
+
           const em: Momento = { fixo: agora() };
+          const statusAnterior = d.status;
           d.status = pedido.status;
-          if (protocolo !== undefined) d.numeroProtocolo = protocolo;
-          if (STATUS_ENCERRADOS.includes(pedido.status)) d.encerradoEm = em;
-          d.historico.push({ status: pedido.status, em, gestorNome: NOME_GESTOR_DEMO });
+          if (novo !== undefined) d.numeroProtocolo = novo;
+          if (encerrada(d)) d.encerradoEm = em;
+          else delete d.encerradoEm;
+          d.historico.push({
+            status: pedido.status,
+            statusAnterior,
+            em,
+            gestorNome: NOME_GESTOR_DEMO,
+            ...(motivo === undefined ? {} : { motivo }),
+          });
           d.versao += 1;
           const det = detalhe(d);
           return det === undefined ? naoEncontrado() : ok(det);

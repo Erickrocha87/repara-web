@@ -129,18 +129,22 @@ export type PaginaFila = {
 
 export type EventoHistorico = {
   status: StatusDemanda;
+  /** Status before the change; absent when the backend does not say. */
+  statusAnterior?: StatusDemanda;
   em: string;
   /** Absent when the system made the change. */
   gestorNome?: string;
+  /** Reason of a reopening. Free text typed by a manager: render as text only, never log. */
+  motivo?: string;
 };
 
 export type DemandaDetalhe = DemandaResumo & {
   raioAgrupamentoMetros: number;
   historico: readonly EventoHistorico[];
   /**
-   * Statuses the manager may move this demanda to. The HTTP backend lists the reopening
-   * targets for a closed demanda (the demo lists none), so a non-empty list does NOT mean
-   * open: check the status and `encerradoEm`. Reopening is not in the screens yet (WD3).
+   * Statuses the manager may move this demanda to. For a closed demanda these are the
+   * reopening targets (used by the screens), so a non-empty list does NOT mean open:
+   * check the status and `encerradoEm`.
    */
   transicoesPermitidas: readonly StatusDemanda[];
   /** Optimistic-concurrency token; send it back on every mutation. */
@@ -177,8 +181,13 @@ export type PaginacaoOcorrencias = { pagina: number; tamanho: number };
 export type AlterarSituacao = {
   demandaId: number;
   status: StatusDemanda;
-  /** Required (1 to 50 chars) when `status` is `EM_ANDAMENTO`. */
+  /**
+   * Official protocol (1 to 50 code points). Required to enter `EM_ANDAMENTO` when the
+   * demanda has none; immutable once defined. Never log.
+   */
   numeroProtocolo?: string;
+  /** Reason, required when reopening and forbidden otherwise. Never log. */
+  motivo?: string;
   versao: string;
 };
 

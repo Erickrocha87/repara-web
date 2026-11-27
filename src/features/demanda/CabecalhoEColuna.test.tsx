@@ -127,6 +127,30 @@ describe("HistoricoSituacao", () => {
     expect(screen.getByText("13/11/2026 12:00 · por Ana")).toBeTruthy();
   });
 
+  it("shows the reopening reason under its event only, as plain text", () => {
+    render(
+      <HistoricoSituacao
+        historico={[
+          { status: "RESOLVIDA", em: "2026-11-12T15:00:00Z" },
+          {
+            status: "ABERTA",
+            statusAnterior: "RESOLVIDA",
+            em: "2026-11-13T15:00:00Z",
+            gestorNome: "Ana",
+            motivo: '<img src=x onerror="alert(1)"> voltou',
+          },
+        ]}
+      />,
+    );
+
+    const itens = screen.getAllByRole("listitem");
+    expect(itens[0]?.textContent).not.toContain("Motivo da reabertura");
+    expect(itens[1]?.textContent).toContain(
+      'Motivo da reabertura: <img src=x onerror="alert(1)"> voltou',
+    );
+    expect(document.querySelector("img")).toBeNull();
+  });
+
   it("says there is no change yet when the history is empty", () => {
     render(<HistoricoSituacao historico={[]} />);
 

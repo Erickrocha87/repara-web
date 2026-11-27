@@ -54,7 +54,8 @@ describe("AlterarSituacao: trigger", () => {
 
     const gatilho = screen.getByRole("button", { name: "Alterar situação" }) as HTMLButtonElement;
     expect(gatilho.getAttribute("aria-disabled")).toBe("true");
-    expect(gatilho.getAttribute("aria-describedby")).toBe("aviso");
+    const semOpcoes = screen.getByText("Nenhuma alteração de situação disponível.");
+    expect(gatilho.getAttribute("aria-describedby")).toBe(`aviso ${semOpcoes.id}`);
     await user.click(gatilho);
     expect(screen.queryByRole("dialog")).toBeNull();
   });
@@ -107,15 +108,48 @@ describe("AlterarSituacao: form", () => {
     expect(screen.queryByLabelText("Protocolo oficial")).toBeNull();
   });
 
-  it("'Em andamento' asks for the official protocol, prefilled with the existing one", async () => {
+  it("shows an existing protocol as read-only text, with no field to send", async () => {
     const { user } = await abrir({ numeroProtocolo: "2026/77" });
 
     await user.click(screen.getByRole("radio", { name: /Em andamento/ }));
 
+    const dialogo = screen.getByRole("dialog");
+    expect(within(dialogo).getByText("2026/77").parentElement?.textContent).toBe(
+      "Protocolo oficial: 2026/77",
+    );
+    expect(screen.queryByLabelText("Protocolo oficial")).toBeNull();
+    expect(dialogo.querySelector('[name="numeroProtocolo"]')).toBeNull();
+    expect(salvar().disabled).toBe(false);
+  });
+
+  it("'Em andamento' requires the protocol when there is none, saying it cannot be changed", async () => {
+    const { user } = await abrir();
+
+    await user.click(screen.getByRole("radio", { name: /Em andamento/ }));
+
     const campo = screen.getByLabelText("Protocolo oficial") as HTMLInputElement;
-    expect(campo.value).toBe("2026/77");
+    expect(campo.value).toBe("");
     expect(campo.required).toBe(true);
-    expect(campo.maxLength).toBe(50);
+    // No `maxLength`: it would cut a pasted value (the rule counts code points).
+    expect(campo.getAttribute("maxlength")).toBeNull();
+    const dica = document.getElementById(campo.getAttribute("aria-describedby") ?? "");
+    expect(dica?.textContent).toContain("Obrigatório para Em andamento.");
+    expect(dica?.textContent).toContain("Não pode ser alterado depois de salvo.");
+    expect(salvar().disabled).toBe(true);
+  });
+
+  it("explains an unacceptable protocol on the field and keeps save disabled", async () => {
+    const { user } = await abrir();
+    await user.click(screen.getByRole("radio", { name: /Resolvida/ }));
+    const campo = screen.getByLabelText("Protocolo oficial");
+
+    await user.type(campo, "x".repeat(51));
+
+    expect(campo.getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByRole("alert").textContent).toContain("Protocolo inválido.");
+    expect(salvar().disabled).toBe(true);
+    await user.type(campo, "{Backspace}");
+    expect(campo.getAttribute("aria-invalid")).toBeNull();
     expect(salvar().disabled).toBe(false);
   });
 
@@ -131,12 +165,17 @@ describe("AlterarSituacao: form", () => {
     expect(salvar().disabled).toBe(false);
   });
 
-  it("other statuses need no protocol and enable save at once", async () => {
+  it("other statuses offer an optional protocol and enable save at once", async () => {
     const { user } = await abrir();
 
     await user.click(screen.getByRole("radio", { name: /Resolvida/ }));
 
-    expect(screen.queryByLabelText("Protocolo oficial")).toBeNull();
+    const campo = screen.getByLabelText("Protocolo oficial") as HTMLInputElement;
+    expect(campo.required).toBe(false);
+    const dica = document.getElementById(campo.getAttribute("aria-describedby") ?? "");
+    expect(dica?.textContent).toContain("Opcional.");
+    expect(dica?.textContent).toContain("Não pode ser alterado depois de salvo.");
+    expect(screen.queryByLabelText("Motivo da reabertura")).toBeNull();
     expect(salvar().disabled).toBe(false);
   });
 
@@ -186,28 +225,51 @@ describe("AlterarSituacao: form", () => {
     expect(salvar().disabled).toBe(true);
   });
 
-  it("after a conflict, a refreshed protocol replaces the typed one and the conflict message stays", async () => {
+  it("after a conflict, a refreshed protocol replaces the typed field and the conflict message stays", async () => {
     mocks.alterarSituacao.mockResolvedValue({
       tipo: "erro",
       causa: "conflito",
       mensagem: "Esta demanda mudou enquanto você editava.",
       campos: {},
     });
-    const { user, rerender } = await abrir({ numeroProtocolo: "2026/1" });
+    const { user, rerender } = await abrir();
     await user.click(screen.getByRole("radio", { name: /Em andamento/ }));
-    const campo = screen.getByLabelText("Protocolo oficial") as HTMLInputElement;
-    await user.clear(campo);
-    await user.type(campo, "DIGITADO");
+    await user.type(screen.getByLabelText("Protocolo oficial"), "DIGITADO");
     await user.click(salvar());
     await screen.findByRole("alert");
 
     rerender(<AlterarSituacao {...PROPS} numeroProtocolo="2026/99" versao="v2" />);
 
-    expect((screen.getByLabelText("Protocolo oficial") as HTMLInputElement).value).toBe("2026/99");
+    expect(screen.queryByLabelText("Protocolo oficial")).toBeNull();
+    expect(screen.getByText("2026/99")).toBeTruthy();
+    expect(screen.getByRole("dialog").textContent).not.toContain("DIGITADO");
     expect(screen.getByRole("alert").textContent).toContain("Esta demanda mudou enquanto você editava.");
     expect((screen.getByRole("radio", { name: /Em andamento/ }) as HTMLInputElement).checked).toBe(true);
     const enviado = (screen.getByRole("dialog").querySelector('input[name="versao"]') as HTMLInputElement).value;
     expect(enviado).toBe("v2");
+  });
+
+  it("new versao, still no protocol keeps the typed value", async () => {
+    mocks.alterarSituacao.mockResolvedValue({
+      tipo: "erro",
+      causa: "conflito",
+      mensagem: "Esta demanda mudou enquanto você editava.",
+      campos: {},
+    });
+    const { user, rerender } = await abrir();
+    await user.click(screen.getByRole("radio", { name: /Resolvida/ }));
+    await user.type(screen.getByLabelText("Protocolo oficial"), "DIGITADO");
+    await user.click(salvar());
+    await screen.findByRole("alert");
+
+    rerender(<AlterarSituacao {...PROPS} versao="v2" />);
+
+    expect((screen.getByLabelText("Protocolo oficial") as HTMLInputElement).value).toBe("DIGITADO");
+    await user.click(salvar());
+    await waitFor(() => expect(mocks.alterarSituacao).toHaveBeenCalledTimes(2));
+    const dados = mocks.alterarSituacao.mock.calls[1][1] as FormData;
+    expect(dados.get("versao")).toBe("v2");
+    expect(dados.get("numeroProtocolo")).toBe("DIGITADO");
   });
 
   it("starts clean every time it opens (no old error, no old choice)", async () => {
@@ -323,6 +385,138 @@ describe("AlterarSituacao: result", () => {
     await user.click(salvar());
 
     expect((await screen.findByRole("alert")).textContent).toBe("Sem conexão com o servidor. Tente novamente.");
+  });
+});
+
+describe("AlterarSituacao: reopening", () => {
+  const ENCERRADA: Partial<AlterarSituacaoProps> = {
+    status: "RESOLVIDA",
+    numeroProtocolo: "2026/9",
+    transicoes: ["ABERTA", "EM_ANDAMENTO"],
+    encerrada: true,
+    descritoPor: "aviso",
+  };
+
+  it("a closed demanda with transitions enables the button and offers the reopening targets", async () => {
+    const { gatilho } = await abrir(ENCERRADA);
+
+    expect(gatilho.getAttribute("aria-disabled")).toBeNull();
+    expect(gatilho.getAttribute("aria-describedby")).toBeNull();
+    expect(screen.queryByText("Nenhuma alteração de situação disponível.")).toBeNull();
+    expect((screen.getAllByRole("radio") as HTMLInputElement[]).map((o) => o.value)).toEqual([
+      "ABERTA",
+      "EM_ANDAMENTO",
+    ]);
+    expect(screen.queryByLabelText("Motivo da reabertura")).toBeNull();
+  });
+
+  it("a closed demanda without transitions is disabled and says there is none", () => {
+    render(<AlterarSituacao {...PROPS} encerrada transicoes={[]} />);
+
+    const gatilho = screen.getByRole("button", { name: "Alterar situação" });
+    expect(gatilho.getAttribute("aria-disabled")).toBe("true");
+    const texto = screen.getByText("Nenhuma alteração de situação disponível.");
+    expect(gatilho.getAttribute("aria-describedby")).toBe(texto.id);
+  });
+
+  it("a closed demanda without transitions is also described by the no-options sentence", () => {
+    render(<AlterarSituacao {...PROPS} {...ENCERRADA} transicoes={[]} />);
+
+    const gatilho = screen.getByRole("button", { name: "Alterar situação" });
+    const texto = screen.getByText("Nenhuma alteração de situação disponível.");
+    expect(gatilho.getAttribute("aria-describedby")?.split(" ")).toEqual(["aviso", texto.id]);
+  });
+
+  it("an open status is not a reopening, even when the demanda is flagged closed", async () => {
+    const { user } = await abrir({ encerrada: true, transicoes: ["EM_ANDAMENTO"], numeroProtocolo: "2026/9" });
+
+    await user.click(screen.getByRole("radio", { name: /Em andamento/ }));
+
+    expect(screen.queryByLabelText("Motivo da reabertura")).toBeNull();
+    expect(salvar().disabled).toBe(false);
+  });
+
+  it("requires a single-line reason before saving and sends it", async () => {
+    const { user } = await abrir(ENCERRADA);
+    await user.click(screen.getByRole("radio", { name: /Aberta/ }));
+
+    const campo = screen.getByLabelText("Motivo da reabertura") as HTMLInputElement;
+    expect(campo.tagName).toBe("INPUT");
+    expect(campo.type).toBe("text");
+    expect(campo.required).toBe(true);
+    expect(salvar().disabled).toBe(true);
+    await user.type(campo, "   ");
+    expect(salvar().disabled).toBe(true);
+    await user.type(campo, "Voltou");
+    expect(salvar().disabled).toBe(false);
+
+    await user.click(salvar());
+
+    await waitFor(() => expect(mocks.alterarSituacao).toHaveBeenCalledTimes(1));
+    const dados = mocks.alterarSituacao.mock.calls[0][1] as FormData;
+    expect(Object.fromEntries(dados.entries())).toEqual({
+      demandaId: "42",
+      versao: "v1",
+      status: "ABERTA",
+      motivo: "   Voltou",
+    });
+  });
+
+  it("explains an unacceptable reason on the field and keeps save disabled", async () => {
+    const { user } = await abrir(ENCERRADA);
+    await user.click(screen.getByRole("radio", { name: /Aberta/ }));
+    const campo = screen.getByLabelText("Motivo da reabertura");
+
+    await user.click(campo);
+    await user.paste("a\u200Bb");
+
+    expect(campo.getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByRole("alert").textContent).toContain("Motivo inválido.");
+    expect(salvar().disabled).toBe(true);
+  });
+
+  it("reopening to 'Em andamento' without a protocol asks for both", async () => {
+    const { user } = await abrir({ ...ENCERRADA, numeroProtocolo: undefined });
+    await user.click(screen.getByRole("radio", { name: /Em andamento/ }));
+
+    await user.type(screen.getByLabelText("Motivo da reabertura"), "Voltou");
+    expect(salvar().disabled).toBe(true);
+    await user.type(screen.getByLabelText("Protocolo oficial"), "2026/5");
+    expect(salvar().disabled).toBe(false);
+  });
+
+  it("a reason error from the action shows on the field and takes focus", async () => {
+    mocks.alterarSituacao.mockResolvedValue({
+      tipo: "erro",
+      causa: "campo",
+      mensagem: "Revise os campos indicados.",
+      campos: { motivo: "Informe o motivo da reabertura (1 a 500 caracteres)." },
+    });
+    const { user } = await abrir(ENCERRADA);
+    await user.click(screen.getByRole("radio", { name: /Aberta/ }));
+    await user.type(screen.getByLabelText("Motivo da reabertura"), "Voltou");
+
+    await user.click(salvar());
+
+    const campo = screen.getByLabelText("Motivo da reabertura") as HTMLInputElement;
+    await waitFor(() => expect(campo.getAttribute("aria-invalid")).toBe("true"));
+    const descricao = (campo.getAttribute("aria-describedby") ?? "")
+      .split(" ")
+      .map((id) => document.getElementById(id)?.textContent ?? "")
+      .join(" ");
+    expect(descricao).toContain("Informe o motivo da reabertura (1 a 500 caracteres).");
+    await waitFor(() => expect(document.activeElement).toBe(campo));
+    expect(campo.value).toBe("Voltou");
+  });
+
+  it("keeps the typed reason when refreshed data arrives", async () => {
+    const { user, rerender } = await abrir(ENCERRADA);
+    await user.click(screen.getByRole("radio", { name: /Aberta/ }));
+    await user.type(screen.getByLabelText("Motivo da reabertura"), "Voltou");
+
+    rerender(<AlterarSituacao {...PROPS} {...ENCERRADA} versao="v2" />);
+
+    expect((screen.getByLabelText("Motivo da reabertura") as HTMLInputElement).value).toBe("Voltou");
   });
 });
 

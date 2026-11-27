@@ -2,7 +2,7 @@
 
 import { useActionState, useEffect, useRef, useState } from "react";
 
-import type { StatusDemanda } from "@/server/painel/dominio";
+import { STATUS_ENCERRADOS, type StatusDemanda } from "@/server/painel/dominio";
 import { Button } from "@/ui/Button";
 import { Dialog } from "@/ui/Dialog";
 import { TextField } from "@/ui/Field";
@@ -10,20 +10,31 @@ import { RadioCard } from "@/ui/RadioCard";
 import { rotuloSituacao, StatusPill } from "@/ui/StatusPill";
 
 import { alterarSituacao } from "./actions";
-import { ESTADO_SITUACAO_INICIAL, MAX_PROTOCOLO, type EstadoSituacao } from "./estado";
-import { protocoloValido } from "./validacao";
+import {
+  ESTADO_SITUACAO_INICIAL,
+  MSG_MOTIVO_INVALIDO,
+  MSG_PROTOCOLO_INVALIDO,
+  MSG_SEM_OPCOES,
+  type CampoSituacao,
+  type EstadoSituacao,
+} from "./estado";
+import { motivoValido, protocoloValido, reabre } from "./validacao";
 
 /**
- * "Alterar situação" (spec AC-21, AC-20). A button in the header of the demanda that opens
- * a dialog. The Server Component hands over only what the form needs (id, status, protocol,
- * concurrency token `versao`, `transicoesPermitidas`); the token is sent back as a hidden
- * field and the server compares it with the repository's, so a forged value gains nothing.
+ * "Alterar situação" (spec AC-21, AC-20, WD3). A button in the header of the demanda that
+ * opens a dialog. The Server Component hands over only what the form needs (id, status,
+ * protocol, concurrency token `versao`, `transicoesPermitidas`); the token is sent back as a
+ * hidden field and the server compares it with the repository's, so a forged value gains
+ * nothing.
  *
- * - Closed demanda (or no allowed transition): the button is disabled; "Demanda encerrada."
- *   is the header's own text (`descritoPor` points at it).
- * - The dialog offers only the allowed transitions, none preselected. "Em andamento" shows
- *   the required "Protocolo oficial" (prefilled with the existing one). "Salvar situação" is
- *   disabled while the form is invalid and blocks a second submit while sending.
+ * - No allowed transition: the button is disabled and described by the "no change available"
+ *   sentence (for a closed demanda also by `descritoPor`, the header's "Demanda
+ *   encerrada."). A closed demanda with transitions can be reopened.
+ * - The dialog offers only the allowed transitions, none preselected. A defined protocol is
+ *   read-only text. Without one, "Protocolo oficial" is offered for any choice and required
+ *   for "Em andamento". Leaving a closed status for an open one requires "Motivo da
+ *   reabertura". "Salvar situação" is disabled while the form is invalid and blocks a second
+ *   submit while sending.
  * - Success closes the dialog; the page data is refreshed by the action; this component
  *   keeps a live region (`role="status"`, mounted from the start so the text is announced)
  *   with "Situação alterada para X.". Focus goes back to the button (the `Dialog` does it).
@@ -31,9 +42,9 @@ import { protocoloValido } from "./validacao";
  *   a summary that takes focus. A 409 says the demanda changed; the refreshed props reset
  *   the choice if it is no longer allowed.
  *
- * "Unir" (T12) sits beside this button in the header slot (`acoes` of `CabecalhoDemanda`);
- * "Separar" and "Corrigir categoria" (T13) will too. All share the same closed rule (AC-20):
- * `aria-disabled` rather than `disabled`, so focus is kept when the demanda becomes closed.
+ * "Unir" (T12) sits beside this button in the header slot (`acoes` of `CabecalhoDemanda`).
+ * A disabled button is `aria-disabled` rather than `disabled`, so focus is kept when the
+ * refreshed data disables it.
  */
 
 export type AlterarSituacaoProps = {
@@ -44,7 +55,7 @@ export type AlterarSituacaoProps = {
   versao: string;
   transicoes: readonly StatusDemanda[];
   encerrada: boolean;
-  /** Id of the element that explains why the button is disabled (the header's "Demanda encerrada."). */
+  /** Id of the header's "Demanda encerrada.", which also describes a disabled button of a closed demanda. */
   descritoPor?: string;
 };
 
@@ -62,9 +73,11 @@ export function AlterarSituacao({
   // True while the action runs: the dialog must not unmount (and lose the answer) meanwhile.
   const ocupado = useRef(false);
 
-  const semOpcoes = !encerrada && transicoes.length === 0;
-  const desabilitado = encerrada || semOpcoes;
+  const desabilitado = transicoes.length === 0;
   const idSemOpcoes = "alterar-situacao-sem-opcoes";
+  const descricao = [encerrada ? descritoPor : undefined, idSemOpcoes]
+    .filter((id) => id !== undefined)
+    .join(" ");
   const fechar = () => {
     if (!ocupado.current) setAberto(false);
   };
@@ -73,10 +86,10 @@ export function AlterarSituacao({
     <div className="flex flex-col items-end gap-1">
       <Button
         variant="primary"
-        // Not `disabled`: after a terminal status the refreshed props close the demanda while this
-        // button holds focus; a `disabled` button would drop focus to the body.
+        // Not `disabled`: refreshed props may leave no transition while this button holds
+        // focus; a `disabled` button would drop focus to the body.
         softDisabled={desabilitado}
-        aria-describedby={semOpcoes ? idSemOpcoes : encerrada ? descritoPor : undefined}
+        aria-describedby={desabilitado ? descricao : undefined}
         onClick={() => {
           setAviso("");
           setAberto(true);
@@ -84,9 +97,9 @@ export function AlterarSituacao({
       >
         Alterar situação
       </Button>
-      {semOpcoes ? (
+      {desabilitado ? (
         <p id={idSemOpcoes} className="text-[13.5px] text-ink-3">
-          Nenhuma alteração de situação disponível.
+          {MSG_SEM_OPCOES}
         </p>
       ) : null}
       <p role="status" className={aviso === "" ? "sr-only" : "text-[13.5px] font-bold text-brand"}>
@@ -127,21 +140,20 @@ function FormularioSituacao({
   onOcupado,
   onSucesso,
   onCancelar,
-}: Pick<AlterarSituacaoProps, "demandaId" | "status" | "numeroProtocolo" | "versao" | "transicoes"> & {
+}: Pick<
+  AlterarSituacaoProps,
+  "demandaId" | "status" | "numeroProtocolo" | "versao" | "transicoes"
+> & {
   onOcupado: (ocupado: boolean) => void;
   onSucesso: (mensagem: string) => void;
   onCancelar: () => void;
 }) {
   const [escolhida, setEscolhida] = useState<StatusDemanda | undefined>(undefined);
-  const [protocolo, setProtocolo] = useState(numeroProtocolo ?? "");
-  // Refreshed data (after a 409, say) brings a new `versao` and maybe a new protocol: the typed
-  // value is replaced by the fresh one. State is adjusted during render (not an effect, not a
-  // `key`) so the error summary of the conflict stays on screen.
-  const [vista, setVista] = useState({ versao, numeroProtocolo });
-  if (vista.versao !== versao || vista.numeroProtocolo !== numeroProtocolo) {
-    setVista({ versao, numeroProtocolo });
-    setProtocolo(numeroProtocolo ?? "");
-  }
+  // Typed text survives refreshed data (after a 409, say): clearing an optional protocol would
+  // let a second "Salvar situação" change the status without it. If the demanda gained a
+  // protocol meanwhile, the field gives way to the read-only text and nothing typed is sent.
+  const [protocolo, setProtocolo] = useState("");
+  const [motivo, setMotivo] = useState("");
   // Counts submissions: a repeated identical error is a new live-region content.
   const [tentativa, setTentativa] = useState(0);
   const emEnvio = useRef(false);
@@ -169,16 +181,33 @@ function FormularioSituacao({
 
   // A refreshed list (after a 409) may no longer allow the choice: it is dropped, not sent.
   const atual = escolhida !== undefined && transicoes.includes(escolhida) ? escolhida : undefined;
-  const pedeProtocolo = atual === "EM_ANDAMENTO";
-  const valido = atual !== undefined && (!pedeProtocolo || protocoloValido(protocolo));
+  // The action decides again on its own fresh read; this only shapes the form.
+  const ofereceProtocolo = atual !== undefined && numeroProtocolo === undefined;
+  const exigeProtocolo = atual === "EM_ANDAMENTO";
+  const pedeMotivo = atual !== undefined && reabre(STATUS_ENCERRADOS.includes(status), atual);
+  const protocoloPreenchido = protocolo.trim() !== "";
+  const motivoPreenchido = motivo.trim() !== "";
+  const protocoloOk = protocoloPreenchido ? protocoloValido(protocolo) : !exigeProtocolo;
+  const valido =
+    atual !== undefined &&
+    (!ofereceProtocolo || protocoloOk) &&
+    (!pedeMotivo || motivoValido(motivo));
 
   const erro = estado.tipo === "erro" && !pendente ? estado : undefined;
   const erroDoCampo = erro?.causa === "campo" ? erro.campos : undefined;
+  // A filled but unacceptable value says why "Salvar situação" is disabled.
+  const erroDoProtocolo =
+    erroDoCampo?.numeroProtocolo ??
+    (protocoloPreenchido && !protocoloValido(protocolo) ? MSG_PROTOCOLO_INVALIDO : undefined);
+  const erroDoMotivo =
+    erroDoCampo?.motivo ??
+    (motivoPreenchido && !motivoValido(motivo) ? MSG_MOTIVO_INVALIDO : undefined);
 
   useEffect(() => {
     if (estado.tipo !== "erro") return;
     if (estado.causa === "campo") {
-      const nome = estado.campos.status !== undefined ? "status" : "numeroProtocolo";
+      const ordem: readonly CampoSituacao[] = ["status", "numeroProtocolo", "motivo"];
+      const nome = ordem.find((candidato) => estado.campos[candidato] !== undefined);
       const campo = formulario.current?.querySelector<HTMLElement>(`[name="${nome}"]`);
       if (campo) {
         campo.focus();
@@ -234,17 +263,37 @@ function FormularioSituacao({
         )}
       </fieldset>
 
-      {pedeProtocolo ? (
+      {numeroProtocolo === undefined ? null : (
+        <p className="text-[14.5px] break-words text-ink-2">
+          Protocolo oficial: <span className="font-bold text-ink">{numeroProtocolo}</span>
+        </p>
+      )}
+
+      {/* No `maxLength` on these fields: it counts UTF-16 units and would silently cut a
+          pasted value; the rules count code points of the normalized text. */}
+      {ofereceProtocolo ? (
         <TextField
           label="Protocolo oficial"
           name="numeroProtocolo"
           value={protocolo}
           onChange={(evento) => setProtocolo(evento.target.value)}
-          required
-          maxLength={MAX_PROTOCOLO}
+          required={exigeProtocolo}
           autoComplete="off"
-          hint="Obrigatório para Em andamento. De 1 a 50 caracteres."
-          error={erroDoCampo?.numeroProtocolo}
+          hint={`${exigeProtocolo ? "Obrigatório para Em andamento" : "Opcional"}. De 1 a 50 caracteres. Não pode ser alterado depois de salvo.`}
+          error={erroDoProtocolo}
+        />
+      ) : null}
+
+      {pedeMotivo ? (
+        <TextField
+          label="Motivo da reabertura"
+          name="motivo"
+          value={motivo}
+          onChange={(evento) => setMotivo(evento.target.value)}
+          required
+          autoComplete="off"
+          hint="Obrigatório para reabrir. De 1 a 500 caracteres, em uma só linha."
+          error={erroDoMotivo}
         />
       ) : null}
 

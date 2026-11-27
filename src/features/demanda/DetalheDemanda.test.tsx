@@ -181,7 +181,8 @@ describe("DetalheDemanda: success", () => {
     const aviso = screen.getByText("Demanda encerrada.");
     const botao = screen.getByRole("button", { name: "Alterar situação" }) as HTMLButtonElement;
     expect(botao.getAttribute("aria-disabled")).toBe("true");
-    expect(botao.getAttribute("aria-describedby")).toBe(aviso.id);
+    const semOpcoes = screen.getByText("Nenhuma alteração de situação disponível.");
+    expect(botao.getAttribute("aria-describedby")).toBe(`${aviso.id} ${semOpcoes.id}`);
     const unir = screen.getByRole("button", { name: "Unir" });
     expect(unir.getAttribute("aria-disabled")).toBe("true");
     expect(unir.getAttribute("aria-describedby")).toBe(aviso.id);

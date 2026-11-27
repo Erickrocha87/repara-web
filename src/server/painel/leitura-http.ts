@@ -68,6 +68,7 @@ const MAX_CODIGO_CATEGORIA = 100;
 const MAX_NOME = 240;
 const MAX_PROTOCOLO = 100;
 const MAX_DESCRICAO = 4000;
+const MAX_MOTIVO = 1000;
 
 const INSTANTE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?Z$/;
 
@@ -85,7 +86,7 @@ function inteiro(valor: unknown, minimo: number): valor is number {
 }
 
 /** A database id: a positive integer that JSON parsing kept exact. */
-function ehId(valor: unknown): valor is number {
+export function ehId(valor: unknown): valor is number {
   return inteiro(valor, 1);
 }
 
@@ -179,14 +180,22 @@ function lerFila(tamanho: number): (json: unknown) => PaginaFila | undefined {
   };
 }
 
-/** `statusAnterior` and `motivo` are on the wire but not in the domain yet (WD3). */
 function lerEvento(json: unknown): EventoHistorico | undefined {
   if (!ehObjeto(json)) return undefined;
-  const { em, gestorNome } = json;
+  const { em, gestorNome, motivo } = json;
   const status = lerStatus(json.status);
   if (status === undefined || !instante(em)) return undefined;
+  const statusAnterior = lerStatus(json.statusAnterior);
+  if (json.statusAnterior !== undefined && statusAnterior === undefined) return undefined;
   if (gestorNome !== undefined && !textoNaoVazio(gestorNome, MAX_NOME)) return undefined;
-  return { status, em, ...(gestorNome === undefined ? {} : { gestorNome }) };
+  if (motivo !== undefined && !textoNaoVazio(motivo, MAX_MOTIVO)) return undefined;
+  return {
+    status,
+    ...(statusAnterior === undefined ? {} : { statusAnterior }),
+    em,
+    ...(gestorNome === undefined ? {} : { gestorNome }),
+    ...(motivo === undefined ? {} : { motivo }),
+  };
 }
 
 /**
@@ -201,7 +210,7 @@ function lerTransicoes(valor: unknown): StatusDemanda[] | undefined {
 }
 
 /** The answer must be the demanda that was asked for. `unioes` is not in the domain yet (WD6). */
-function lerDetalhe(idPedido: number): (json: unknown) => DemandaDetalhe | undefined {
+export function lerDetalhe(idPedido: number): (json: unknown) => DemandaDetalhe | undefined {
   return (json) => {
     if (!ehObjeto(json)) return undefined;
     const resumo = lerResumo(json);
@@ -217,7 +226,7 @@ function lerDetalhe(idPedido: number): (json: unknown) => DemandaDetalhe | undef
       raioAgrupamentoMetros,
       historico,
       transicoesPermitidas,
-      // The domain token is a string; a mutation converts it back to a JSON integer (WD3).
+      // The domain token is a string; a mutation converts it back to a JSON integer.
       versao: String(versao),
       totalOcorrencias,
     };
