@@ -1,7 +1,7 @@
 import "server-only";
 
 import { falhou, type PainelFailure, type Resultado } from "@/server/api/falhas";
-import { executarComSessao } from "@/server/session/dal";
+import { executarComSessaoSelada } from "@/server/session/dal";
 
 import type { FotoBytes } from "./dominio";
 import { bytesCombinamComTipo, MAX_BYTES_FOTO } from "./regras-foto";
@@ -14,7 +14,8 @@ export { MAX_BYTES_FOTO };
  * session; it never sees a backend URL, a token or a pre-signed link.
  *
  * Everything goes through the repository port (`sessao.repositorio.foto`), so this file
- * works the same for the demo and for the HTTP adapter (T15) and never imports either.
+ * works the same for the demo and for the HTTP adapter (composed in `painel-http.ts`) and
+ * never imports either.
  * The port receives only an id that passed `ID_FOTO`; building the backend path from it
  * is the adapter's job and it may only append it to its own fixed route.
  */
@@ -81,9 +82,13 @@ function respostaDeFalha(falha: PainelFailure): Response {
 }
 
 /**
- * Handler body for `GET /api/fotos/{id}`. The session check (`executarComSessao`) is
- * the first thing that runs, before the id is even looked at, so an unauthenticated
- * caller learns nothing about which ids are valid. `proxy.ts` is only optimistic.
+ * Handler body for `GET /api/fotos/{id}`. The session check (`executarComSessaoSelada`:
+ * in `api` mode the sealed cookie here and the bearer in the backend's photo route; in
+ * demo mode the full check) is the first thing that runs, before the id is even looked
+ * at, so a caller with no cookie or a dead seal learns nothing about the ids. A caller
+ * with an authentic seal can tell the id format apart (an id the adapter refuses locally
+ * gets 404 with no backend call, even when the backend session is dead; ADR-012). `proxy.ts`
+ * is only optimistic.
  *
  * Status map: 401 no or dead session, 403 wrong role, 404 unknown or malformed id,
  * 429 backend rate limit, 503 backend unavailable (no free photo slot included), both with
@@ -93,7 +98,7 @@ function respostaDeFalha(falha: PainelFailure): Response {
 export async function servirFoto(params: Promise<{ id: string }>): Promise<Response> {
   let resultado: Resultado<FotoBytes>;
   try {
-    resultado = await executarComSessao(async (sessao) => {
+    resultado = await executarComSessaoSelada(async (sessao) => {
       const { id } = await params;
       if (!ID_FOTO.test(id)) return falhou({ tipo: "naoEncontrado" });
       return comLimite(sessao.repositorio.foto(id), LIMITE_MS_FOTO);

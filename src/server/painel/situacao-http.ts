@@ -25,7 +25,7 @@ const ROTA_SITUACAO_LOG = "/gestor/demandas/:id/situacao";
 const INTEIRO_CANONICO = /^(0|[1-9][0-9]*)$/;
 
 /** The domain `versao` back as the JSON integer the backend requires. */
-function lerVersao(versao: string): number | undefined {
+export function lerVersao(versao: string): number | undefined {
   if (!INTEIRO_CANONICO.test(versao)) return undefined;
   const numero = Number(versao);
   return Number.isSafeInteger(numero) ? numero : undefined;

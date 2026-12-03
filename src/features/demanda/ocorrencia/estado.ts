@@ -25,6 +25,11 @@ export type EstadoOcorrencia =
       causa: "campo" | "conflito" | "geral";
       mensagem: string;
       campos: Readonly<Partial<Record<CampoOcorrencia, string>>>;
+      /**
+       * The change was sent and its outcome is unknown (WD7): it may have been applied. Set only
+       * by the action; the screen keys on this flag, never on the message text.
+       */
+      incerto?: true;
     };
 
 export const ESTADO_OCORRENCIA_INICIAL: EstadoOcorrencia = { tipo: "inicial" };
@@ -33,8 +38,6 @@ export const MSG_CONFLITO = "Esta demanda mudou enquanto você editava.";
 export const MSG_ENCERRADA = "Demanda encerrada.";
 export const MSG_NAO_ENCONTRADA = "Demanda não encontrada.";
 export const MSG_OCORRENCIA_AUSENTE = "Esta ocorrência não está mais nesta demanda.";
-export const MSG_BUSCA_INCOMPLETA =
-  "Não foi possível confirmar que a ocorrência é desta demanda: a busca foi interrompida. Tente novamente.";
 export const MSG_UNICA = "Esta é a única ocorrência da demanda e não pode ser separada.";
 export const MSG_CATEGORIA_INVALIDA = "Escolha uma das categorias da lista.";
 export const MSG_CATEGORIA_ATUAL = "Escolha uma categoria diferente da atual.";
@@ -45,11 +48,20 @@ export function mensagemDeSeparar(demandaNovaId: number): string {
   return `Ocorrência separada na nova demanda ${demandaNovaId}.`;
 }
 
-export function mensagemDeCategoria(nome: string): string {
-  return `Categoria corrigida para ${nome}. A ocorrência saiu desta demanda e foi agrupada de novo.`;
+/** `reavaliacao` is the backend's answer: whether the occurrence left to be matched again. */
+export function mensagemDeCategoria(nome: string, reavaliacao: boolean): string {
+  const efeito = reavaliacao
+    ? "A ocorrência saiu desta demanda e passa de novo pelo agrupamento automático."
+    : "A demanda inteira passou para essa categoria.";
+  return `Categoria corrigida para ${nome}. ${efeito}`;
 }
 
-/** "Com a categoria X, esta ocorrência sai desta demanda e é agrupada de novo..." (AC-24). */
-export function textoDeCategoria(nome: string): string {
-  return `Com a categoria ${nome}, esta ocorrência sai desta demanda e é agrupada de novo com demandas de ${nome} próximas.`;
+/**
+ * Preview under the category panel, before saving (spec AC-7). `unica` is the screen's view: the
+ * demanda has a single occurrence, so the whole demanda changes category (the backend's answer
+ * decides the real effect after saving).
+ */
+export function textoDeCategoria(nome: string, unica: boolean): string {
+  if (unica) return `Com a categoria ${nome}, a demanda inteira passa para ${nome}.`;
+  return `Com a categoria ${nome}, esta ocorrência sai desta demanda e passa de novo pelo agrupamento automático com demandas de ${nome}.`;
 }

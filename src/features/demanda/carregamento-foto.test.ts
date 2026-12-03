@@ -94,7 +94,7 @@ describe("criarFila with a pace", () => {
     expect(concedido).toHaveBeenCalledTimes(2);
   });
 
-  it("the thumbnail pace stays clearly below 120 grants in any minute", () => {
+  it("the thumbnail pace stays within 158 grants in any minute, below the 300 per minute photo limit", () => {
     const fila = criarFila(4, RITMO_MINIATURAS);
     const concedido = vi.fn();
     for (let i = 0; i < 500; i += 1) pedirELiberar(fila, concedido);
@@ -102,11 +102,11 @@ describe("criarFila with a pace", () => {
     // The first screen does not wait.
     expect(concedido.mock.calls.length).toBeGreaterThanOrEqual(4);
     vi.advanceTimersByTime(60_000);
-    expect(concedido.mock.calls.length).toBeLessThanOrEqual(90);
+    expect(concedido.mock.calls.length).toBeLessThanOrEqual(158);
     // Nor in a later minute.
     const antes = concedido.mock.calls.length;
     vi.advanceTimersByTime(60_000);
-    expect(concedido.mock.calls.length - antes).toBeLessThanOrEqual(90);
+    expect(concedido.mock.calls.length - antes).toBeLessThanOrEqual(158);
     expect(concedido.mock.calls.length - antes).toBeGreaterThan(0);
   });
 

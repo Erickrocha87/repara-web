@@ -6,6 +6,7 @@ import type {
   CandidataUniao,
   Categoria,
   Contadores,
+  CorrigirCategoria,
   DecisaoRevisao,
   DemandaDetalhe,
   FiltroFila,
@@ -13,10 +14,17 @@ import type {
   Gestor,
   InicioLogin,
   ItemRevisao,
+  MapaDemandas,
   PaginaFila,
   PaginaOcorrencias,
+  PaginaRevisoes,
   PaginacaoOcorrencias,
+  PaginacaoRevisoes,
   PedidoEntrada,
+  PedidoEntradaSenha,
+  ResultadoCategoria,
+  ResultadoRevisao,
+  SepararOcorrencia,
   SessaoGestor,
   Servidor,
   ServidorAutorizado,
@@ -24,7 +32,7 @@ import type {
   UnirDemandas,
 } from "./dominio";
 
-/** Ports of the panel (spec ADR-W3). Implementations: `demo` now, HTTP in T15. */
+/** Ports of the panel (spec ADR-W3). Implementations: `demo`, and HTTP (`painel-http.ts`). */
 
 export interface AutenticacaoGestor {
   /**
@@ -37,6 +45,11 @@ export interface AutenticacaoGestor {
    * `gestorNaoAutorizado` means a valid Google account outside the allowlist.
    */
   entrar(pedido: PedidoEntrada, ipCliente?: string): Promise<Resultado<SessaoGestor>>;
+  /**
+   * Signs in with e-mail and password. Same session as `entrar`; `credenciaisInvalidas` is the
+   * single answer for every refusal (the backend never says which part was wrong).
+   */
+  entrarComSenha(pedido: PedidoEntradaSenha, ipCliente?: string): Promise<Resultado<SessaoGestor>>;
   /**
    * Revokes the session. A `naoAutenticado` answer (already revoked) counts as
    * success. Callers must not block on a failure (AC-9, AC-20).
@@ -82,27 +95,54 @@ export interface PainelRepositorio {
     demandaId: number,
     paginacao: PaginacaoOcorrencias,
   ): Promise<Resultado<PaginaOcorrencias>>;
+  /**
+   * Every open demanda (`ABERTA`, `EM_ANDAMENTO`) with its snapped position, in queue order, for the
+   * map. Filtering by category and status is done by the screen.
+   */
+  mapa(): Promise<Resultado<MapaDemandas>>;
   /** Sanitized photo bytes (T9 proxies them). */
   foto(imagemId: string): Promise<Resultado<FotoBytes>>;
 
   alterarSituacao(pedido: AlterarSituacao): Promise<Resultado<DemandaDetalhe>>;
+  /**
+   * Demandas that can be absorbed into `demandaId` (`docs/API_CONTRACT.md`, "Reads"): same
+   * category, open, not merged, at most 20, nearest first, each with its `versao`. Needs the
+   * authority `ADMINISTRADOR`. `naoEncontrado`: unknown or merged demanda; a closed one still
+   * lists.
+   */
   candidatasUniao(
     demandaId: number,
     q?: string,
   ): Promise<Resultado<readonly CandidataUniao[]>>;
-  unir(pedido: UnirDemandas): Promise<Resultado<void>>;
-  /** Moves the occurrence to a new demanda. */
-  separar(ocorrenciaId: number): Promise<Resultado<{ demandaNovaId: number }>>;
-  corrigirCategoria(
-    ocorrenciaId: number,
-    categoriaId: number,
-  ): Promise<Resultado<void>>;
+  /**
+   * Merges `origemId` into `demandaId`, which survives and is returned (`docs/API_CONTRACT.md`,
+   * "Mutations" and "Union effects"). Needs the authority `ADMINISTRADOR`. IRREVERSIBLE: no
+   * route undoes it. `requisicaoInvalida` naming `origemId`: itself or another category.
+   * `naoEncontrado`: either demanda unknown or merged (so a repeated union too). `conflito` with
+   * `causa` `demandaEncerrada`: either is closed; without `causa`: stale `versao` or
+   * `versaoOrigem`.
+   */
+  unir(pedido: UnirDemandas): Promise<Resultado<DemandaDetalhe>>;
+  /**
+   * Moves the occurrence to a new demanda (`docs/API_CONTRACT.md`, "Mutations" and "Split and
+   * category effects"). `naoEncontrado`: unknown occurrence or one without a demanda. `conflito`
+   * without `causa`: the occurrence is not in `demandaId`, the demanda was merged or `versao` is
+   * stale; `causa` `demandaEncerrada` or `ocorrenciaUnica` otherwise. The old demanda's new
+   * `versao` is not returned.
+   */
+  separar(pedido: SepararOcorrencia): Promise<Resultado<{ demandaNovaId: number }>>;
+  /**
+   * Corrects the category of the occurrence (same sections of the contract). Failures as in
+   * `separar` (there is no `ocorrenciaUnica`); `requisicaoInvalida` naming `categoriaId` is an
+   * unknown or unchanged category.
+   */
+  corrigirCategoria(pedido: CorrigirCategoria): Promise<Resultado<ResultadoCategoria>>;
 
-  /** Oldest first (A13). */
-  revisoes(): Promise<Resultado<readonly ItemRevisao[]>>;
+  /** Oldest first (A13). Offset limited to `MAX_DESLOCAMENTO_REVISOES`. */
+  revisoes(paginacao: PaginacaoRevisoes): Promise<Resultado<PaginaRevisoes>>;
   revisao(ocorrenciaId: number): Promise<Resultado<ItemRevisao>>;
-  /** Returns the demanda the occurrence ended up in. */
-  decidirRevisao(decisao: DecisaoRevisao): Promise<Resultado<{ demandaId: number }>>;
+  /** `conflito`: already decided or another round. */
+  decidirRevisao(decisao: DecisaoRevisao): Promise<Resultado<ResultadoRevisao>>;
 }
 
 /** What the rest of the app depends on. */

@@ -3,14 +3,21 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 
-import { falhou, mensagemDaFalha, ok, type PainelFailure, type Resultado } from "@/server/api/falhas";
-import type { DemandaDetalhe } from "@/server/painel/dominio";
+import {
+  falhou,
+  mensagemDaFalha,
+  MENSAGEM_RESULTADO_INCERTO,
+  ok,
+  resultadoIncerto,
+  type PainelFailure,
+  type Resultado,
+} from "@/server/api/falhas";
+import type { DemandaDetalhe, ResultadoCategoria } from "@/server/painel/dominio";
 import type { PainelRepositorio } from "@/server/painel/portas";
 import { executarComSessao } from "@/server/session/dal";
 
 import { estaEncerrada } from "../CabecalhoDemanda";
 import {
-  MSG_BUSCA_INCOMPLETA,
   mensagemDeCategoria,
   mensagemDeSeparar,
   MSG_CATEGORIA_ATUAL,
@@ -37,14 +44,14 @@ import {
  * 1. the session (DAL): without a valid one nothing else runs and the backend is not called;
  * 2. the input, with own code (`validacao.ts`): ids, version, category;
  * 3. the demanda as the repository has it now: a different `versao` is a conflict (checked
- *    first, so stale data never reads as another error), it must be open, and the occurrence
- *    must belong to it (the port carries no demanda id, so the occurrence is looked up in the
- *    demanda's own listing; an id of another demanda's occurrence is refused). A split also
- *    needs at least two occurrences (A12); a category change needs a category of the
- *    repository's list that differs from the current one;
- * 4. the change. The ports (B7, B8) carry only the occurrence id (and the category), no
- *    `versao`: the pre-checks above are UX and the backend must be the atomic authority
- *    (`src/server/painel/README.md`, requirement 14).
+ *    first, so stale data never reads as another error) and it must be open. A split also needs
+ *    at least two occurrences (A12); a category change needs a category of the repository's list
+ *    that differs from the current one;
+ * 4. the change. The port carries the occurrence, the `demandaId` and the `versao` the user saw
+ *    (and the category). The pre-checks above are UX: the backend is the atomic authority and
+ *    refuses an occurrence that is not in `demandaId` (`docs/API_CONTRACT.md`, "Mutations").
+ *    It is sent once; when it ends with an unknown outcome (`resultadoIncerto`) the screen is
+ *    refreshed and the user is asked to check (WD7).
  *
  * Messages are app-owned pt-BR text chosen by the failure kind. A session failure (401) goes
  * to `/entrar?expirou=1`. A repository that throws is not swallowed: it reaches `error.tsx`.
@@ -52,26 +59,30 @@ import {
  * (and the new demanda), the queue and, through the root layout, the menu counters.
  */
 
-/** Occurrences are looked up in pages of this size, at most `MAX_PAGINAS_BUSCA` pages. */
-const TAMANHO_BUSCA = 50;
-const MAX_PAGINAS_BUSCA = 40;
-
+/** `ausente` and `categoriaRecusada` are answers of the change itself, not of the pre-checks. */
 type Motivo =
   | "encerrada"
   | "unica"
   | "ausente"
-  | "incompleta"
   | "demandaAusente"
   | "categoriaInvalida"
+  | "categoriaRecusada"
   | "categoriaAtual";
 
-type Lido = { demandaId?: number; novaId?: number; categoriaNome?: string; motivo?: Motivo };
+/** `enviado`: the change itself was called, so its failure may hide an applied change. */
+type Lido = { demandaId?: number; categoriaNome?: string; motivo?: Motivo; enviado?: true };
 
 function revalidarDemanda(demandaId: number, novaId?: number): void {
   revalidatePath(`/demandas/${demandaId}`);
   if (novaId !== undefined) revalidatePath(`/demandas/${novaId}`);
   revalidatePath("/demandas");
   revalidatePath("/", "layout");
+}
+
+/** The receiving demanda (existing or new) is not known to the port: refresh every detail too. */
+function revalidarCategoria(demandaId: number): void {
+  revalidarDemanda(demandaId);
+  revalidatePath("/demandas/[id]", "page");
 }
 
 function motivoDeFalha(motivo: Motivo): EstadoOcorrencia {
@@ -82,11 +93,10 @@ function motivoDeFalha(motivo: Motivo): EstadoOcorrencia {
       return { tipo: "erro", causa: "geral", mensagem: MSG_UNICA, campos: {} };
     case "ausente":
       return { tipo: "erro", causa: "geral", mensagem: MSG_OCORRENCIA_AUSENTE, campos: {} };
-    case "incompleta":
-      return { tipo: "erro", causa: "geral", mensagem: MSG_BUSCA_INCOMPLETA, campos: {} };
     case "demandaAusente":
       return { tipo: "erro", causa: "geral", mensagem: MSG_NAO_ENCONTRADA, campos: {} };
     case "categoriaInvalida":
+    case "categoriaRecusada":
       return {
         tipo: "erro",
         causa: "campo",
@@ -109,10 +119,9 @@ function estadoDeFalha(falha: PainelFailure, motivo: Motivo | undefined): Estado
     case "naoAutenticado":
       return redirect("/entrar?expirou=1");
     case "conflito":
+      if (falha.causa === "demandaEncerrada") return motivoDeFalha("encerrada");
+      if (falha.causa === "ocorrenciaUnica") return motivoDeFalha("unica");
       return { tipo: "erro", causa: "conflito", mensagem: MSG_CONFLITO, campos: {} };
-    case "naoEncontrado":
-      // The demanda was read a moment ago: what is gone now is the occurrence (or its category).
-      return { tipo: "erro", causa: "geral", mensagem: MSG_OCORRENCIA_AUSENTE, campos: {} };
     case "requisicaoInvalida":
       // Only the field the form owns is accepted from a failure; anything else is generic.
       if (falha.campos.includes("categoriaId")) return motivoDeFalha("categoriaInvalida");
@@ -122,41 +131,9 @@ function estadoDeFalha(falha: PainelFailure, motivo: Motivo | undefined): Estado
   }
 }
 
-type Posse = "dentro" | "fora" | "incompleta";
-
 /**
- * Whether the occurrence is in the demanda's own listing (the port has no lookup by id: a by-id
- * port, or the demanda id in B7/B8, would remove this scan; see RELATORIO_DECISOES, 22).
- *
- * The scan advances by the number of items actually RECEIVED, never by the requested size: a
- * backend may cap the page size below `TAMANHO_BUSCA`. When the first page comes back short
- * while more exist, later pages are asked with that observed size so that page boundaries line
- * up. It ends when everything announced was received or a page is empty ("fora"). Reaching the
- * page cap without an answer is "incompleta": not a verdict on the occurrence.
- */
-async function pertenceADemanda(
-  repositorio: PainelRepositorio,
-  demandaId: number,
-  ocorrenciaId: number,
-): Promise<Resultado<Posse>> {
-  let tamanho = TAMANHO_BUSCA;
-  let recebidas = 0;
-  for (let pagina = 1; pagina <= MAX_PAGINAS_BUSCA; pagina += 1) {
-    const lista = await repositorio.ocorrencias(demandaId, { pagina, tamanho });
-    if (!lista.ok) return lista;
-    const itens = lista.valor.itens;
-    if (itens.some((ocorrencia) => ocorrencia.id === ocorrenciaId)) return ok("dentro");
-    if (itens.length === 0) return ok("fora");
-    recebidas += itens.length;
-    if (recebidas >= lista.valor.total) return ok("fora");
-    if (pagina === 1 && itens.length < tamanho) tamanho = itens.length;
-  }
-  return ok("incompleta");
-}
-
-/**
- * Step 3, cheap part: the demanda now, its version, open state (and, for a split, that it has
- * two or more occurrences). Order: version, then closed, then the rest.
+ * Step 3: the demanda now, its version, open state (and, for a split, that it has two or more
+ * occurrences). Order: version, then closed, then the rest.
  */
 async function conferirDemanda(
   repositorio: PainelRepositorio,
@@ -181,17 +158,15 @@ async function conferirDemanda(
   return demanda;
 }
 
-/** Step 3, expensive part (a scan of the listing): runs last, after every cheap check. */
-async function conferirPosse(
-  repositorio: PainelRepositorio,
-  pedido: PedidoOcorrencia,
-  lido: Lido,
-): Promise<Resultado<void>> {
-  const posse = await pertenceADemanda(repositorio, pedido.demandaId, pedido.ocorrenciaId);
-  if (!posse.ok) return posse;
-  if (posse.valor === "dentro") return ok(undefined);
-  lido.motivo = posse.valor === "fora" ? "ausente" : "incompleta";
-  return falhou({ tipo: "requisicaoInvalida", campos: [] });
+/** Notes what a failure of the change itself means for this occurrence and this form. */
+function anotarRecusa<T>(resposta: Resultado<T>, lido: Lido): Resultado<T> {
+  if (resposta.ok) return resposta;
+  const { falha } = resposta;
+  if (falha.tipo === "naoEncontrado") lido.motivo = "ausente";
+  if (falha.tipo === "requisicaoInvalida" && falha.campos.includes("categoriaId")) {
+    lido.motivo = "categoriaRecusada";
+  }
+  return resposta;
 }
 
 /** The data on screen is stale (changed, closed, gone): refresh it so the user sees the truth. */
@@ -201,10 +176,20 @@ function precisaAtualizar(lido: Lido, falha: PainelFailure): boolean {
     lido.motivo === "unica" ||
     lido.motivo === "ausente" ||
     lido.motivo === "demandaAusente" ||
-    falha.tipo === "conflito" ||
-    falha.tipo === "naoEncontrado"
+    // The category list on screen no longer matches the backend's.
+    lido.motivo === "categoriaRecusada" ||
+    // Includes the closed demanda and the only occurrence answered by the change.
+    falha.tipo === "conflito"
   );
 }
+
+const RESULTADO_INCERTO: EstadoOcorrencia = {
+  tipo: "erro",
+  causa: "geral",
+  mensagem: MENSAGEM_RESULTADO_INCERTO,
+  campos: {},
+  incerto: true,
+};
 
 function ler<T>(leitura: LeituraOcorrencia<T>): Resultado<T> {
   return leitura.ok
@@ -227,10 +212,10 @@ export async function separarOcorrencia(
 
     const conferida = await conferirDemanda(repositorio, pedido, lido, { exigeVarias: true });
     if (!conferida.ok) return conferida;
-    const posse = await conferirPosse(repositorio, pedido, lido);
-    if (!posse.ok) return posse;
 
-    return repositorio.separar(pedido.ocorrenciaId);
+    const { ocorrenciaId, demandaId, versao } = pedido;
+    lido.enviado = true;
+    return anotarRecusa(await repositorio.separar({ ocorrenciaId, demandaId, versao }), lido);
   });
 
   if (resposta.ok) {
@@ -240,6 +225,12 @@ export async function separarOcorrencia(
       mensagem: mensagemDeSeparar(resposta.valor.demandaNovaId),
       demandaNovaId: resposta.valor.demandaNovaId,
     };
+  }
+
+  // Sent, and nobody knows whether it was applied: refresh and say so; never resend.
+  if (lido.demandaId !== undefined && lido.enviado && resultadoIncerto(resposta.falha)) {
+    revalidarDemanda(lido.demandaId);
+    return RESULTADO_INCERTO;
   }
 
   if (lido.demandaId !== undefined && precisaAtualizar(lido, resposta.falha)) {
@@ -254,7 +245,7 @@ export async function corrigirCategoriaOcorrencia(
 ): Promise<EstadoOcorrencia> {
   const lido: Lido = {};
 
-  const resposta = await executarComSessao<void>(async ({ repositorio }) => {
+  const resposta = await executarComSessao<ResultadoCategoria>(async ({ repositorio }) => {
     const leitura = ler(lerPedidoCategoria(formData));
     if (!leitura.ok) return leitura;
     const pedido = leitura.valor;
@@ -277,20 +268,26 @@ export async function corrigirCategoriaOcorrencia(
     }
     lido.categoriaNome = escolhida.nome;
 
-    // Last, because it is the expensive check (a scan of the demanda's occurrences).
-    const posse = await conferirPosse(repositorio, pedido, lido);
-    if (!posse.ok) return posse;
-
-    return repositorio.corrigirCategoria(pedido.ocorrenciaId, pedido.categoriaId);
+    const { ocorrenciaId, demandaId, versao, categoriaId } = pedido;
+    lido.enviado = true;
+    return anotarRecusa(
+      await repositorio.corrigirCategoria({ ocorrenciaId, demandaId, versao, categoriaId }),
+      lido,
+    );
   });
 
   if (resposta.ok) {
-    if (lido.demandaId !== undefined) {
-      revalidarDemanda(lido.demandaId);
-      // The receiving demanda (existing or new) is not known to the port: refresh every detail.
-      revalidatePath("/demandas/[id]", "page");
-    }
-    return { tipo: "sucesso", mensagem: mensagemDeCategoria(lido.categoriaNome ?? "") };
+    if (lido.demandaId !== undefined) revalidarCategoria(lido.demandaId);
+    return {
+      tipo: "sucesso",
+      mensagem: mensagemDeCategoria(lido.categoriaNome ?? "", resposta.valor.reavaliacao),
+    };
+  }
+
+  // Sent, and nobody knows whether it was applied: refresh and say so; never resend.
+  if (lido.demandaId !== undefined && lido.enviado && resultadoIncerto(resposta.falha)) {
+    revalidarCategoria(lido.demandaId);
+    return RESULTADO_INCERTO;
   }
 
   if (lido.demandaId !== undefined && precisaAtualizar(lido, resposta.falha)) {

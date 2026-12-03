@@ -6,6 +6,7 @@ import { falhou, ok } from "@/server/api/falhas";
 import type { DemandaDetalhe, Ocorrencia, PaginaOcorrencias } from "@/server/painel/dominio";
 
 import { DetalheDemanda } from "./DetalheDemanda";
+import { buscarCandidatasUniao } from "./unir/actions";
 
 const mocks = vi.hoisted(() => ({
   sessaoOuTela: vi.fn(),
@@ -17,6 +18,9 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/features/shell/sessao-ou-tela", () => ({ sessaoOuTela: mocks.sessaoOuTela }));
 vi.mock("next/navigation", () => ({ notFound: mocks.notFound }));
+vi.mock("@/server/session/dal", () => ({
+  ehAdministrador: (gestor: { papel: string }) => gestor.papel === "ADMINISTRADOR",
+}));
 vi.mock("./situacao/actions", () => ({ alterarSituacao: vi.fn() }));
 vi.mock("./unir/actions", () => ({
   unirDemandas: vi.fn(),
@@ -36,6 +40,7 @@ const DETALHE: DemandaDetalhe = {
   endereco: "Rua A, 10",
   raioAgrupamentoMetros: 40,
   historico: [{ status: "ABERTA", em: "2026-11-12T15:00:00Z" }],
+  unioes: [],
   transicoesPermitidas: ["EM_ANDAMENTO"],
   versao: "versao-secreta",
   totalOcorrencias: 2,
@@ -56,11 +61,14 @@ function ocorrencia(id: number, extra: Partial<Ocorrencia> = {}): Ocorrencia {
 
 const PAGINA: PaginaOcorrencias = { itens: [ocorrencia(2), ocorrencia(1)], total: 2 };
 
-function sessao(suportaBairro = true) {
+function sessao(
+  suportaBairro = true,
+  papel: "ADMINISTRADOR" | "SERVIDOR_PUBLICO" = "ADMINISTRADOR",
+) {
   return {
     ok: true,
     sessao: {
-      gestor: { nome: "G", papel: "SERVIDOR_PUBLICO" },
+      gestor: { nome: "G", papel },
       modo: "demo",
       repositorio: {
         suportaBairro,
@@ -168,7 +176,7 @@ describe("DetalheDemanda: success", () => {
 
     const botao = screen.getByRole("button", { name: "Alterar situação" }) as HTMLButtonElement;
     expect(botao.getAttribute("aria-disabled")).toBeNull();
-    const unir = screen.getByRole("button", { name: "Unir" });
+    const unir = screen.getByRole("button", { name: "Unir com outra demanda" });
     expect(unir.getAttribute("aria-disabled")).toBeNull();
     expect(screen.queryByText("Demanda encerrada.")).toBeNull();
   });
@@ -183,7 +191,7 @@ describe("DetalheDemanda: success", () => {
     expect(botao.getAttribute("aria-disabled")).toBe("true");
     const semOpcoes = screen.getByText("Nenhuma alteração de situação disponível.");
     expect(botao.getAttribute("aria-describedby")).toBe(`${aviso.id} ${semOpcoes.id}`);
-    const unir = screen.getByRole("button", { name: "Unir" });
+    const unir = screen.getByRole("button", { name: "Unir com outra demanda" });
     expect(unir.getAttribute("aria-disabled")).toBe("true");
     expect(unir.getAttribute("aria-describedby")).toBe(aviso.id);
     // AC-20: the per-occurrence actions are disabled too, pointing at the same notice.
@@ -213,9 +221,44 @@ describe("DetalheDemanda: success", () => {
     mocks.sessaoOuTela.mockResolvedValue(sessao(suportaBairro));
     await renderizar();
 
-    await userEvent.setup().click(screen.getByRole("button", { name: "Unir" }));
+    await userEvent.setup().click(screen.getByRole("button", { name: "Unir com outra demanda" }));
 
     expect(await screen.findByLabelText(rotulo)).toBeTruthy();
+  });
+
+  it.each<[string, Partial<DemandaDetalhe>, string]>([
+    [
+      "the status",
+      { status: "ABERTA" },
+      "A demanda 7 está em andamento e esta está aberta. Para quem a acompanha não ver a situação voltar, faça a união a partir da demanda 7.",
+    ],
+    [
+      "the protocol",
+      { status: "EM_ANDAMENTO", numeroProtocolo: "DEMO-0042" },
+      "Não é possível unir estas demandas pelo painel: nos dois sentidos, quem acompanha uma delas perderia o protocolo ou veria a situação voltar.",
+    ],
+  ])("hands the union guard %s of the current demanda", async (_nome, extra, mensagem) => {
+    mocks.demanda.mockResolvedValue(ok({ ...DETALHE, ...extra }));
+    vi.mocked(buscarCandidatasUniao).mockResolvedValueOnce({
+      tipo: "ok",
+      candidatas: [
+        {
+          id: 7,
+          versao: "o7",
+          distanciaMetros: 10,
+          relatos: 1,
+          status: "EM_ANDAMENTO",
+          ...(extra.numeroProtocolo === undefined ? {} : { numeroProtocolo: "DEMO-0007" }),
+        },
+      ],
+    });
+    await renderizar();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Unir com outra demanda" }));
+
+    await user.click(await screen.findByRole("radio"));
+
+    expect(screen.getByRole("group", { name: mensagem })).toBeTruthy();
   });
 
   it("a demanda with a single occurrence disables Separar with its own reason, not Corrigir", async () => {
@@ -240,6 +283,58 @@ describe("DetalheDemanda: success", () => {
     expect(corrigir.getAttribute("aria-disabled")).toBe("true");
     expect(screen.getAllByText("Categorias indisponíveis no momento.")).toHaveLength(2);
     expect(screen.getAllByRole("button", { name: "Separar em nova demanda" })[0].getAttribute("aria-disabled")).toBeNull();
+  });
+});
+
+describe("DetalheDemanda: unioes panel (WD6 AC-9)", () => {
+  it("shows the absorbed demandas in the side column to every role", async () => {
+    mocks.sessaoOuTela.mockResolvedValue(sessao(true, "SERVIDOR_PUBLICO"));
+    mocks.demanda.mockResolvedValue(
+      ok({ ...DETALHE, unioes: [{ demandaId: 41, em: "2026-11-21T10:00:00Z", gestorNome: "Maria" }] }),
+    );
+
+    await renderizar();
+
+    const lateral = screen.getByRole("complementary", { name: "Resumo da demanda" });
+    expect(within(lateral).getByRole("heading", { name: "Demandas unidas a esta" })).toBeTruthy();
+    expect(within(lateral).getByText("Demanda 41")).toBeTruthy();
+  });
+
+  it("does not render the panel when nothing was absorbed", async () => {
+    await renderizar();
+
+    expect(screen.queryByRole("heading", { name: "Demandas unidas a esta" })).toBeNull();
+  });
+});
+
+describe("DetalheDemanda: union is for administrators only (WD6 AC-5)", () => {
+  beforeEach(() => {
+    mocks.sessaoOuTela.mockResolvedValue(sessao(true, "SERVIDOR_PUBLICO"));
+  });
+
+  it("a SERVIDOR_PUBLICO gets no 'Unir' button, and the rest of the page is unchanged", async () => {
+    await renderizar();
+
+    expect(screen.queryByRole("button", { name: "Unir com outra demanda" })).toBeNull();
+    const alterar = screen.getByRole("button", { name: "Alterar situação" });
+    expect(alterar.getAttribute("aria-disabled")).toBeNull();
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Buraco");
+    expect(screen.getAllByRole("article")).toHaveLength(2);
+    expect(screen.getAllByRole("button", { name: "Separar em nova demanda" })).toHaveLength(2);
+    expect(screen.getAllByRole("button", { name: "Corrigir categoria" })).toHaveLength(2);
+    expect(screen.getByRole("complementary", { name: "Resumo da demanda" })).toBeTruthy();
+  });
+
+  it("a closed demanda has no 'Unir' button either, not even a disabled one", async () => {
+    mocks.demanda.mockResolvedValue(
+      ok({ ...DETALHE, status: "RESOLVIDA", encerradoEm: "2026-11-20T15:00:00Z", transicoesPermitidas: [] }),
+    );
+
+    await renderizar();
+
+    expect(screen.getByText("Demanda encerrada.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Unir com outra demanda" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Alterar situação" }).getAttribute("aria-disabled")).toBe("true");
   });
 });
 

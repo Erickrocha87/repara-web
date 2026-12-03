@@ -3,7 +3,13 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 
-import { falhou, mensagemDaFalha, type PainelFailure } from "@/server/api/falhas";
+import {
+  falhou,
+  mensagemDaFalha,
+  MENSAGEM_RESULTADO_INCERTO,
+  resultadoIncerto,
+  type PainelFailure,
+} from "@/server/api/falhas";
 import { STATUS_ENCERRADOS, type DemandaDetalhe } from "@/server/painel/dominio";
 import { executarComSessao } from "@/server/session/dal";
 import { rotuloSituacao } from "@/ui/StatusPill";
@@ -39,7 +45,8 @@ import { lerPedidoSituacao, reabre, type PedidoSituacao } from "./validacao";
  *    This read also decides the free text: the reason is required when reopening and dropped
  *    otherwise; the protocol is never sent when the demanda has one, and is required for
  *    "Em andamento" when it has none;
- * 4. the change, with the `versao` the user saw.
+ * 4. the change, with the `versao` the user saw. It is sent once; when it ends with an unknown
+ *    outcome (`resultadoIncerto`) the screen is refreshed and the user is asked to check (WD7).
  *
  * Messages are app-owned pt-BR text chosen by the failure kind; the server's text, URL,
  * body and token never reach the browser (AC-5, AC-6). The protocol and the reason are never
@@ -136,7 +143,7 @@ export async function alterarSituacao(
   formData: FormData,
 ): Promise<EstadoSituacao> {
   // Filled inside the session callback; an object so the assignment is visible to the compiler.
-  const lido: { pedido?: PedidoSituacao; semSaida?: string } = {};
+  const lido: { pedido?: PedidoSituacao; semSaida?: string; enviado?: true } = {};
 
   const resposta = await executarComSessao<DemandaDetalhe>(async ({ repositorio }) => {
     const leitura = lerPedidoSituacao(formData);
@@ -172,6 +179,7 @@ export async function alterarSituacao(
     if (recusados.length > 0) return falhou({ tipo: "requisicaoInvalida", campos: recusados });
 
     // Built field by field: text that does not apply to this change is dropped.
+    lido.enviado = true;
     return repositorio.alterarSituacao({
       demandaId,
       status,
@@ -189,6 +197,12 @@ export async function alterarSituacao(
       status: resposta.valor.status,
       mensagem: mensagemDeSucesso(rotuloSituacao(resposta.valor.status)),
     };
+  }
+
+  // Sent, and nobody knows whether it was applied: refresh and say so; never resend.
+  if (demandaId !== undefined && lido.enviado && resultadoIncerto(resposta.falha)) {
+    revalidarDemanda(demandaId);
+    return erroGeral(MENSAGEM_RESULTADO_INCERTO);
   }
 
   // The data on screen is stale: refresh it so the user sees the truth.

@@ -66,7 +66,7 @@ describe("FiltrosFila", () => {
 
     const situacao = screen.getByLabelText("Situação") as HTMLSelectElement;
     expect(Array.from(situacao.options).map((o) => o.textContent)).toEqual([
-      "Todas",
+      "Todas as situações",
       "Resolvida",
       "Rejeitada",
     ]);
@@ -79,7 +79,7 @@ describe("FiltrosFila", () => {
     );
 
     const categoria = screen.getByLabelText("Categoria") as HTMLSelectElement;
-    expect(Array.from(categoria.options).map((o) => o.textContent)).toEqual(["Todas", "Buraco", "Esgoto"]);
+    expect(Array.from(categoria.options).map((o) => o.textContent)).toEqual(["Todas as categorias", "Buraco", "Esgoto"]);
     expect(categoria.value).toBe("2");
   });
 

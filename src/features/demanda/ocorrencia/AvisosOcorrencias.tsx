@@ -11,23 +11,32 @@ import {
   type ReactNode,
 } from "react";
 
+import { cn } from "@/ui/cn";
+
 /**
  * Notice of the per-occurrence actions (spec AC-23, AC-24). After a success the card that
- * hosted the action leaves the list, so the notice cannot live in the card: it lives here, around
- * the list, which stays mounted. It is rendered only after a success and takes focus (the
- * card, and the button that had focus, are gone): a focused group is the one announcement, so it
- * is not also a live region. A split adds the link "Ver nova demanda {id}".
+ * hosted the action usually leaves the list (it stays when a category correction answers
+ * `reavaliacao: false`), so the notice cannot live in the card: it lives here, around the list,
+ * which stays mounted. It is rendered only after a success and takes focus (the button that had
+ * focus is gone, with its card or its panel): a focused group is the one announcement, so it is
+ * not also a live region. A split adds the link "Ver nova demanda {id}".
+ *
+ * An unknown outcome of an action (WD7) is shown here too, as an `alerta` (warning style, same
+ * announcement): the change may have been applied, so the refreshed list may no longer have the
+ * card that sent it.
  */
 
 export type AvisoOcorrencia = {
   mensagem: string;
   /** Only for a split. */
   demandaNovaId?: number;
+  /** Not a success: shown in the warning style. */
+  alerta?: true;
 };
 
 const ContextoAviso = createContext<((aviso: AvisoOcorrencia) => void) | undefined>(undefined);
 
-/** Announces a success; a no-op outside `AvisosOcorrencias`. */
+/** Announces a notice; a no-op outside `AvisosOcorrencias`. */
 export function useAnunciarOcorrencia(): (aviso: AvisoOcorrencia) => void {
   const anunciar = useContext(ContextoAviso);
   return anunciar ?? (() => undefined);
@@ -52,7 +61,10 @@ export function AvisosOcorrencias({ children }: { children: ReactNode }) {
           // Named by its message, so focusing the group announces the text and not a bare label.
           aria-labelledby={idMensagem}
           tabIndex={-1}
-          className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-12 border border-line bg-canvas p-4 text-[14.5px] font-bold text-brand"
+          className={cn(
+            "flex flex-wrap items-center gap-x-4 gap-y-1 rounded-12 border p-4 text-[14.5px] font-bold",
+            aviso.alerta ? "border-warn bg-white text-warn" : "border-line bg-canvas text-brand",
+          )}
         >
           <p id={idMensagem}>{aviso.mensagem}</p>
           {aviso.demandaNovaId === undefined ? null : (

@@ -5,7 +5,7 @@ import type { CandidataRevisao, OcorrenciaEmRevisao } from "@/server/painel/domi
 
 import { CandidataCard } from "./CandidataCard";
 import { NovaOcorrencia } from "./NovaOcorrencia";
-import { percentual, textoDeLocalizacao } from "./SinaisSemelhanca";
+import { percentual, SinaisSemelhanca, textoDeLocalizacao } from "./SinaisSemelhanca";
 
 const BURACO = { id: 1, codigo: "BURACO", nome: "Buraco" };
 
@@ -36,9 +36,7 @@ function ocorrencia(extra: Partial<OcorrenciaEmRevisao> = {}): OcorrenciaEmRevis
     id: 5,
     criadoEm: "2026-11-20T15:05:00Z",
     descricao: "Buraco grande <b>na</b> esquina",
-    distanciaMetros: 0,
     identificada: true,
-    origem: "AUTOMATICA",
     imagens: [{ id: "5-1" }],
     precisaoGps: 7.4,
     codigoRastreio: "7K2MQ9XT",
@@ -105,7 +103,7 @@ describe("CandidataCard", () => {
   });
 
   it("shows the four signals as whole percentages with text, and 'Sem dado' for a missing one", () => {
-    render(<CandidataCard candidata={candidata()} dias={0} />);
+    render(<SinaisSemelhanca candidata={candidata()} />);
 
     const sinais = screen.getByRole("list", { name: "Sinais de semelhança" });
     const itens = within(sinais).getAllByRole("listitem");
@@ -117,7 +115,7 @@ describe("CandidataCard", () => {
     ]);
   });
 
-  it("shows at most 2 photos and counts the rest", () => {
+  it("shows at most 2 photos and says there are more, with no number", () => {
     render(
       <CandidataCard
         candidata={candidata({ imagens: [{ id: "a" }, { id: "b" }, { id: "c" }, { id: "d" }] })}
@@ -126,14 +124,14 @@ describe("CandidataCard", () => {
     );
 
     expect(screen.getAllByRole("button", { name: /Ampliar foto/ })).toHaveLength(2);
-    expect(screen.getByText("Mais 2 fotos")).toBeTruthy();
+    expect(screen.getByText(/^Mais /).textContent).toBe("Mais fotos");
   });
 
-  it("says 'Mais 1 foto' for one hidden photo and nothing for two or fewer", () => {
+  it("says 'Mais fotos' for one hidden photo and nothing for two or fewer", () => {
     const { rerender } = render(
       <CandidataCard candidata={candidata({ imagens: [{ id: "a" }, { id: "b" }, { id: "c" }] })} dias={0} />,
     );
-    expect(screen.getByText("Mais 1 foto")).toBeTruthy();
+    expect(screen.getByText(/^Mais /).textContent).toBe("Mais fotos");
 
     rerender(<CandidataCard candidata={candidata({ imagens: [{ id: "a" }, { id: "b" }] })} dias={0} />);
     expect(screen.queryByText(/^Mais /)).toBeNull();

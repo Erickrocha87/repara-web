@@ -5,6 +5,8 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { falhou, ok, type Resultado } from "@/server/api/falhas";
 import {
   ID_TOKEN_DEMO,
+  MAX_DESLOCAMENTO_REVISOES,
+  MAX_RODADA,
   STATUS_ABERTOS,
   STATUS_ENCERRADOS,
   type AlterarSituacao,
@@ -12,19 +14,28 @@ import {
   type CandidataRevisao,
   type CandidataUniao,
   type Categoria,
+  type CorrigirCategoria,
   type DecisaoRevisao,
   type DemandaDetalhe,
+  type DemandaNoMapa,
   type DemandaResumo,
   type EventoHistorico,
   type FiltroFila,
   type ImagemRef,
+  type ItemFilaRevisao,
   type ItemRevisao,
   type Ocorrencia,
   type OrigemOcorrencia,
   type PaginacaoOcorrencias,
+  type PaginacaoRevisoes,
   type PapelAutorizavel,
+  type Posicao,
+  type ResultadoCategoria,
+  type ResultadoRevisao,
+  type SepararOcorrencia,
   type StatusDemanda,
   type TokenSessao,
+  type UniaoDemanda,
   type UnirDemandas,
 } from "@/server/painel/dominio";
 import type {
@@ -65,6 +76,8 @@ const MAX_BRUTO_PROTOCOLO = 300;
 const MAX_BRUTO_MOTIVO = 4000;
 const MAX_VINCULOS_PENDENTES = 100;
 const MAX_TAMANHO_PAGINA = 100;
+const MAX_IMAGENS_CANDIDATA = 6;
+const MAX_CANDIDATAS_UNIAO = 20;
 
 // Source: backend contract, "change the status" (`docs/API_CONTRACT.md`, "Status rules").
 // Leaving a closed status is a reopening.
@@ -133,9 +146,11 @@ type DemandaEstado = {
   raioMetros: number;
   versao: number;
   historico: EventoEstado[];
-  /** Absorbed by a merge or emptied: no longer listed. */
-  fora: boolean;
+  /** Set when a union absorbed this demanda: it is no longer listed nor found. */
+  unida?: Uniao;
 };
+
+type Uniao = { destinoId: number; em: Momento; gestorNome: string };
 
 type OcorrenciaEstado = {
   id: number;
@@ -151,6 +166,8 @@ type OcorrenciaEstado = {
   imagens: ImagemRef[];
   codigoRastreio: string;
   endereco?: string;
+  /** Matching round of the review. */
+  rodada: number;
 };
 
 export type OpcoesDemo = {
@@ -178,6 +195,24 @@ function codigoDeBusca(q: string): string {
     .toUpperCase()
     .replace(/^RPR[- ]/, "")
     .replace(/[-\s]/g, "");
+}
+
+/** Fictional demo area (map center); not a real place of any demanda. */
+const CENTRO_DEMO = { latitude: -30.0346, longitude: -51.2177 };
+const GRADE_DEMO = 0.0005;
+
+/**
+ * Deterministic fictional position of a demo demanda, snapped to the same grid as the backend, so
+ * the map has something to show. A new demanda (split, review) gets one too.
+ */
+export function posicaoDemo(id: number): Posicao {
+  const angulo = id * 2.399963; // golden angle: spreads the points
+  const raio = 0.004 + (id % 7) * 0.0025;
+  const ajustar = (v: number) => Math.round(v / GRADE_DEMO) * GRADE_DEMO;
+  return {
+    latitude: Number(ajustar(CENTRO_DEMO.latitude + Math.sin(angulo) * raio).toFixed(4)),
+    longitude: Number(ajustar(CENTRO_DEMO.longitude + Math.cos(angulo) * raio * 1.2).toFixed(4)),
+  };
 }
 
 export function criarPainelDemo(opcoes: OpcoesDemo = {}): Painel {
@@ -224,7 +259,6 @@ export function criarPainelDemo(opcoes: OpcoesDemo = {}): Painel {
       raioMetros: s.raioMetros,
       versao: 1,
       historico,
-      fora: false,
     });
     proximaDemanda = Math.max(proximaDemanda, s.id + 1);
   }
@@ -244,6 +278,7 @@ export function criarPainelDemo(opcoes: OpcoesDemo = {}): Painel {
       imagens: Array.from({ length: s.fotos }, (_, i) => ({ id: `${s.id}-${i + 1}` })),
       codigoRastreio: s.codigoRastreio,
       ...(s.endereco === undefined ? {} : { endereco: s.endereco }),
+      rodada: 1,
     });
   }
   for (const [id, lista] of Object.entries(semente.candidatas)) {
@@ -290,14 +325,31 @@ export function criarPainelDemo(opcoes: OpcoesDemo = {}): Painel {
         }),
       ),
       transicoesPermitidas: TRANSICOES[d.status],
+      unioes: unioesDe(d.id),
       versao: String(d.versao),
       totalOcorrencias: base.relatos,
+      posicao: posicaoDemo(d.id),
     };
+  }
+
+  /** Direct absorptions only (A-13), oldest first, then by the absorbed id. */
+  function unioesDe(destinoId: number): UniaoDemanda[] {
+    const lista: UniaoDemanda[] = [];
+    for (const d of demandas.values()) {
+      if (d.unida?.destinoId !== destinoId) continue;
+      lista.push({
+        demandaId: d.id,
+        ...(d.numeroProtocolo === undefined ? {} : { numeroProtocolo: d.numeroProtocolo }),
+        em: instante(d.unida.em),
+        gestorNome: d.unida.gestorNome,
+      });
+    }
+    return lista.sort((a, b) => a.em.localeCompare(b.em) || a.demandaId - b.demandaId);
   }
 
   const demandaVisivel = (id: number): DemandaEstado | undefined => {
     const d = demandas.get(id);
-    return d === undefined || d.fora ? undefined : d;
+    return d === undefined || d.unida !== undefined ? undefined : d;
   };
 
   const encerrada = (d: DemandaEstado): boolean => STATUS_ENCERRADOS.includes(d.status);
@@ -316,7 +368,12 @@ export function criarPainelDemo(opcoes: OpcoesDemo = {}): Painel {
     };
   }
 
-  function criarDemanda(o: OcorrenciaEstado, raioMetros: number): DemandaEstado {
+  /** `autor` is absent when the system (matching) creates it. */
+  function criarDemanda(
+    o: OcorrenciaEstado,
+    raioMetros: number,
+    autor: { gestorNome?: string } = { gestorNome: NOME_GESTOR_DEMO },
+  ): DemandaEstado {
     const em: Momento = { fixo: agora() };
     const nova: DemandaEstado = {
       id: proximaDemanda++,
@@ -326,12 +383,14 @@ export function criarPainelDemo(opcoes: OpcoesDemo = {}): Painel {
       ...(o.endereco === undefined ? {} : { endereco: o.endereco }),
       raioMetros,
       versao: 1,
-      historico: [{ status: "ABERTA", em, gestorNome: NOME_GESTOR_DEMO }],
-      fora: false,
+      historico: [{ status: "ABERTA", em, ...autor }],
     };
     demandas.set(nova.id, nova);
     return nova;
   }
+
+  const maisRecentesPrimeiro = (a: OcorrenciaEstado, b: OcorrenciaEstado): number =>
+    quando(b.criadoEm).getTime() - quando(a.criadoEm).getTime() || b.id - a.id;
 
   function itemRevisao(o: OcorrenciaEstado): ItemRevisao | undefined {
     const categoria = categoriaPorId(o.categoriaId);
@@ -339,7 +398,9 @@ export function criarPainelDemo(opcoes: OpcoesDemo = {}): Painel {
     const candidatas: CandidataRevisao[] = [];
     for (const c of candidatasRevisao.get(o.id) ?? []) {
       const d = demandaVisivel(c.demandaId);
-      const r = d === undefined ? undefined : resumo(d);
+      // Only visible demandas of the occurrence's current category are candidates (A-10).
+      if (d === undefined || d.categoriaId !== o.categoriaId) continue;
+      const r = resumo(d);
       if (r === undefined) continue;
       candidatas.push({
         demanda: r,
@@ -350,19 +411,26 @@ export function criarPainelDemo(opcoes: OpcoesDemo = {}): Painel {
         distanciaMetros: c.distanciaMetros,
         raioMetros: c.raioMetros,
         imagens: ocorrenciasDe(c.demandaId)
+          .sort(maisRecentesPrimeiro)
           .flatMap((x) => x.imagens)
-          .slice(0, 3)
+          .slice(0, MAX_IMAGENS_CANDIDATA)
           .map((i) => ({ ...i })),
       });
     }
     candidatas.sort((a, b) => b.scoreFinal - a.scoreFinal || a.demanda.id - b.demanda.id);
     return {
       ocorrencia: {
-        ...dominioOcorrencia(o),
+        id: o.id,
         codigoRastreio: o.codigoRastreio,
         categoria,
+        criadoEm: instante(o.criadoEm),
+        descricao: o.descricao,
+        ...(o.precisaoGps === undefined ? {} : { precisaoGps: o.precisaoGps }),
+        identificada: o.identificada,
+        imagens: o.imagens.map((i) => ({ ...i })),
         ...(o.endereco === undefined ? {} : { endereco: o.endereco }),
       },
+      rodada: o.rodada,
       candidatas,
     };
   }
@@ -374,7 +442,7 @@ export function criarPainelDemo(opcoes: OpcoesDemo = {}): Painel {
 
   const contaAba = (aba: Aba): number =>
     [...demandas.values()].filter(
-      (d) => !d.fora && (aba === "abertas" ? !encerrada(d) : encerrada(d)),
+      (d) => d.unida === undefined && (aba === "abertas" ? !encerrada(d) : encerrada(d)),
     ).length;
 
   // --- authentication ------------------------------------------------------
@@ -420,6 +488,20 @@ export function criarPainelDemo(opcoes: OpcoesDemo = {}): Painel {
         gestor: { nome: NOME_GESTOR_DEMO, papel: papelDemo },
       });
     },
+    // Demo: any e-mail with an "@" and a non-empty password signs in as the fictional manager.
+    async entrarComSenha(pedido) {
+      if (!pedido.email.includes("@") || pedido.senha === "") {
+        return falhou({ tipo: "credenciaisInvalidas" });
+      }
+      const token = `demo-${randomUUID()}`;
+      const expira = agora().getTime() + DURACAO_SESSAO_MS;
+      sessoes.set(token, expira);
+      return ok({
+        token,
+        expiraEm: new Date(expira).toISOString(),
+        gestor: { nome: NOME_GESTOR_DEMO, papel: papelDemo },
+      });
+    },
     async encerrar(token) {
       if (!sessaoValida(token)) return falhou({ tipo: "naoAutenticado" });
       sessoes.delete(token);
@@ -454,6 +536,17 @@ export function criarPainelDemo(opcoes: OpcoesDemo = {}): Painel {
     const naoEncontrado = <T>(): Resultado<T> => falhou({ tipo: "naoEncontrado" });
     const conflito = <T>(): Resultado<T> => falhou({ tipo: "conflito" });
 
+    /**
+     * The occurrence a split or category change is about, with the demanda it is in; `undefined`
+     * for an unknown occurrence and for one without a demanda.
+     */
+    function ocorrenciaComDemanda(
+      ocorrenciaId: number,
+    ): { o: OcorrenciaEstado; demandaId: number } | undefined {
+      const o = ocorrencias.get(ocorrenciaId);
+      return o === undefined || o.demandaId === null ? undefined : { o, demandaId: o.demandaId };
+    }
+
     return {
       suportaBairro: true,
 
@@ -476,7 +569,7 @@ export function criarPainelDemo(opcoes: OpcoesDemo = {}): Painel {
           const textoQ = q.toLowerCase();
 
           const itens = [...demandas.values()]
-            .filter((d) => !d.fora && statusDaAba.includes(d.status))
+            .filter((d) => d.unida === undefined && statusDaAba.includes(d.status))
             .filter((d) => filtro.status === undefined || d.status === filtro.status)
             .filter((d) => filtro.categoriaId === undefined || d.categoriaId === filtro.categoriaId)
             .filter((d) => filtro.bairro === undefined || d.bairro === filtro.bairro)
@@ -535,13 +628,39 @@ export function criarPainelDemo(opcoes: OpcoesDemo = {}): Painel {
           return det === undefined ? naoEncontrado() : ok(det);
         }),
 
+      mapa: () =>
+        com(() => {
+          const abertas = [...demandas.values()]
+            .filter((d) => d.unida === undefined && STATUS_ABERTOS.includes(d.status))
+            .sort(
+              (a, b) =>
+                ocorrenciasDe(b.id).length - ocorrenciasDe(a.id).length ||
+                quando(a.criadoEm).getTime() - quando(b.criadoEm).getTime() ||
+                a.id - b.id,
+            );
+          const itens: DemandaNoMapa[] = [];
+          abertas.forEach((d, indice) => {
+            const r = resumo(d);
+            if (r === undefined) return;
+            itens.push({
+              id: r.id,
+              categoria: r.categoria,
+              status: r.status,
+              relatos: r.relatos,
+              posicaoFila: indice + 1,
+              posicao: posicaoDemo(d.id),
+              criadoEm: r.criadoEm,
+              ...(r.numeroProtocolo === undefined ? {} : { numeroProtocolo: r.numeroProtocolo }),
+            });
+          });
+          return ok({ itens, truncado: false });
+        }),
+
       ocorrencias: (demandaId: number, pag: PaginacaoOcorrencias) =>
         com(() => {
           if (demandaVisivel(demandaId) === undefined) return naoEncontrado();
           if (!paginaValida(pag.pagina, pag.tamanho)) return invalido("pagina");
-          const todas = ocorrenciasDe(demandaId).sort(
-            (a, b) => quando(b.criadoEm).getTime() - quando(a.criadoEm).getTime() || b.id - a.id,
-          );
+          const todas = ocorrenciasDe(demandaId).sort(maisRecentesPrimeiro);
           const de = (pag.pagina - 1) * pag.tamanho;
           return ok({
             itens: todas.slice(de, de + pag.tamanho).map(dominioOcorrencia),
@@ -627,10 +746,11 @@ export function criarPainelDemo(opcoes: OpcoesDemo = {}): Painel {
           const texto = q?.trim().toLowerCase() ?? "";
           const lista: CandidataUniao[] = [];
           for (const d of demandas.values()) {
-            if (d.fora || d.id === atual.id || encerrada(d)) continue;
+            if (d.unida !== undefined || d.id === atual.id || encerrada(d)) continue;
             if (d.categoriaId !== atual.categoriaId) continue;
             if (
               texto !== "" &&
+              !(d.numeroProtocolo?.toLowerCase().includes(texto) ?? false) &&
               !(d.endereco?.toLowerCase().includes(texto) ?? false) &&
               String(d.id) !== texto
             ) {
@@ -638,73 +758,131 @@ export function criarPainelDemo(opcoes: OpcoesDemo = {}): Painel {
             }
             const r = resumo(d);
             if (r === undefined) continue;
-            lista.push({ demanda: r, distanciaMetros: 20 + Math.abs(d.id - atual.id) * 37 });
+            lista.push({
+              demanda: r,
+              versao: String(d.versao),
+              distanciaMetros: 20 + Math.abs(d.id - atual.id) * 37,
+            });
           }
           return ok(
-            lista.sort(
-              (a, b) => a.distanciaMetros - b.distanciaMetros || a.demanda.id - b.demanda.id,
-            ),
+            lista
+              .sort(
+                (a, b) => a.distanciaMetros - b.distanciaMetros || a.demanda.id - b.demanda.id,
+              )
+              .slice(0, MAX_CANDIDATAS_UNIAO),
           );
         }),
 
       unir: (pedido: UnirDemandas) =>
         com(() => {
+          // Same order of refusals as the backend; nothing is written on any of them.
+          if (pedido.origemId === pedido.demandaId) return invalido("origemId");
           const destino = demandaVisivel(pedido.demandaId);
           const origem = demandaVisivel(pedido.origemId);
           if (destino === undefined || origem === undefined) return naoEncontrado();
-          if (destino.id === origem.id) return invalido("origemId");
-          if (pedido.versao !== String(destino.versao)) return conflito();
-          if (encerrada(destino) || encerrada(origem)) return conflito();
           if (destino.categoriaId !== origem.categoriaId) return invalido("origemId");
-          for (const o of ocorrenciasDe(origem.id)) o.demandaId = destino.id;
-          origem.fora = true;
+          if (encerrada(destino) || encerrada(origem)) {
+            return falhou({ tipo: "conflito", causa: "demandaEncerrada" });
+          }
+          if (
+            pedido.versao !== String(destino.versao) ||
+            pedido.versaoOrigem !== String(origem.versao)
+          ) {
+            return conflito();
+          }
+          for (const o of ocorrenciasDe(origem.id)) {
+            o.demandaId = destino.id;
+            o.origem = "MANUAL";
+            delete o.revisadaPor;
+          }
+          origem.unida = {
+            destinoId: destino.id,
+            em: { fixo: agora() },
+            gestorNome: NOME_GESTOR_DEMO,
+          };
+          origem.versao += 1;
           destino.versao += 1;
-          return ok(undefined);
+          const det = detalhe(destino);
+          return det === undefined ? naoEncontrado() : ok(det);
         }),
 
-      separar: (ocorrenciaId) =>
+      separar: (pedido: SepararOcorrencia) =>
         com(() => {
-          const o = ocorrencias.get(ocorrenciaId);
-          const d = o?.demandaId == null ? undefined : demandaVisivel(o.demandaId);
-          if (o === undefined || d === undefined) return naoEncontrado();
-          if (encerrada(d)) return conflito();
-          if (ocorrenciasDe(d.id).length < 2) return invalido("ocorrenciaId");
+          // Same order of refusals as the backend; nothing is written on any of them.
+          const achada = ocorrenciaComDemanda(pedido.ocorrenciaId);
+          if (achada === undefined) return naoEncontrado();
+          if (achada.demandaId !== pedido.demandaId) return conflito();
+          const d = demandaVisivel(achada.demandaId);
+          if (d === undefined) return conflito(); // merged
+          if (pedido.versao !== String(d.versao)) return conflito();
+          if (encerrada(d)) return falhou({ tipo: "conflito", causa: "demandaEncerrada" });
+          if (ocorrenciasDe(d.id).length < 2) {
+            return falhou({ tipo: "conflito", causa: "ocorrenciaUnica" });
+          }
+          const { o } = achada;
           const nova = criarDemanda(o, d.raioMetros);
           o.demandaId = nova.id;
           o.origem = "MANUAL";
+          delete o.revisadaPor;
           d.versao += 1;
           return ok({ demandaNovaId: nova.id });
         }),
 
-      corrigirCategoria: (ocorrenciaId, categoriaId) =>
-        com(() => {
-          const o = ocorrencias.get(ocorrenciaId);
-          const d = o?.demandaId == null ? undefined : demandaVisivel(o.demandaId);
-          if (o === undefined || d === undefined) return naoEncontrado();
-          if (categoriaPorId(categoriaId) === undefined) return naoEncontrado();
+      corrigirCategoria: (pedido: CorrigirCategoria) =>
+        com((): Resultado<ResultadoCategoria> => {
+          // Same order of refusals as the backend; nothing is written on any of them.
+          const { categoriaId } = pedido;
+          const achada = ocorrenciaComDemanda(pedido.ocorrenciaId);
+          if (achada === undefined) return naoEncontrado();
+          if (achada.demandaId !== pedido.demandaId) return conflito();
+          if (categoriaPorId(categoriaId) === undefined) return invalido("categoriaId");
+          const d = demandaVisivel(achada.demandaId);
+          if (d === undefined) return conflito(); // merged
+          if (pedido.versao !== String(d.versao)) return conflito();
+          const { o } = achada;
           if (categoriaId === o.categoriaId) return invalido("categoriaId");
-          if (encerrada(d)) return conflito();
+          if (encerrada(d)) return falhou({ tipo: "conflito", causa: "demandaEncerrada" });
+          const unica = ocorrenciasDe(d.id).length === 1;
           o.categoriaId = categoriaId;
-          o.origem = "MANUAL";
-          const alvo = [...demandas.values()].find(
-            (x) => !x.fora && !encerrada(x) && x.categoriaId === categoriaId,
-          );
-          // Both ends change, so both versions advance (optimistic concurrency).
-          if (alvo !== undefined) alvo.versao += 1;
-          o.demandaId = (alvo ?? criarDemanda(o, d.raioMetros)).id;
           d.versao += 1;
-          if (ocorrenciasDe(d.id).length === 0) d.fora = true;
-          return ok(undefined);
+          if (unica) {
+            // The whole demanda takes the category; the link and its origin stay.
+            d.categoriaId = categoriaId;
+            return ok({ reavaliacao: false, demandaId: d.id });
+          }
+          // DEMO ASSUMPTION: the demo has no matching, so the occurrence is linked again at once,
+          // to the first open demanda of the new category or to a new one. A system link: no
+          // manager is its author and no other `versao` moves.
+          const alvo =
+            [...demandas.values()].find(
+              (x) => x.unida === undefined && !encerrada(x) && x.categoriaId === categoriaId,
+            ) ?? criarDemanda(o, d.raioMetros, {});
+          o.demandaId = alvo.id;
+          o.origem = "AUTOMATICA";
+          delete o.revisadaPor;
+          return ok({ reavaliacao: true });
         }),
 
-      revisoes: () =>
+      revisoes: ({ pagina, tamanho }: PaginacaoRevisoes) =>
         com(() => {
-          const itens: ItemRevisao[] = [];
+          if (!Number.isInteger(pagina) || pagina < 1) return invalido("pagina");
+          if (!Number.isInteger(tamanho) || tamanho < 1 || tamanho > MAX_TAMANHO_PAGINA) {
+            return invalido("tamanho");
+          }
+          const de = (pagina - 1) * tamanho;
+          if (de > MAX_DESLOCAMENTO_REVISOES) return invalido("pagina");
+          const itens: ItemFilaRevisao[] = [];
           for (const o of emRevisao()) {
             const item = itemRevisao(o);
-            if (item !== undefined) itens.push(item);
+            if (item === undefined) continue;
+            itens.push({
+              ocorrenciaId: o.id,
+              categoria: item.ocorrencia.categoria,
+              criadoEm: item.ocorrencia.criadoEm,
+              candidatas: item.candidatas.length,
+            });
           }
-          return ok(itens);
+          return ok({ itens: itens.slice(de, de + tamanho), total: itens.length });
         }),
 
       revisao: (ocorrenciaId) =>
@@ -716,31 +894,47 @@ export function criarPainelDemo(opcoes: OpcoesDemo = {}): Painel {
         }),
 
       decidirRevisao: (decisao: DecisaoRevisao) =>
-        com(() => {
+        com((): Resultado<ResultadoRevisao> => {
+          const { rodada } = decisao;
+          if (!Number.isInteger(rodada) || rodada < 1 || rodada > MAX_RODADA) {
+            return invalido("rodada");
+          }
           const o = ocorrencias.get(decisao.ocorrenciaId);
           if (o === undefined) return naoEncontrado();
-          // Already decided by another manager.
-          if (o.demandaId !== null) return conflito();
+          // Already decided by another manager, or the candidates are of another round.
+          if (o.demandaId !== null || o.rodada !== rodada) return conflito();
+          if (decisao.decisao === "REPROCESSAR") {
+            // DEMO ASSUMPTION: the demo has no matching, so the occurrence is back in review
+            // at once, in a new round, with the same candidates.
+            o.rodada += 1;
+            return ok({ decisao: "REPROCESSAR" });
+          }
           if (decisao.decisao === "ASSOCIAR") {
-            const candidata = (candidatasRevisao.get(o.id) ?? []).find(
-              (c) => c.demandaId === decisao.demandaId,
+            const listada = itemRevisao(o)?.candidatas.some(
+              (c) => c.demanda.id === decisao.demandaId,
             );
             const d = demandaVisivel(decisao.demandaId);
-            if (candidata === undefined || d === undefined) return invalido("demandaId");
-            // B11 requirement: a closed demanda is refused with its own failure (a field error
-            // on `demandaId`), never the "already decided" conflict above, and nothing is written.
-            if (encerrada(d)) return invalido("demandaId");
+            if (listada !== true || d === undefined) return invalido("demandaId");
+            // A closed demanda is refused with its own failure, never the "already decided"
+            // conflict above, and nothing is written.
+            if (encerrada(d)) {
+              return falhou({
+                tipo: "requisicaoInvalida",
+                campos: ["demandaId"],
+                causa: "demandaEncerrada",
+              });
+            }
             o.demandaId = d.id;
             o.origem = "REVISAO";
             o.revisadaPor = NOME_GESTOR_DEMO;
             d.versao += 1;
-            return ok({ demandaId: d.id });
+            return ok({ decisao: "ASSOCIAR", demandaId: d.id });
           }
           const nova = criarDemanda(o, 50);
           o.demandaId = nova.id;
           o.origem = "REVISAO";
           o.revisadaPor = NOME_GESTOR_DEMO;
-          return ok({ demandaId: nova.id });
+          return ok({ decisao: "NOVA_DEMANDA", demandaId: nova.id });
         }),
     };
   }

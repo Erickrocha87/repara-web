@@ -1,7 +1,8 @@
 /**
- * Domain of the manager panel. These shapes follow the PROPOSED backend
- * contract (spec B1 to B14) and are not backend facts: the real adapters (T15)
- * adjust to the published contract, the screens do not. Dates are ISO-8601 UTC
+ * Domain of the manager panel. These shapes started from the proposed backend
+ * contract (spec B1 to B14) and are not backend facts: the HTTP adapter
+ * (`painel-http.ts`) maps the published contract (`docs/API_CONTRACT.md`) onto
+ * them, the screens do not. Dates are ISO-8601 UTC
  * strings (backend `Instant`). Domain terms keep their Portuguese names.
  */
 
@@ -44,6 +45,9 @@ export type InicioLogin = { nonce: string; vinculo: string; expiraEm: string };
 
 /** The ID token the server obtained from Google and the `vinculo` of its nonce. */
 export type PedidoEntrada = { idToken: string; vinculo: string };
+
+/** E-mail and password sign-in (`POST /gestor/sessao/senha`). Never logged, never in a URL. */
+export type PedidoEntradaSenha = { email: string; senha: string };
 
 /**
  * Stand-in "ID token" of demo mode, where nothing contacts Google. Only the demo
@@ -138,9 +142,23 @@ export type EventoHistorico = {
   motivo?: string;
 };
 
+/**
+ * A demanda absorbed directly into this one by a union (`unioes` of the detail, oldest first).
+ * Free text (`gestorNome`, `numeroProtocolo`) is rendered as text only. The absorbed id answers
+ * `404` on the detail route, so it is shown without a link.
+ */
+export type UniaoDemanda = {
+  demandaId: number;
+  numeroProtocolo?: string;
+  em: string;
+  gestorNome: string;
+};
+
 export type DemandaDetalhe = DemandaResumo & {
   raioAgrupamentoMetros: number;
   historico: readonly EventoHistorico[];
+  /** Demandas absorbed into this one by a union; `[]` when none. */
+  unioes: readonly UniaoDemanda[];
   /**
    * Statuses the manager may move this demanda to. For a closed demanda these are the
    * reopening targets (used by the screens), so a non-empty list does NOT mean open:
@@ -150,6 +168,34 @@ export type DemandaDetalhe = DemandaResumo & {
   /** Optimistic-concurrency token; send it back on every mutation. */
   versao: string;
   totalOcorrencias: number;
+  /**
+   * Position SNAPPED to the backend's privacy grid (about 55 m), for the mini-map. Absent when the
+   * backend does not send it. Never a citizen's exact point.
+   */
+  posicao?: Posicao;
+};
+
+/** WGS-84 degrees. */
+export type Posicao = { latitude: number; longitude: number };
+
+/** One open demanda on the panel map (`GET /gestor/demandas/mapa`). */
+export type DemandaNoMapa = {
+  id: number;
+  categoria: Categoria;
+  status: StatusDemanda;
+  relatos: number;
+  /** 1-based rank in the queue of open demandas. */
+  posicaoFila: number;
+  /** Snapped to the privacy grid: several demandas may share one point. */
+  posicao: Posicao;
+  criadoEm: string;
+  numeroProtocolo?: string;
+};
+
+export type MapaDemandas = {
+  itens: readonly DemandaNoMapa[];
+  /** More open demandas exist than were returned. */
+  truncado: boolean;
 };
 
 export type OrigemOcorrencia = "AUTOMATICA" | "REVISAO" | "MANUAL";
@@ -193,6 +239,8 @@ export type AlterarSituacao = {
 
 export type CandidataUniao = {
   demanda: DemandaResumo;
+  /** Optimistic-concurrency token of the candidate: send it back as `versaoOrigem`. */
+  versao: string;
   distanciaMetros: number;
 };
 
@@ -201,13 +249,69 @@ export type UnirDemandas = {
   demandaId: number;
   /** Demanda absorbed. */
   origemId: number;
+  /** `versao` of the demanda that stays. */
+  versao: string;
+  /** `versao` of the absorbed demanda. */
+  versaoOrigem: string;
+};
+
+export type SepararOcorrencia = {
+  ocorrenciaId: number;
+  /** The demanda the manager is seeing the occurrence in. */
+  demandaId: number;
+  /** The `versao` of that demanda. */
   versao: string;
 };
 
-export type OcorrenciaEmRevisao = Ocorrencia & {
-  /** Canonical tracking code (8 Crockford characters). */
+export type CorrigirCategoria = SepararOcorrencia & {
+  /** The new category. */
+  categoriaId: number;
+};
+
+/**
+ * `reavaliacao: false`: the occurrence was the only one, so the whole demanda (`demandaId`) took
+ * the category. `true`: the occurrence left the demanda and is matched again; it has no demanda
+ * meanwhile.
+ */
+export type ResultadoCategoria =
+  | { reavaliacao: false; demandaId: number }
+  | { reavaliacao: true };
+
+/** Deepest offset of the review list, `(pagina - 1) * tamanho` (backend rule). */
+export const MAX_DESLOCAMENTO_REVISOES = 10_000;
+
+/** Largest `rodada` (matching round) of a review; the smallest is 1 (backend rule). */
+export const MAX_RODADA = 32_767;
+
+/** Item of the review list. Carries no tracking code nor free text. */
+export type ItemFilaRevisao = {
+  ocorrenciaId: number;
+  categoria: Categoria;
+  criadoEm: string;
+  /** How many candidates the current round has (may be 0). */
+  candidatas: number;
+};
+
+export type PaginaRevisoes = {
+  itens: readonly ItemFilaRevisao[];
+  total: number;
+};
+
+export type PaginacaoRevisoes = { pagina: number; tamanho: number };
+
+/** The occurrence of a review detail. It has no distance, origin or reviewer. */
+export type OcorrenciaEmRevisao = {
+  id: number;
+  /** Canonical tracking code (8 Crockford characters). A read capability: never log it. */
   codigoRastreio: string;
   categoria: Categoria;
+  criadoEm: string;
+  /** Free text from a citizen: render as text only. */
+  descricao: string;
+  precisaoGps?: number;
+  /** Whether the author has an account. The identity is never exposed (A3). */
+  identificada: boolean;
+  imagens: readonly ImagemRef[];
   endereco?: string;
 };
 
@@ -223,15 +327,25 @@ export type CandidataRevisao = {
   imagens: readonly ImagemRef[];
 };
 
+/** Review detail of one occurrence. */
 export type ItemRevisao = {
   ocorrencia: OcorrenciaEmRevisao;
+  /** Matching round (1 to `MAX_RODADA`); send it back with the decision. */
+  rodada: number;
   /** 0 to N candidates, highest `scoreFinal` first. */
   candidatas: readonly CandidataRevisao[];
 };
 
 export type DecisaoRevisao =
-  | { decisao: "ASSOCIAR"; ocorrenciaId: number; demandaId: number }
-  | { decisao: "NAO_ASSOCIAR"; ocorrenciaId: number };
+  | { decisao: "ASSOCIAR"; ocorrenciaId: number; demandaId: number; rodada: number }
+  | { decisao: "NOVA_DEMANDA"; ocorrenciaId: number; rodada: number }
+  /** Sends the occurrence back to matching. */
+  | { decisao: "REPROCESSAR"; ocorrenciaId: number; rodada: number };
+
+/** `demandaId` is the demanda the occurrence ended up in; a reprocessing has none. */
+export type ResultadoRevisao =
+  | { decisao: "ASSOCIAR" | "NOVA_DEMANDA"; demandaId: number }
+  | { decisao: "REPROCESSAR" };
 
 export type Contadores = { demandasNaoEncerradas: number; revisoes: number };
 

@@ -5,6 +5,7 @@ import {
   obterConfig,
   type PainelConfig,
 } from "@/server/config";
+import { criarPainelHttp } from "./painel-http";
 import type { Painel } from "./portas";
 
 // This file is the ONLY place allowed to import `@/server/demo` (ESLint
@@ -13,24 +14,14 @@ import type { Painel } from "./portas";
 // literal `process.env.NODE_ENV !== "production"` test so that Next replaces
 // the test at build time and drops the demo chunk from production output.
 
-/** `api` mode has no adapter yet. See `erro-configuracao.ts` for the pt-BR text. */
-export class AdaptadorIndisponivelError extends Error {
-  readonly tipo = "adaptadorIndisponivel" as const;
-
-  constructor() {
-    super(
-      "O adaptador HTTP do painel ainda não existe (T15, depende do contrato do backend). Use PAINEL_MODO=demo fora de produção.",
-    );
-    this.name = "AdaptadorIndisponivelError";
-  }
-}
-
 /**
  * Chooses the panel implementation from the validated config. Demo in
  * production is refused here too (defense in depth: `lerConfig` already does).
  * `NODE_ENV` is read directly so the bundler can fold the check.
  */
-export async function criarPainel(config: Pick<PainelConfig, "modo">): Promise<Painel> {
+export async function criarPainel(
+  config: Pick<PainelConfig, "modo" | "apiBaseUrl" | "chaveIp">,
+): Promise<Painel> {
   if (config.modo === "demo") {
     if (process.env.NODE_ENV !== "production") {
       const { criarPainelDemo } = await import("@/server/demo");
@@ -40,8 +31,14 @@ export async function criarPainel(config: Pick<PainelConfig, "modo">): Promise<P
       { variavel: "PAINEL_MODO", mensagem: "O modo demo não é permitido em produção." },
     ]);
   }
-  // Real adapters (T15) plug in here once the backend publishes its contract.
-  throw new AdaptadorIndisponivelError();
+  const { apiBaseUrl, chaveIp } = config;
+  // Defensive: `lerConfig` already refuses `api` mode without a backend URL.
+  if (apiBaseUrl === undefined || apiBaseUrl === "") {
+    throw new ConfigInvalidaError([
+      { variavel: "REPARA_API_BASE_URL", mensagem: "Defina o endereço do backend." },
+    ]);
+  }
+  return criarPainelHttp({ apiBaseUrl, chaveIp });
 }
 
 // The cached panel (and, in demo mode, its in-memory state and sessions) lives

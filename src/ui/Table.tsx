@@ -27,12 +27,12 @@ export function Th({
   return (
     <th
       scope={scope}
-      className={cn("border-b border-line px-3 py-2.5 text-[13.5px] font-bold text-ink-3", className)}
+      className={cn("h-11 border-b border-line px-4 text-[13px] font-semibold whitespace-nowrap text-ink-3", className)}
       {...rest}
     />
   );
 }
 
 export function Td({ className, ...rest }: HTMLAttributes<HTMLTableCellElement>) {
-  return <td className={cn("border-b border-line px-3 py-3 align-middle", className)} {...rest} />;
+  return <td className={cn("h-[60px] border-b border-line px-4 align-middle", className)} {...rest} />;
 }

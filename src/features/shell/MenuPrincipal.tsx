@@ -16,11 +16,11 @@ type ItemDoMenu = {
   contador?: { chave: keyof Contadores; descricao: string };
   /** Shown only to an administrator (the page checks the role again; this is navigation only). */
   somenteAdministrador?: boolean;
+  /** The counter is a call to action (design "nav-c-hot"): a pill in the "Aberta" colours. */
+  destaque?: boolean;
 };
 
-/**
- * Entries of the side menu. "Mapa" is out of scope (spec A14).
- */
+/** Entries of the side menu, as in the design: queue, review, map; then the admin entries. */
 export const ITENS_DO_MENU: readonly ItemDoMenu[] = [
   {
     href: "/demandas",
@@ -30,9 +30,15 @@ export const ITENS_DO_MENU: readonly ItemDoMenu[] = [
   },
   {
     href: "/revisao",
-    rotulo: "Revisão",
+    rotulo: "Em revisão",
     icone: "review",
     contador: { chave: "revisoes", descricao: "para revisar" },
+    destaque: true,
+  },
+  {
+    href: "/mapa",
+    rotulo: "Mapa",
+    icone: "map",
   },
   {
     href: "/admin/servidores",
@@ -65,7 +71,7 @@ export function MenuPrincipal({
   const pathname = usePathname();
   return (
     <nav aria-label="Principal" aria-busy={carregando || undefined}>
-      <ul className="flex flex-col gap-1">
+      <ul className="flex flex-col gap-0.5">
         {ITENS_DO_MENU.filter((item) => administrador || item.somenteAdministrador !== true).map((item) => {
           const atual = ativo(pathname, item.href);
           const quantidade = item.contador ? contadores?.[item.contador.chave] : undefined;
@@ -75,16 +81,25 @@ export function MenuPrincipal({
                 href={item.href}
                 aria-current={atual ? "page" : undefined}
                 className={cn(
-                  "flex items-center gap-3 rounded-10 px-3 py-2.5 text-[14.5px] font-bold",
-                  atual ? "bg-brand-tint text-brand-ink" : "text-ink-2 hover:bg-canvas",
+                  "flex h-[42px] items-center gap-3 rounded-10 px-3 text-[15px] font-semibold",
+                  atual ? "bg-brand-tint text-brand-ink" : "text-ink-2 hover:bg-canvas hover:text-ink",
                 )}
               >
-                <Icon name={item.icone} />
+                <Icon name={item.icone} size={20} />
                 <span className="flex-1">{item.rotulo}</span>
                 {item.contador && carregando ? <Skeleton className="h-5 w-7" /> : null}
                 {item.contador && quantidade !== undefined ? (
                   <>
-                    <span className="tabular-nums">{quantidade}</span>
+                    <span
+                      className={cn(
+                        "text-[13px] font-bold tabular-nums",
+                        item.destaque && quantidade > 0
+                          ? "flex h-[22px] min-w-[22px] items-center justify-center rounded-pill bg-situacao-aberta-bg px-[7px] text-situacao-aberta-fg"
+                          : "text-ink-3",
+                      )}
+                    >
+                      {quantidade}
+                    </span>
                     <span className="sr-only">{item.contador.descricao}</span>
                   </>
                 ) : null}

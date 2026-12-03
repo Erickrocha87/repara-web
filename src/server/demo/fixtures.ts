@@ -128,6 +128,8 @@ export function criarSementeDemo(): SementeDemo {
     ],
     candidatas: {
       101: [
+        // Another category than the occurrence's: never offered (A-10).
+        { demandaId: 3, scoreLocalizacao: 0.95, scoreFinal: 0.9, distanciaMetros: 12, raioMetros: 30 },
         { demandaId: 4, scoreLocalizacao: 0.91, scoreImagem: 0.52, scoreFinal: 0.71, distanciaMetros: 22, raioMetros: 50 },
         { demandaId: 1, scoreLocalizacao: 0.74, scoreImagem: 0.61, scoreDescricao: 0.4, scoreFinal: 0.63, distanciaMetros: 31, raioMetros: 50 },
       ],

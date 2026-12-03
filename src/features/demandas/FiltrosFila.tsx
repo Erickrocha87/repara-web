@@ -1,16 +1,52 @@
+"use client";
+
+import type { ChangeEvent } from "react";
+
 import type { Categoria } from "@/server/painel/dominio";
-import { Button } from "@/ui/Button";
-import { Select, TextField } from "@/ui/Field";
+import { Icon } from "@/ui/Icon";
 import { rotuloSituacao } from "@/ui/StatusPill";
 
 import { ROTA_FILA, statusDaAba, type ParametrosFila } from "./parametros";
 
+/** Design "sel": a 40 px select with an inset ring; the visible text is the current choice. */
+function Seletor({
+  rotulo,
+  name,
+  valor,
+  opcoes,
+}: {
+  rotulo: string;
+  name: string;
+  valor: string;
+  opcoes: readonly { value: string; label: string }[];
+}) {
+  const aoMudar = (evento: ChangeEvent<HTMLSelectElement>) => evento.currentTarget.form?.requestSubmit();
+  return (
+    <label className="relative">
+      <span className="sr-only">{rotulo}</span>
+      <select
+        name={name}
+        defaultValue={valor}
+        onChange={aoMudar}
+        className="h-10 cursor-pointer appearance-none rounded-11 bg-white pr-9 pl-3.5 text-[14px] font-semibold text-ink shadow-[inset_0_0_0_1px_var(--color-line-2)] hover:bg-canvas"
+      >
+        {opcoes.map((opcao) => (
+          <option key={opcao.value} value={opcao.value}>
+            {opcao.label}
+          </option>
+        ))}
+      </select>
+      <Icon name="down" size={16} className="pointer-events-none absolute top-3 right-3 text-ink-2" />
+    </label>
+  );
+}
+
 /**
- * Filters of the queue (spec AC-13): situacao (within the tab), categoria (from the
- * repository) and bairro (only when the repository backs it, B9). A plain GET form:
- * it works without JavaScript and the state stays in the URL. The search text rides
- * along as a hidden field; the page goes back to 1 because the form drops `pagina`.
- * "Limpar filtros" lives in the filtered empty state (AC-16).
+ * Filters of the queue (spec AC-13): situacao (within the tab), categoria (from the repository) and
+ * bairro (only when the repository backs it, B9). A plain GET form: a change submits it, and the
+ * "Aplicar filtros" button (visible on focus) keeps it usable without JavaScript. The state stays in
+ * the URL; the search text rides along as a hidden field; the page goes back to 1 because the form
+ * drops `pagina`. "Limpar filtros" lives in the filtered empty state (AC-16).
  */
 export function FiltrosFila({
   parametros,
@@ -22,16 +58,16 @@ export function FiltrosFila({
   suportaBairro: boolean;
 }) {
   return (
-    <form method="get" action={ROTA_FILA} aria-label="Filtros" className="flex flex-wrap items-end gap-4">
+    <form method="get" action={ROTA_FILA} aria-label="Filtros" className="flex flex-wrap items-center gap-3">
       {parametros.aba === "encerradas" ? <input type="hidden" name="aba" value="encerradas" /> : null}
       {parametros.q ? <input type="hidden" name="q" value={parametros.q} /> : null}
 
-      <Select
-        label="Situação"
+      <Seletor
+        rotulo="Situação"
         name="situacao"
-        defaultValue={parametros.situacao ?? ""}
-        options={[
-          { value: "", label: "Todas" },
+        valor={parametros.situacao ?? ""}
+        opcoes={[
+          { value: "", label: "Todas as situações" },
           ...statusDaAba(parametros.aba).map((status) => ({
             value: status,
             label: rotuloSituacao(status),
@@ -39,23 +75,35 @@ export function FiltrosFila({
         ]}
       />
       {categorias.length > 0 ? (
-        <Select
-          label="Categoria"
+        <Seletor
+          rotulo="Categoria"
           name="categoria"
-          defaultValue={parametros.categoria === undefined ? "" : String(parametros.categoria)}
-          options={[
-            { value: "", label: "Todas" },
+          valor={parametros.categoria === undefined ? "" : String(parametros.categoria)}
+          opcoes={[
+            { value: "", label: "Todas as categorias" },
             ...categorias.map((categoria) => ({ value: String(categoria.id), label: categoria.nome })),
           ]}
         />
       ) : null}
       {suportaBairro ? (
-        <TextField label="Bairro" name="bairro" defaultValue={parametros.bairro ?? ""} maxLength={80} />
+        <label className="relative">
+          <span className="sr-only">Bairro</span>
+          <input
+            name="bairro"
+            defaultValue={parametros.bairro ?? ""}
+            maxLength={80}
+            placeholder="Bairro"
+            className="h-10 w-44 rounded-11 bg-white px-3.5 text-[14px] font-semibold text-ink shadow-[inset_0_0_0_1px_var(--color-line-2)] placeholder:font-normal placeholder:text-ink-3"
+          />
+        </label>
       ) : null}
 
-      <Button type="submit" variant="secondary">
+      <button
+        type="submit"
+        className="sr-only cursor-pointer rounded-11 bg-white px-3.5 text-[14px] font-bold text-ink shadow-[inset_0_0_0_1px_var(--color-line-2)] focus:not-sr-only focus:h-10"
+      >
         Aplicar filtros
-      </Button>
+      </button>
     </form>
   );
 }

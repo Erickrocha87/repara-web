@@ -28,7 +28,8 @@ export type ContextoAcoesOcorrencia = {
  * position. The URL carries only the page count.
  *
  * With `acoes` each card also gets "Separar em nova demanda" and "Corrigir categoria" (T13);
- * their success notice is shown by `AvisosOcorrencias` around the list, since the card leaves it.
+ * their success notice is shown by `AvisosOcorrencias` around the list, since the card may leave it
+ * (it stays when a category correction answers `reavaliacao: false`).
  */
 export function ListaOcorrencias({
   demandaId,
@@ -46,17 +47,22 @@ export function ListaOcorrencias({
   const noTeto = paginasVisiveis >= MAX_PAGINAS_OCORRENCIAS;
 
   return (
-    <section aria-labelledby="titulo-ocorrencias" className="flex flex-col gap-4">
-      <h2 id="titulo-ocorrencias" className="text-[18px] font-extrabold text-ink">
-        Ocorrências
-      </h2>
+    <section aria-labelledby="titulo-ocorrencias" className="flex min-w-0 flex-col gap-3">
+      <div className="flex items-baseline gap-2.5">
+        <h2 id="titulo-ocorrencias" className="text-[18px] font-extrabold tracking-[-0.02em] text-ink">
+          Ocorrências
+        </h2>
+        <p className="text-[13.5px] text-ink-3">
+          {pagina.total === 1 ? "1 relato" : `${pagina.total} relatos`}, mais recentes primeiro
+        </p>
+      </div>
 
       <AvisosOcorrencias>
         {pagina.itens.length === 0 ? (
           <EmptyState title="Nenhuma ocorrência para mostrar." />
         ) : (
           <>
-            <ul className="flex flex-col gap-4">
+            <ul className="flex flex-col gap-3">
               {pagina.itens.map((ocorrencia) => (
                 <li key={ocorrencia.id}>
                   <OcorrenciaCard
@@ -85,7 +91,7 @@ export function ListaOcorrencias({
                 href={`/demandas/${demandaId}?mais=${paginasVisiveis + 1}`}
                 scroll={false}
                 prefetch={false}
-                className="self-start text-[14.5px] font-bold text-brand underline"
+                className="inline-flex min-h-[42px] items-center self-start rounded-11 bg-white px-4 text-[14.5px] font-bold text-ink shadow-[inset_0_0_0_1px_var(--color-line-2)] hover:bg-canvas"
               >
                 {proximas === 1 ? "Mostrar mais 1 ocorrência" : `Mostrar mais ${proximas} ocorrências`}
               </Link>

@@ -17,30 +17,30 @@ export function NovaOcorrencia({ ocorrencia }: { ocorrencia: OcorrenciaEmRevisao
   return (
     <section
       aria-label="Nova ocorrência"
-      className="flex flex-col gap-4 rounded-14 border border-line bg-white p-5"
+      className="flex flex-col gap-3.5 rounded-14 bg-white p-5 shadow-[inset_0_0_0_1px_var(--color-line)]"
     >
-      <header className="flex flex-wrap items-center gap-3">
-        <CategoriaIcon codigo={ocorrencia.categoria.codigo} size={36} />
-        <div className="flex flex-col">
-          <h2 className="text-[16px] font-bold text-ink">Nova ocorrência</h2>
-          <p className="text-[14px] text-ink-2">
-            {ocorrencia.categoria.nome} ·{" "}
-            <span className="font-bold tabular-nums text-ink">{codigo ?? "Código indisponível"}</span>
-          </p>
-        </div>
+      <header className="flex items-center justify-between gap-3">
+        <h2 className="text-[16px] font-bold tracking-[-0.01em] text-ink">Nova ocorrência</h2>
+        <span className="text-[13.5px] text-ink-3 tabular-nums">{codigo ?? "Código indisponível"}</span>
       </header>
 
-      <p className="text-[14.5px] text-ink-2">
-        {ocorrencia.endereco ? ocorrencia.endereco : "Endereço indisponível"}
-      </p>
+      <div className="flex items-center gap-2.5">
+        <CategoriaIcon codigo={ocorrencia.categoria.codigo} size={34} />
+        <div className="flex flex-col">
+          <span className="font-bold text-ink">{ocorrencia.categoria.nome}</span>
+          <span className="text-[13.5px] text-ink-3">
+            {ocorrencia.endereco ? ocorrencia.endereco : "Endereço indisponível"}
+          </span>
+        </div>
+      </div>
 
       {ocorrencia.imagens.length > 0 ? (
-        <FotoGrade fotos={ocorrencia.imagens} data={data ?? "data indisponível"} />
+        <FotoGrade fotos={ocorrencia.imagens} data={data ?? "data indisponível"} variante="grade" />
       ) : null}
 
-      <p className="whitespace-pre-line break-words text-[14.5px] text-ink">{ocorrencia.descricao}</p>
+      <p className="whitespace-pre-line break-words text-[15px] leading-normal text-ink">{ocorrencia.descricao}</p>
 
-      <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[13.5px] text-ink-3">
+      <p className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[13.5px] text-ink-2">
         <span className="inline-flex items-center gap-1.5">
           <Icon name={ocorrencia.identificada ? "user" : "anon"} size={16} />
           {ocorrencia.identificada ? "Relato com conta" : "Relato anônimo"}
@@ -51,7 +51,10 @@ export function NovaOcorrencia({ ocorrencia }: { ocorrencia: OcorrenciaEmRevisao
           <time dateTime={ocorrencia.criadoEm}>{data}</time>
         )}
         {ocorrencia.precisaoGps === undefined ? null : (
-          <span>GPS ±{Math.round(ocorrencia.precisaoGps)} m</span>
+          <span className="inline-flex items-center gap-1.5">
+            <Icon name="locate" size={16} />
+            GPS ±{Math.round(ocorrencia.precisaoGps)} m
+          </span>
         )}
       </p>
     </section>

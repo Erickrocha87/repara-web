@@ -2,9 +2,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { falhou, ok } from "@/server/api/falhas";
+import { ConfigInvalidaError } from "@/server/config";
 import type { Gestor } from "@/server/painel/dominio";
 import type { Painel } from "@/server/painel/portas";
-import { AdaptadorIndisponivelError } from "@/server/painel/repositorio";
 
 import { NOME_COOKIE } from "./cookie";
 import {
@@ -12,6 +12,7 @@ import {
   ehAdministrador,
   executarComoAdministrador,
   executarComSessao,
+  executarComSessaoSelada,
   getGestorAtual,
   lerSessaoPainel,
   lerSessaoSelada,
@@ -31,7 +32,13 @@ const mocks = vi.hoisted(() => ({
   jar: new Map<string, string>(),
   definidos: [] as { nome: string; valor: string; opcoes: Record<string, unknown> }[],
   obterPainel: vi.fn(),
+  connection: vi.fn(async () => undefined),
 }));
+
+vi.mock("next/server", async (importarOriginal) => {
+  const real = await importarOriginal<typeof import("next/server")>();
+  return { ...real, connection: mocks.connection };
+});
 
 vi.mock("next/headers", () => ({
   cookies: async () => ({
@@ -99,6 +106,8 @@ beforeEach(() => {
   painel = criarPainelFalso();
   mocks.obterPainel.mockReset();
   mocks.obterPainel.mockResolvedValue(painel);
+  mocks.connection.mockReset();
+  mocks.connection.mockImplementation(async () => undefined);
   vi.stubEnv("NODE_ENV", "development");
   process.env.PAINEL_MODO = "demo";
   process.env.PAINEL_SESSION_SECRET = SEGREDO;
@@ -238,10 +247,21 @@ describe("configuracao", () => {
     expect(mocks.obterPainel).not.toHaveBeenCalled();
   });
 
-  it("adaptador indisponivel (modo api sem T15) tambem vira configuracao", async () => {
-    mocks.obterPainel.mockRejectedValue(new AdaptadorIndisponivelError());
+  it("ConfigInvalidaError de obterPainel tambem vira configuracao", async () => {
+    mocks.obterPainel.mockRejectedValue(
+      new ConfigInvalidaError([
+        { variavel: "REPARA_API_BASE_URL", mensagem: "Defina o endereço do backend." },
+      ]),
+    );
     const r = await lerSessaoPainel();
-    expect(r).toMatchObject({ ok: false, falha: { motivo: "configuracao" } });
+    expect(r).toMatchObject({
+      ok: false,
+      falha: {
+        motivo: "configuracao",
+        erro: { tipo: "configInvalida", detalhes: [{ variavel: "REPARA_API_BASE_URL" }] },
+      },
+    });
+    expect(mocks.obterPainel).toHaveBeenCalledTimes(1);
   });
 
   it("qualquer outro erro e relancado", async () => {
@@ -291,6 +311,84 @@ describe("executarComSessao", () => {
   it("configuracao invalida vira falha de servidor", async () => {
     delete process.env.PAINEL_SESSION_SECRET;
     expect(await executarComSessao(vi.fn())).toEqual(falhou({ tipo: "servidor" }));
+  });
+});
+
+describe("executarComSessaoSelada (WD-A16)", () => {
+  describe("modo api", () => {
+    beforeEach(() => {
+      painel = { ...painel, modo: "api" };
+      mocks.obterPainel.mockResolvedValue(painel);
+      process.env.PAINEL_MODO = "api";
+      process.env.REPARA_API_BASE_URL = "https://api.exemplo.test";
+    });
+
+    it("entrega so o repositorio ligado ao token, sem chamar gestorAtual", async () => {
+      mocks.jar.set(NOME_COOKIE, cookieValido());
+      const fn = vi.fn(async () => ok("feito"));
+
+      expect(await executarComSessaoSelada(fn)).toEqual(ok("feito"));
+      expect(fn.mock.calls).toEqual([[{ repositorio: { ligadoAoToken: TOKEN } }]]);
+      expect(painel.gestorAtual).not.toHaveBeenCalled();
+      expect(mocks.definidos).toHaveLength(0);
+    });
+
+    it("sem cookie: naoAutenticado, sem chamar a funcao e sem escrever cookie", async () => {
+      const fn = vi.fn();
+
+      expect(await executarComSessaoSelada(fn)).toEqual(falhou({ tipo: "naoAutenticado" }));
+      expect(fn).not.toHaveBeenCalled();
+      expect(painel.repositorioPara).not.toHaveBeenCalled();
+      expect(mocks.definidos).toHaveLength(0);
+    });
+
+    it("uma excecao da funcao e relancada e nao apaga o cookie", async () => {
+      mocks.jar.set(NOME_COOKIE, cookieValido());
+
+      await expect(
+        executarComSessaoSelada(async () => {
+          throw new Error("boom");
+        }),
+      ).rejects.toThrow("boom");
+      expect(mocks.definidos).toHaveLength(0);
+    });
+
+    it("configuracao invalida vira falha de servidor", async () => {
+      delete process.env.PAINEL_SESSION_SECRET;
+
+      expect(await executarComSessaoSelada(vi.fn())).toEqual(falhou({ tipo: "servidor" }));
+    });
+  });
+
+  describe("modo demo (verificacao completa)", () => {
+    it("confere no backend e entrega so o repositorio", async () => {
+      mocks.jar.set(NOME_COOKIE, cookieValido());
+      const fn = vi.fn(async () => ok(undefined));
+
+      await executarComSessaoSelada(fn);
+
+      expect(painel.gestorAtual).toHaveBeenCalledWith(TOKEN);
+      expect(fn.mock.calls).toEqual([[{ repositorio: { ligadoAoToken: TOKEN } }]]);
+    });
+
+    it("vale o papel confirmado pelo backend, nao o do cookie", async () => {
+      mocks.jar.set(NOME_COOKIE, cookieValido());
+      painel.gestorAtual.mockResolvedValue(ok({ nome: "X", papel: "USUARIO" }));
+      const fn = vi.fn();
+
+      expect(await executarComSessaoSelada(fn)).toEqual(falhou({ tipo: "acessoNegado" }));
+      expect(fn).not.toHaveBeenCalled();
+      expect(mocks.definidos).toHaveLength(0);
+    });
+
+    it("um 401 durante a operacao apaga o cookie", async () => {
+      mocks.jar.set(NOME_COOKIE, cookieValido());
+
+      await executarComSessaoSelada(async () => falhou({ tipo: "naoAutenticado" }));
+
+      expect(mocks.definidos).toHaveLength(1);
+      expect(mocks.definidos[0]?.opcoes.maxAge).toBe(0);
+    });
   });
 });
 
@@ -344,6 +442,85 @@ describe("ehAdministrador", () => {
     expect(ehAdministrador({ papel: "ADMINISTRADOR" })).toBe(true);
     expect(ehAdministrador({ papel: "SERVIDOR_PUBLICO" })).toBe(false);
     expect(ehAdministrador({ papel: "USUARIO" })).toBe(false);
+  });
+});
+
+describe("so no momento da requisicao (connection)", () => {
+  const entradas: [string, () => Promise<unknown>][] = [
+    ["lerSessaoPainel", () => lerSessaoPainel()],
+    ["getGestorAtual", () => getGestorAtual()],
+    ["sessaoParaAcao", () => sessaoParaAcao()],
+    ["executarComSessao", () => executarComSessao(async () => ok(undefined))],
+    ["executarComoAdministrador", () => executarComoAdministrador(async () => ok(undefined))],
+    ["executarComSessaoSelada", () => executarComSessaoSelada(async () => ok(undefined))],
+    ["lerSessaoSelada", () => lerSessaoSelada()],
+  ];
+
+  it.each(entradas)("%s chama connection()", async (_nome, chamar) => {
+    mocks.jar.set(NOME_COOKIE, cookieValido());
+    await chamar().catch(() => undefined);
+    expect(mocks.connection).toHaveBeenCalled();
+  });
+
+  it.each(entradas)("%s sem cookie tambem chama connection()", async (_nome, chamar) => {
+    await chamar().catch(() => undefined);
+    expect(mocks.connection).toHaveBeenCalled();
+  });
+
+  it("enquanto connection() nao resolve, nem obterPainel nem gestorAtual sao chamados", async () => {
+    mocks.jar.set(NOME_COOKIE, cookieValido());
+    let liberar: () => void = () => undefined;
+    mocks.connection.mockImplementation(
+      () => new Promise<undefined>((resolver) => (liberar = () => resolver(undefined))),
+    );
+
+    const promessa = lerSessaoPainel();
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(mocks.connection).toHaveBeenCalledTimes(1);
+    expect(mocks.obterPainel).not.toHaveBeenCalled();
+    expect(painel.gestorAtual).not.toHaveBeenCalled();
+
+    liberar();
+    const r = await promessa;
+    expect(r.ok).toBe(true);
+    expect(mocks.obterPainel).toHaveBeenCalledTimes(1);
+    expect(painel.gestorAtual).toHaveBeenCalledWith(TOKEN);
+  });
+
+  it("na foto em modo api, enquanto connection() nao resolve, a funcao nao roda", async () => {
+    painel = { ...painel, modo: "api" };
+    mocks.obterPainel.mockResolvedValue(painel);
+    process.env.PAINEL_MODO = "api";
+    process.env.REPARA_API_BASE_URL = "https://api.exemplo.test";
+    mocks.jar.set(NOME_COOKIE, cookieValido());
+    let liberar: () => void = () => undefined;
+    mocks.connection.mockImplementation(
+      () => new Promise<undefined>((resolver) => (liberar = () => resolver(undefined))),
+    );
+    const fn = vi.fn(async () => ok("feito"));
+
+    const promessa = executarComSessaoSelada(fn);
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(mocks.obterPainel).not.toHaveBeenCalled();
+    expect(fn).not.toHaveBeenCalled();
+
+    liberar();
+    expect(await promessa).toEqual(ok("feito"));
+    expect(fn).toHaveBeenCalledTimes(1);
+  });
+
+  it("connection() que rejeita (fora de uma requisicao) propaga o erro sem chamar o backend", async () => {
+    mocks.jar.set(NOME_COOKIE, cookieValido());
+    mocks.connection.mockRejectedValue(new Error("fora de uma requisicao"));
+
+    await expect(sessaoParaAcao()).rejects.toThrow("fora de uma requisicao");
+    await expect(lerSessaoSelada()).rejects.toThrow("fora de uma requisicao");
+    expect(mocks.obterPainel).not.toHaveBeenCalled();
+    expect(painel.gestorAtual).not.toHaveBeenCalled();
+    expect(mocks.definidos).toHaveLength(0);
   });
 });
 

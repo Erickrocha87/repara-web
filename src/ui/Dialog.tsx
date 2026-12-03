@@ -105,24 +105,24 @@ function OpenDialog({ onClose, title, children, footer, className }: Omit<Dialog
         if (startedOnBackdrop && event.target === event.currentTarget) onClose();
       }}
       className={cn(
-        "m-auto w-[min(560px,92vw)] rounded-18 border border-line bg-white p-0 text-ink shadow-xl backdrop:bg-ink/40",
+        "m-auto w-[min(560px,92vw)] rounded-18 bg-white p-0 text-ink shadow-[0_30px_80px_-20px_rgba(0,0,0,0.45)] backdrop:bg-[rgba(22,32,29,0.42)]",
         className,
       )}
     >
-      <div className="flex items-start justify-between gap-4 border-b border-line px-6 py-4">
-        <h2 id={titleId} className="text-[18px] font-extrabold">
+      <div className="flex items-start justify-between gap-3 px-6 pt-6">
+        <h2 id={titleId} className="text-[21px] font-extrabold tracking-[-0.025em]">
           {title}
         </h2>
         <button
           type="button"
           aria-label="Fechar"
           onClick={onClose}
-          className="cursor-pointer rounded-9 p-1 text-ink-2 hover:bg-canvas"
+          className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-9 text-ink-2 hover:bg-canvas hover:text-ink"
         >
           <Icon name="close" />
         </button>
       </div>
-      <div className="px-6 py-5">{children}</div>
+      <div className="px-6 pt-5 pb-6">{children}</div>
       {footer ? (
         <div className="flex justify-end gap-3 border-t border-line px-6 py-4">{footer}</div>
       ) : null}

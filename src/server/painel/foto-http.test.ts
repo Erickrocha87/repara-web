@@ -10,7 +10,7 @@ import { servirFoto } from "./fotos";
 import { MAX_BYTES_FOTO } from "./regras-foto";
 
 const mocks = vi.hoisted(() => ({ executarComSessao: vi.fn() }));
-vi.mock("@/server/session/dal", () => ({ executarComSessao: mocks.executarComSessao }));
+vi.mock("@/server/session/dal", () => ({ executarComSessaoSelada: mocks.executarComSessao }));
 
 const BASE = "https://api.exemplo.test";
 const TOKEN = "TOKEN-SENTINELA-123";

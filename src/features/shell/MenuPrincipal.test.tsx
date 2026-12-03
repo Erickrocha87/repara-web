@@ -20,13 +20,13 @@ describe("MenuPrincipal", () => {
 
     expect(nav.contains(link)).toBe(true);
     expect(link.getAttribute("href")).toBe("/demandas");
-    expect(screen.queryByRole("link", { name: /Mapa/ })).toBeNull();
+    expect(screen.getByRole("link", { name: /Mapa/ }).getAttribute("href")).toBe("/mapa");
   });
 
   it("lists the review link with its own counter and accessible description", () => {
     render(<MenuPrincipal contadores={{ demandasNaoEncerradas: 59, revisoes: 4 }} />);
 
-    const link = screen.getByRole("link", { name: /Revisão/ });
+    const link = screen.getByRole("link", { name: /Em revisão/ });
 
     expect(link.getAttribute("href")).toBe("/revisao");
     expect(link.textContent).toContain("4");
@@ -36,17 +36,17 @@ describe("MenuPrincipal", () => {
 
   it("shows a zero review counter and no number when the counters are unavailable", () => {
     const { rerender } = render(<MenuPrincipal contadores={{ demandasNaoEncerradas: 3, revisoes: 0 }} />);
-    expect(screen.getByRole("link", { name: /Revisão/ }).textContent).toContain("0");
+    expect(screen.getByRole("link", { name: /Em revisão/ }).textContent).toContain("0");
 
     rerender(<MenuPrincipal />);
-    expect(screen.getByRole("link", { name: "Revisão" }).textContent).not.toMatch(/\d/);
+    expect(screen.getByRole("link", { name: "Em revisão" }).textContent).not.toMatch(/\d/);
   });
 
   it.each(["/revisao", "/revisao/12"])("marks the review entry (and not the queue) on %s", (caminho) => {
     mocks.usePathname.mockReturnValue(caminho);
     render(<MenuPrincipal />);
 
-    expect(screen.getByRole("link", { name: /Revisão/ }).getAttribute("aria-current")).toBe("page");
+    expect(screen.getByRole("link", { name: /Em revisão/ }).getAttribute("aria-current")).toBe("page");
     expect(screen.getByRole("link", { name: /Fila de demandas/ }).getAttribute("aria-current")).toBeNull();
   });
 

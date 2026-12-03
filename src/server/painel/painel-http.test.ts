@@ -1,0 +1,370 @@
+// @vitest-environment node
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { criarPainelHttp } from "./painel-http";
+import type { AdministracaoServidores, AutenticacaoGestor, PainelRepositorio } from "./portas";
+
+/**
+ * The composition of `api` mode: every port method, called detached, reaches its documented
+ * route (panel API contract) with the bearer of the bound token. The fake backend always
+ * answers 500, so each result also shows that the request was really sent. No network.
+ */
+
+const BASE = "https://api.exemplo.test";
+const CHAVE_IP = "chave-de-teste-0123456789-abcdefghijkl";
+const TOKEN = "token-a";
+
+type Chamada = { url: URL; init: RequestInit };
+
+function backendFalso() {
+  const chamadas: Chamada[] = [];
+  const falso = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+    chamadas.push({ url: new URL(String(url)), init: init ?? {} });
+    return new Response(null, { status: 500 });
+  });
+  return { chamadas, fetch: falso as unknown as typeof fetch };
+}
+
+function cabecalhos(chamada: Chamada | undefined): Record<string, string> {
+  return (chamada?.init.headers ?? {}) as Record<string, string>;
+}
+
+type Metodo<T> = Exclude<keyof T, "suportaBairro">;
+type Caso<T> = {
+  metodo: "GET" | "POST";
+  caminho: string;
+  chamar: (porta: T) => Promise<unknown>;
+};
+
+// `Record` over the port keys: a new port method without a case here does not compile.
+const REPOSITORIO: Record<Metodo<PainelRepositorio>, Caso<PainelRepositorio>> = {
+  contadores: {
+    metodo: "GET",
+    caminho: "/gestor/contadores",
+    chamar: ({ contadores }) => contadores(),
+  },
+  categorias: {
+    metodo: "GET",
+    caminho: "/gestor/categorias",
+    chamar: ({ categorias }) => categorias(),
+  },
+  fila: {
+    metodo: "GET",
+    caminho: "/gestor/demandas",
+    chamar: ({ fila }) => fila({ aba: "abertas", pagina: 1, tamanho: 50 }),
+  },
+  demandaPorCodigo: {
+    metodo: "POST",
+    caminho: "/gestor/demandas/por-codigo",
+    chamar: ({ demandaPorCodigo }) => demandaPorCodigo("7K2MQ9XT"),
+  },
+  demanda: {
+    metodo: "GET",
+    caminho: "/gestor/demandas/11",
+    chamar: ({ demanda }) => demanda(11),
+  },
+  ocorrencias: {
+    metodo: "GET",
+    caminho: "/gestor/demandas/11/ocorrencias",
+    chamar: ({ ocorrencias }) => ocorrencias(11, { pagina: 1, tamanho: 10 }),
+  },
+  mapa: {
+    metodo: "GET",
+    caminho: "/gestor/demandas/mapa",
+    chamar: ({ mapa }) => mapa(),
+  },
+  foto: {
+    metodo: "GET",
+    caminho: "/gestor/imagens/31",
+    chamar: ({ foto }) => foto("31"),
+  },
+  alterarSituacao: {
+    metodo: "POST",
+    caminho: "/gestor/demandas/11/situacao",
+    chamar: ({ alterarSituacao }) =>
+      alterarSituacao({ demandaId: 11, status: "RESOLVIDA", versao: "1" }),
+  },
+  candidatasUniao: {
+    metodo: "GET",
+    caminho: "/gestor/demandas/11/candidatas-uniao",
+    chamar: ({ candidatasUniao }) => candidatasUniao(11),
+  },
+  unir: {
+    metodo: "POST",
+    caminho: "/gestor/demandas/11/unir",
+    chamar: ({ unir }) => unir({ demandaId: 11, origemId: 12, versao: "1", versaoOrigem: "2" }),
+  },
+  separar: {
+    metodo: "POST",
+    caminho: "/gestor/ocorrencias/21/separar",
+    chamar: ({ separar }) => separar({ ocorrenciaId: 21, demandaId: 11, versao: "1" }),
+  },
+  corrigirCategoria: {
+    metodo: "POST",
+    caminho: "/gestor/ocorrencias/21/categoria",
+    chamar: ({ corrigirCategoria }) =>
+      corrigirCategoria({ ocorrenciaId: 21, demandaId: 11, versao: "1", categoriaId: 3 }),
+  },
+  revisoes: {
+    metodo: "GET",
+    caminho: "/gestor/revisoes",
+    chamar: ({ revisoes }) => revisoes({ pagina: 1, tamanho: 50 }),
+  },
+  revisao: {
+    metodo: "GET",
+    caminho: "/gestor/revisoes/21",
+    chamar: ({ revisao }) => revisao(21),
+  },
+  decidirRevisao: {
+    metodo: "POST",
+    caminho: "/gestor/revisoes/21",
+    chamar: ({ decidirRevisao }) =>
+      decidirRevisao({ decisao: "NOVA_DEMANDA", ocorrenciaId: 21, rodada: 1 }),
+  },
+};
+
+const ADMINISTRACAO: Record<Metodo<AdministracaoServidores>, Caso<AdministracaoServidores>> = {
+  listar: {
+    metodo: "GET",
+    caminho: "/gestor/admin/servidores",
+    chamar: ({ listar }) => listar(),
+  },
+  autorizar: {
+    metodo: "POST",
+    caminho: "/gestor/admin/servidores",
+    chamar: ({ autorizar }) =>
+      autorizar({ email: "pessoa@exemplo.test", papel: "SERVIDOR_PUBLICO" }),
+  },
+  desativar: {
+    metodo: "POST",
+    caminho: "/gestor/admin/servidores/41/desativar",
+    chamar: ({ desativar }) => desativar(41),
+  },
+};
+
+// The sign-in routes are public; the other two carry the token given as argument.
+const AUTENTICACAO: Record<
+  Metodo<AutenticacaoGestor>,
+  Caso<AutenticacaoGestor> & { bearer: boolean }
+> = {
+  iniciar: {
+    metodo: "POST",
+    caminho: "/gestor/sessao/nonce",
+    bearer: false,
+    chamar: ({ iniciar }) => iniciar(),
+  },
+  entrar: {
+    metodo: "POST",
+    caminho: "/gestor/sessao",
+    bearer: false,
+    chamar: ({ entrar }) => entrar({ idToken: "id-token", vinculo: "v".repeat(43) }),
+  },
+  entrarComSenha: {
+    metodo: "POST",
+    caminho: "/gestor/sessao/senha",
+    bearer: false,
+    chamar: ({ entrarComSenha }) => entrarComSenha({ email: "a@b.test", senha: "senha" }),
+  },
+  gestorAtual: {
+    metodo: "GET",
+    caminho: "/gestor/me",
+    bearer: true,
+    chamar: ({ gestorAtual }) => gestorAtual(TOKEN),
+  },
+  encerrar: {
+    metodo: "POST",
+    caminho: "/gestor/sessao/encerrar",
+    bearer: true,
+    chamar: ({ encerrar }) => encerrar(TOKEN),
+  },
+};
+
+const FALHA_DO_BACKEND = { ok: false, falha: { tipo: "servidor" } };
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("criarPainelHttp", () => {
+  it("e o painel do modo api, sem dados de bairro e sem chamar o backend ao montar", () => {
+    const backend = backendFalso();
+    const painel = criarPainelHttp({ apiBaseUrl: BASE }, backend.fetch);
+
+    const repositorio = painel.repositorioPara(TOKEN);
+    painel.administracaoPara(TOKEN);
+
+    expect(painel.modo).toBe("api");
+    expect(repositorio.suportaBairro).toBe(false);
+    expect(backend.chamadas).toHaveLength(0);
+  });
+
+  it("o repositorio composto, a administracao e o login nao tem metodo sem caso", () => {
+    const painel = criarPainelHttp({ apiBaseUrl: BASE }, backendFalso().fetch);
+    const metodos = (porta: object) =>
+      Object.entries(porta)
+        .filter(([, valor]) => typeof valor === "function")
+        .map(([nome]) => nome)
+        .sort();
+
+    expect(metodos(painel.repositorioPara(TOKEN))).toEqual(Object.keys(REPOSITORIO).sort());
+    expect(metodos(painel.administracaoPara(TOKEN))).toEqual(Object.keys(ADMINISTRACAO).sort());
+    expect(metodos(painel.autenticacao)).toEqual(Object.keys(AUTENTICACAO).sort());
+  });
+
+  it.each(Object.entries(REPOSITORIO))(
+    "repositorio.%s solto chama a rota do contrato com o bearer da sessao",
+    async (_nome, caso) => {
+      const backend = backendFalso();
+      const painel = criarPainelHttp({ apiBaseUrl: BASE }, backend.fetch);
+
+      expect(await caso.chamar(painel.repositorioPara(TOKEN))).toEqual(FALHA_DO_BACKEND);
+
+      expect(backend.chamadas).toHaveLength(1);
+      const [chamada] = backend.chamadas;
+      expect(chamada?.init.method).toBe(caso.metodo);
+      expect(chamada?.url.origin).toBe(BASE);
+      expect(chamada?.url.pathname).toBe(caso.caminho);
+      expect(cabecalhos(chamada).Authorization).toBe(`Bearer ${TOKEN}`);
+      expect(chamada?.init.redirect).toBe("error");
+    },
+  );
+
+  it.each(Object.entries(ADMINISTRACAO))(
+    "administracao.%s solto chama a rota do contrato com o bearer da sessao",
+    async (_nome, caso) => {
+      const backend = backendFalso();
+      const painel = criarPainelHttp({ apiBaseUrl: BASE }, backend.fetch);
+
+      expect(await caso.chamar(painel.administracaoPara(TOKEN))).toEqual(FALHA_DO_BACKEND);
+
+      expect(backend.chamadas).toHaveLength(1);
+      const [chamada] = backend.chamadas;
+      expect(chamada?.init.method).toBe(caso.metodo);
+      expect(chamada?.url.origin).toBe(BASE);
+      expect(chamada?.url.pathname).toBe(caso.caminho);
+      expect(cabecalhos(chamada).Authorization).toBe(`Bearer ${TOKEN}`);
+      expect(chamada?.init.redirect).toBe("error");
+    },
+  );
+
+  it.each(Object.entries(AUTENTICACAO))(
+    "autenticacao.%s solto chama a rota do contrato",
+    async (_nome, caso) => {
+      const backend = backendFalso();
+      const painel = criarPainelHttp({ apiBaseUrl: BASE }, backend.fetch);
+
+      expect(await caso.chamar(painel.autenticacao)).toEqual(FALHA_DO_BACKEND);
+
+      expect(backend.chamadas).toHaveLength(1);
+      const [chamada] = backend.chamadas;
+      expect(chamada?.init.method).toBe(caso.metodo);
+      expect(chamada?.url.origin).toBe(BASE);
+      expect(chamada?.url.pathname).toBe(caso.caminho);
+      expect(cabecalhos(chamada).Authorization).toBe(
+        caso.bearer ? `Bearer ${TOKEN}` : undefined,
+      );
+      expect(chamada?.init.redirect).toBe("error");
+    },
+  );
+
+  it("dois tokens dao dois repositorios e administracoes independentes", async () => {
+    const backend = backendFalso();
+    const painel = criarPainelHttp({ apiBaseUrl: BASE }, backend.fetch);
+    const a = painel.repositorioPara("token-a");
+    const b = painel.repositorioPara("token-b");
+    const adminA = painel.administracaoPara("token-a");
+    const adminB = painel.administracaoPara("token-b");
+
+    expect(a).not.toBe(b);
+    expect(adminA).not.toBe(adminB);
+
+    // Interleaved, and one case per adapter that holds a token.
+    for (const caso of Object.values(REPOSITORIO)) {
+      backend.chamadas.length = 0;
+      await caso.chamar(a);
+      await caso.chamar(b);
+      await caso.chamar(a);
+      expect(backend.chamadas.map((c) => cabecalhos(c).Authorization)).toEqual([
+        "Bearer token-a",
+        "Bearer token-b",
+        "Bearer token-a",
+      ]);
+    }
+    backend.chamadas.length = 0;
+    await adminB.listar();
+    await adminA.listar();
+    expect(backend.chamadas.map((c) => cabecalhos(c).Authorization)).toEqual([
+      "Bearer token-b",
+      "Bearer token-a",
+    ]);
+  });
+
+  it("com chaveIp, o login envia o IP do cliente e a chave do painel", async () => {
+    const backend = backendFalso();
+    const painel = criarPainelHttp({ apiBaseUrl: BASE, chaveIp: CHAVE_IP }, backend.fetch);
+
+    await painel.autenticacao.iniciar("203.0.113.7");
+
+    expect(cabecalhos(backend.chamadas[0])).toMatchObject({
+      "X-Repara-Cliente-Ip": "203.0.113.7",
+      "X-Repara-Painel-Chave": CHAVE_IP,
+    });
+  });
+
+  it("com chaveIp, so o nonce e os logins levam a chave e o IP; nunca as fotos", async () => {
+    const backend = backendFalso();
+    const painel = criarPainelHttp({ apiBaseUrl: BASE, chaveIp: CHAVE_IP }, backend.fetch);
+    const ip = "203.0.113.7";
+
+    await painel.autenticacao.iniciar(ip);
+    await painel.autenticacao.entrar({ idToken: "id-token", vinculo: "v".repeat(43) }, ip);
+    await painel.autenticacao.entrarComSenha({ email: "a@b.test", senha: "senha" }, ip);
+    await painel.autenticacao.gestorAtual(TOKEN);
+    await painel.autenticacao.encerrar(TOKEN);
+    for (const caso of Object.values(REPOSITORIO)) await caso.chamar(painel.repositorioPara(TOKEN));
+    for (const caso of Object.values(ADMINISTRACAO)) {
+      await caso.chamar(painel.administracaoPara(TOKEN));
+    }
+
+    const com = (cabecalho: string) =>
+      backend.chamadas
+        .filter((chamada) => cabecalho in cabecalhos(chamada))
+        .map((chamada) => chamada.url.pathname);
+    const login = ["/gestor/sessao/nonce", "/gestor/sessao", "/gestor/sessao/senha"];
+    expect(com("X-Repara-Painel-Chave")).toEqual(login);
+    expect(com("X-Repara-Cliente-Ip")).toEqual(login);
+    // The photo request was really sent (and is not among the two above).
+    expect(backend.chamadas.map((c) => c.url.pathname)).toContain("/gestor/imagens/31");
+    expect(backend.chamadas).toHaveLength(
+      Object.keys(AUTENTICACAO).length +
+        Object.keys(REPOSITORIO).length +
+        Object.keys(ADMINISTRACAO).length,
+    );
+  });
+
+  it("sem chaveIp, nenhum IP e enviado", async () => {
+    const backend = backendFalso();
+    const painel = criarPainelHttp({ apiBaseUrl: BASE }, backend.fetch);
+
+    await painel.autenticacao.iniciar("203.0.113.7");
+
+    expect(cabecalhos(backend.chamadas[0])).not.toHaveProperty("X-Repara-Cliente-Ip");
+    expect(cabecalhos(backend.chamadas[0])).not.toHaveProperty("X-Repara-Painel-Chave");
+  });
+
+  it("sem fetch injetado usa o global do momento da chamada, tambem nas fotos", async () => {
+    const painel = criarPainelHttp({ apiBaseUrl: BASE });
+    const repositorio = painel.repositorioPara(TOKEN);
+    // Replaced only after the panel was built.
+    const backend = backendFalso();
+    vi.stubGlobal("fetch", backend.fetch);
+
+    await repositorio.contadores();
+    await repositorio.foto("31");
+
+    expect(backend.chamadas.map((c) => c.url.href)).toEqual([
+      `${BASE}/gestor/contadores`,
+      `${BASE}/gestor/imagens/31`,
+    ]);
+  });
+});

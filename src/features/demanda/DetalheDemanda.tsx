@@ -1,11 +1,16 @@
 import { notFound } from "next/navigation";
 
+import { fonteDeTiles } from "@/features/mapa/fonte-de-tiles";
 import { sessaoOuTela } from "@/features/shell/sessao-ou-tela";
+import { formatarDiaMes } from "@/lib/format/datas";
+import type { DemandaDetalhe as Detalhe } from "@/server/painel/dominio";
 import { mensagemDaFalha } from "@/server/api/falhas";
+import { ehAdministrador } from "@/server/session/dal";
 
 import { CabecalhoDemanda, estaEncerrada, ID_AVISO_ENCERRADA } from "./CabecalhoDemanda";
-import { CicloDeVida, HistoricoSituacao, RaioAgrupamento } from "./ColunaLateral";
+import { CicloDeVida, HistoricoSituacao, RaioAgrupamento, UnioesDemanda } from "./ColunaLateral";
 import { ErroDaDemanda } from "./ErroDaDemanda";
+import { MiniMapa } from "./MiniMapa";
 import { ListaOcorrencias } from "./ListaOcorrencias";
 import {
   lerIdDemanda,
@@ -30,8 +35,9 @@ import { UnirDemandas } from "./unir/UnirDemandas";
  * Actions: `demanda.versao` (optimistic-concurrency token) and `transicoesPermitidas` are
  * passed as props to the action components, never rendered as text; each action sends
  * `versao` back and the server compares it. T11 ("Alterar situação") is mounted in the
- * header's `acoes` slot, with T12 ("Unir"); T13 (Separar, Corrigir categoria) acts per
- * occurrence, inside each card of the list.
+ * header's `acoes` slot, with T12 ("Unir", administrators only, WD6 AC-5; the action checks
+ * the role again); T13 (Separar, Corrigir categoria) acts per occurrence, inside each card of
+ * the list.
  */
 export async function DetalheDemanda({
   params,
@@ -42,13 +48,13 @@ export async function DetalheDemanda({
 }) {
   const resultado = await sessaoOuTela();
   if (!resultado.ok) return resultado.tela;
-  const { repositorio } = resultado.sessao;
+  const { gestor, repositorio } = resultado.sessao;
 
   const { id: idBruto } = await params;
   const id = lerIdDemanda(idBruto);
   if (id === undefined) notFound();
 
-  const { mais } = await searchParams;
+  const { mais, acao } = await searchParams;
   const paginasVisiveis = lerPaginasVisiveis(mais);
 
   const demanda = await repositorio.demanda(id);
@@ -78,20 +84,24 @@ export async function DetalheDemanda({
   const agora = new Date();
 
   return (
-    <main className="flex flex-col gap-6 p-8">
+    <main className="flex flex-col gap-7 px-10 pt-[22px] pb-10">
       <CabecalhoDemanda
         demanda={demanda.valor}
         agora={agora}
         acoes={
           <>
-            <UnirDemandas
-              demandaId={demanda.valor.id}
-              relatos={demanda.valor.relatos}
-              versao={demanda.valor.versao}
-              encerrada={estaEncerrada(demanda.valor)}
-              descritoPor={ID_AVISO_ENCERRADA}
-              buscaPorEndereco={repositorio.suportaBairro}
-            />
+            {ehAdministrador(gestor) ? (
+              <UnirDemandas
+                demandaId={demanda.valor.id}
+                relatos={demanda.valor.relatos}
+                status={demanda.valor.status}
+                numeroProtocolo={demanda.valor.numeroProtocolo}
+                versao={demanda.valor.versao}
+                encerrada={estaEncerrada(demanda.valor)}
+                descritoPor={ID_AVISO_ENCERRADA}
+                buscaPorEndereco={repositorio.suportaBairro}
+              />
+            ) : null}
             <AlterarSituacao
               demandaId={demanda.valor.id}
               status={demanda.valor.status}
@@ -100,12 +110,13 @@ export async function DetalheDemanda({
               transicoes={demanda.valor.transicoesPermitidas}
               encerrada={estaEncerrada(demanda.valor)}
               descritoPor={ID_AVISO_ENCERRADA}
+              abrirAoCarregar={acao === "situacao"}
             />
           </>
         }
       />
 
-      <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
+      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
         {ocorrencias.ok ? (
           <ListaOcorrencias
             demandaId={id}
@@ -128,12 +139,32 @@ export async function DetalheDemanda({
           />
         )}
 
-        <aside aria-label="Resumo da demanda" className="flex flex-col gap-4">
-          <CicloDeVida status={demanda.valor.status} />
+        <aside aria-label="Resumo da demanda" className="flex flex-col gap-3">
+          <RaioAgrupamento
+            metros={demanda.valor.raioAgrupamentoMetros}
+            mapa={
+              demanda.valor.posicao === undefined ? undefined : (
+                <MiniMapa
+                  latitude={demanda.valor.posicao.latitude}
+                  longitude={demanda.valor.posicao.longitude}
+                  raioMetros={demanda.valor.raioAgrupamentoMetros}
+                  categoriaCodigo={demanda.valor.categoria.codigo}
+                  tiles={fonteDeTiles()}
+                />
+              )
+            }
+          />
+          <CicloDeVida status={demanda.valor.status} desde={desdeDoStatus(demanda.valor)} />
           <HistoricoSituacao historico={demanda.valor.historico} />
-          <RaioAgrupamento metros={demanda.valor.raioAgrupamentoMetros} />
+          <UnioesDemanda unioes={demanda.valor.unioes} />
         </aside>
       </div>
     </main>
   );
+}
+
+/** Day and month the current status began: its latest history event, else the creation. */
+function desdeDoStatus(demanda: Detalhe): string | undefined {
+  const evento = [...demanda.historico].reverse().find((e) => e.status === demanda.status);
+  return formatarDiaMes(evento?.em ?? demanda.criadoEm);
 }

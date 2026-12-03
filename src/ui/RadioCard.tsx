@@ -15,17 +15,21 @@ export function RadioCard({ title, description, className, ...rest }: RadioCardP
   return (
     <label
       className={cn(
-        "flex cursor-pointer items-start gap-3 rounded-12 border bg-white p-4",
-        "border-line-2 has-[:checked]:border-2 has-[:checked]:border-brand has-[:checked]:bg-brand-tint",
+        "flex cursor-pointer items-start gap-3.5 rounded-12 bg-white px-4 py-3.5 hover:bg-[#FAFBFA]",
+        "shadow-[inset_0_0_0_1px_var(--color-line-2)] has-[:checked]:bg-[#F6FBF8] has-[:checked]:shadow-[inset_0_0_0_2px_var(--color-brand)]",
         "has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-brand",
         "has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-50",
         className,
       )}
     >
-      <input type="radio" className="mt-1 accent-brand" {...rest} />
-      <span className="flex flex-col">
-        <span className="text-[15px] font-bold">{title}</span>
-        {description ? <span className="text-[13.5px] text-ink-3">{description}</span> : null}
+      <input
+        type="radio"
+        className="mt-px size-5 shrink-0 cursor-pointer appearance-none rounded-full bg-white shadow-[inset_0_0_0_2px_var(--color-line-2)] checked:bg-[radial-gradient(circle,var(--color-brand)_0_5px,white_5.5px)] checked:shadow-[inset_0_0_0_2px_var(--color-brand)] focus-visible:outline-none"
+        {...rest}
+      />
+      <span className="flex flex-1 flex-col gap-[3px]">
+        <span className="text-[15.5px] font-bold">{title}</span>
+        {description ? <span className="text-[13.5px] leading-[1.45] text-ink-3">{description}</span> : null}
       </span>
     </label>
   );

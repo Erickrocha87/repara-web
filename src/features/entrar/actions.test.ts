@@ -9,7 +9,7 @@ import { NOME_COOKIE, NOME_COOKIE_LOGIN } from "@/server/session/cookie";
 import { abrir, selar } from "@/server/session/selo";
 import { abrirLogin } from "@/server/session/selo-login";
 
-import { entrarComGoogle, sair } from "./actions";
+import { entrarComGoogle, entrarComSenha, sair } from "./actions";
 import {
   MSG_INDISPONIVEL,
   MSG_NAO_AUTORIZADO,
@@ -83,6 +83,7 @@ function sessaoDoBackend(sobrescrever: Partial<SessaoGestor> = {}): SessaoGestor
 type Falsos = {
   iniciar: ReturnType<typeof vi.fn>;
   entrar: ReturnType<typeof vi.fn>;
+  entrarComSenha: ReturnType<typeof vi.fn>;
   encerrar: ReturnType<typeof vi.fn>;
 };
 let falsos: Falsos;
@@ -133,6 +134,7 @@ beforeEach(() => {
   falsos = {
     iniciar: vi.fn().mockResolvedValue(ok({ nonce: NONCE, vinculo: VINCULO, expiraEm: expiraEm(600_000) })),
     entrar: vi.fn().mockResolvedValue(ok(sessaoDoBackend())),
+    entrarComSenha: vi.fn().mockResolvedValue(ok(sessaoDoBackend())),
     encerrar: vi.fn().mockImplementation(async () => {
       mocks.ordem.push("encerrar");
       return ok(undefined);
@@ -401,6 +403,145 @@ describe("entrarComGoogle: modo demo (sem Google)", () => {
     falsos.entrar.mockResolvedValue(falhou(falha));
     expect(await entrarNaDemo()).toMatchObject({ tipo: "erro", mensagem });
     expect(mocks.definidos).toHaveLength(0);
+  });
+});
+
+describe("entrarComSenha", () => {
+  const EMAIL = "ana.sentinela@exemplo.test";
+  const SENHA = "senha-sentinela-nao-vaza";
+
+  function dados(email: string | null = EMAIL, senha: string | null = SENHA): FormData {
+    const formulario = new FormData();
+    if (email !== null) formulario.set("email", email);
+    if (senha !== null) formulario.set("senha", senha);
+    return formulario;
+  }
+
+  async function enviar(formulario: FormData = dados()) {
+    return executar(entrarComSenha({ tipo: "inicial" }, formulario));
+  }
+
+  it("sucesso: chama a porta com e-mail e senha, sela o cookie e vai para /demandas", async () => {
+    expect(await enviar()).toEqual({ redirect: "/demandas" });
+
+    expect(falsos.entrarComSenha).toHaveBeenCalledWith({ email: EMAIL, senha: SENHA }, undefined);
+    expect(falsos.iniciar).not.toHaveBeenCalled();
+    expect(definidosDe(NOME_COOKIE_LOGIN)).toHaveLength(0);
+    const cookie = definidosDe(NOME_COOKIE)[0];
+    expect(cookie?.opcoes).toMatchObject({ httpOnly: true, secure: true, sameSite: "lax", path: "/" });
+    expect(cookie?.valor).not.toContain(TOKEN_NOVO);
+    expect(cookie?.valor).not.toContain(SENHA);
+    expect(abrir(cookie?.valor, SEGREDO_BYTES)).toMatchObject({
+      ok: true,
+      conteudo: { token: TOKEN_NOVO, gestor: { papel: "SERVIDOR_PUBLICO" } },
+    });
+  });
+
+  it("sucesso: a sessao anterior e revogada antes do cookie novo", async () => {
+    mocks.jar.set(
+      NOME_COOKIE,
+      selar(
+        { token: TOKEN_ANTIGO, gestor: { nome: "Antiga", papel: "SERVIDOR_PUBLICO" }, expiraEmSeg: Math.floor(Date.now() / 1000) + 3600 },
+        SEGREDO_BYTES,
+      ),
+    );
+
+    expect(await enviar()).toEqual({ redirect: "/demandas" });
+
+    expect(falsos.encerrar).toHaveBeenCalledWith(TOKEN_ANTIGO);
+    expect(mocks.ordem.indexOf("encerrar")).toBeLessThan(mocks.ordem.indexOf("set-cookie"));
+  });
+
+  it("modo demo: entra pela mesma porta, sem rede", async () => {
+    montarPainel("demo");
+    configurarAmbiente("demo", false);
+
+    expect(await enviar()).toEqual({ redirect: "/demandas" });
+    expect(fetchGlobal).not.toHaveBeenCalled();
+  });
+
+  it("apara o e-mail e envia a senha como digitada", async () => {
+    await enviar(dados("  ana@exemplo.test  ", " com espaco "));
+
+    expect(falsos.entrarComSenha).toHaveBeenCalledWith({ email: "ana@exemplo.test", senha: " com espaco " }, undefined);
+  });
+
+  it("repassa o IP do x-forwarded-for quando PAINEL_IP_CLIENTE=vercel", async () => {
+    process.env.PAINEL_IP_CLIENTE = "vercel";
+    process.env.PAINEL_CHAVE_IP = "k".repeat(40);
+    mocks.cabecalhos = { "x-forwarded-for": "203.0.113.9" };
+
+    await enviar();
+
+    expect(falsos.entrarComSenha).toHaveBeenCalledWith({ email: EMAIL, senha: SENHA }, "203.0.113.9");
+  });
+
+  it.each([
+    ["e-mail ausente", dados(null), "email"],
+    ["e-mail sem arroba", dados("sem-arroba"), "email"],
+    ["e-mail com mais de 160", dados("a".repeat(160) + "@b.test"), "email"],
+    ["senha ausente", dados(EMAIL, null), "senha"],
+    ["senha vazia", dados(EMAIL, ""), "senha"],
+    ["senha com mais de 128", dados(EMAIL, "x".repeat(129)), "senha"],
+  ])("%s: mensagem de campo, sem rede e sem cookie", async (_nome, formulario, campo) => {
+    expect(await enviar(formulario)).toMatchObject({ tipo: "erro", causa: "validacao", campo });
+    expect(falsos.entrarComSenha).not.toHaveBeenCalled();
+    expect(mocks.definidos).toHaveLength(0);
+  });
+
+  it.each<[string, PainelFailure, string]>([
+    ["credenciaisInvalidas", { tipo: "credenciaisInvalidas" }, "E-mail ou senha incorretos."],
+    ["limiteExcedido 600 s", { tipo: "limiteExcedido", segundos: 600 }, "Muitas tentativas. Tente de novo em 10 min."],
+    ["limiteExcedido sem espera", { tipo: "limiteExcedido" }, "Muitas tentativas. Tente de novo em alguns minutos."],
+    ["servicoIndisponivel", { tipo: "servicoIndisponivel" }, MSG_INDISPONIVEL],
+    ["semConexao", { tipo: "semConexao" }, MSG_INDISPONIVEL],
+    ["tempoEsgotado", { tipo: "tempoEsgotado" }, MSG_INDISPONIVEL],
+    ["respostaInvalida", { tipo: "respostaInvalida" }, MSG_INDISPONIVEL],
+    ["requisicaoInvalida", { tipo: "requisicaoInvalida", campos: [] }, MSG_INDISPONIVEL],
+  ])("falha %s: mensagem do AC-11, sem cookie", async (_nome, falha, mensagem) => {
+    falsos.entrarComSenha.mockResolvedValue(falhou(falha));
+
+    expect(await enviar()).toMatchObject({ tipo: "erro", mensagem });
+    expect(mocks.definidos).toHaveLength(0);
+  });
+
+  it("papel USUARIO: recusa sem cookie e revoga o token, sem falar de Google", async () => {
+    falsos.entrarComSenha.mockResolvedValue(ok(sessaoDoBackend({ gestor: { nome: "Outra", papel: "USUARIO" } })));
+
+    const estado = await enviar();
+
+    expect(estado).toMatchObject({ causa: "credenciais", mensagem: "E-mail ou senha incorretos." });
+    expect(mocks.definidos).toHaveLength(0);
+    expect(falsos.encerrar).toHaveBeenCalledWith(TOKEN_NOVO);
+  });
+
+  it("ambiente invalido: indisponivel, sem chamar o backend", async () => {
+    delete process.env.PAINEL_SESSION_SECRET;
+
+    expect(await enviar()).toMatchObject({ causa: "indisponivel" });
+    expect(falsos.entrarComSenha).not.toHaveBeenCalled();
+  });
+
+  it("sentinela: o estado devolvido nunca carrega e-mail, senha ou token, em nenhum caminho", async () => {
+    const respostas = [
+      falhou<SessaoGestor>({ tipo: "credenciaisInvalidas" }),
+      falhou<SessaoGestor>({ tipo: "limiteExcedido", segundos: 60 }),
+      falhou<SessaoGestor>({ tipo: "servidor" }),
+    ];
+    const estados: unknown[] = [await enviar(dados("sem-arroba", SENHA)), await enviar(dados(EMAIL, ""))];
+    for (const resposta of respostas) {
+      falsos.entrarComSenha.mockResolvedValue(resposta);
+      estados.push(await enviar());
+    }
+
+    const texto = JSON.stringify(estados);
+    for (const segredo of [EMAIL, SENHA, TOKEN_NOVO, "sentinela"]) expect(texto).not.toContain(segredo);
+  });
+
+  it("um erro inesperado nao e engolido", async () => {
+    falsos.entrarComSenha.mockRejectedValue(new Error("boom"));
+
+    await expect(enviar()).rejects.toThrow("boom");
   });
 });
 

@@ -1,7 +1,13 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { falhou, ok, type PainelFailure, type Resultado } from "@/server/api/falhas";
+import {
+  falhou,
+  MENSAGEM_RESULTADO_INCERTO,
+  ok,
+  type PainelFailure,
+  type Resultado,
+} from "@/server/api/falhas";
 import type { DemandaDetalhe } from "@/server/painel/dominio";
 import type { SessaoPainel } from "@/server/session/dal";
 
@@ -52,6 +58,7 @@ const ATUAL: DemandaDetalhe = {
   criadoEm: "2026-11-12T15:00:00Z",
   raioAgrupamentoMetros: 40,
   historico: [],
+  unioes: [],
   transicoesPermitidas: ["EM_ANDAMENTO", "REJEITADA"],
   versao: "v1",
   totalOcorrencias: 2,
@@ -530,7 +537,12 @@ describe("alterarSituacao: failures become app-owned text", () => {
     ],
   ];
 
-  it.each(casos)("%s from the change", async (_nome, falha, mensagem) => {
+  // The unknown outcomes of the change have their own text and refresh (below, WD7).
+  const conhecidos = casos.filter(
+    ([nome]) => !["servidor", "semConexao", "tempoEsgotado", "respostaInvalida", "desconhecida"].includes(nome),
+  );
+
+  it.each(conhecidos)("%s from the change", async (_nome, falha, mensagem) => {
     mocks.alterarSituacao.mockResolvedValue(falhou(falha));
 
     const estado = await enviar();
@@ -602,5 +614,40 @@ describe("alterarSituacao: failures become app-owned text", () => {
     mocks.alterarSituacao.mockRejectedValue(new Error("boom"));
 
     await expect(enviar()).rejects.toThrow("boom");
+  });
+});
+
+describe("alterarSituacao: unknown outcome (WD7)", () => {
+  const INCERTAS: ReadonlyArray<[string, PainelFailure, string]> = [
+    ["tempoEsgotado", { tipo: "tempoEsgotado" }, "O servidor demorou para responder. Tente novamente."],
+    ["semConexao", { tipo: "semConexao" }, "Sem conexão com o servidor. Tente novamente."],
+    ["respostaInvalida", { tipo: "respostaInvalida" }, "O servidor enviou uma resposta inesperada. Tente novamente."],
+    ["servidor", { tipo: "servidor" }, "Erro no servidor. Tente novamente."],
+    ["desconhecida", { tipo: "desconhecida", status: 418 }, "Não foi possível concluir a ação. Tente novamente."],
+  ];
+
+  it.each(INCERTAS)("%s after the change was sent: refreshes, asks to check, never resends", async (_n, falha) => {
+    mocks.alterarSituacao.mockResolvedValue(falhou(falha));
+
+    const estado = await enviar();
+
+    expect(estado).toEqual({
+      tipo: "erro",
+      causa: "geral",
+      mensagem: MENSAGEM_RESULTADO_INCERTO,
+      campos: {},
+    });
+    expect(mocks.revalidatePath.mock.calls).toEqual([["/demandas/42"], ["/demandas"], ["/", "layout"]]);
+    expect(mocks.alterarSituacao).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(INCERTAS)("%s on the read before the change: the common text, no refresh", async (_n, falha, mensagem) => {
+    mocks.demanda.mockResolvedValue(falhou(falha));
+
+    const estado = await enviar();
+
+    expect(estado).toEqual({ tipo: "erro", causa: "geral", mensagem, campos: {} });
+    expect(mocks.revalidatePath).not.toHaveBeenCalled();
+    expect(mocks.alterarSituacao).not.toHaveBeenCalled();
   });
 });

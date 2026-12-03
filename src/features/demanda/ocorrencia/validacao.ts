@@ -5,8 +5,8 @@ import type { CampoOcorrencia } from "./estado";
  * Input of "Separar" and "Corrigir categoria" (spec AC-23, AC-24, ADR-W4: own code, no schema
  * library). Nothing from the browser is trusted: unknown fields are ignored, ids must be plain
  * positive integers, values must be strings (a `File` is invalid). Whether the occurrence
- * belongs to the demanda, the version, the open state and the category list are checked by the
- * action against the repository.
+ * version and the category list are checked by the action against the repository; whether the
+ * occurrence belongs to the demanda is checked by the backend (`409`, spec A-9), not by the app.
  */
 
 /** The concurrency token is opaque to the app; only its size is bounded. */

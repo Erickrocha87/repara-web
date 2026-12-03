@@ -10,7 +10,7 @@ import { ID_FOTO, LIMITE_MS_FOTO, MAX_BYTES_FOTO, servirFoto } from "./fotos";
 
 const mocks = vi.hoisted(() => ({ executarComSessao: vi.fn(), foto: vi.fn() }));
 
-vi.mock("@/server/session/dal", () => ({ executarComSessao: mocks.executarComSessao }));
+vi.mock("@/server/session/dal", () => ({ executarComSessaoSelada: mocks.executarComSessao }));
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
 const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);

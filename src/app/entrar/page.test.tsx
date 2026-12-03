@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({ recebido: vi.fn() }));
 vi.mock("@/features/entrar/TelaEntrar", () => ({
   TelaEntrar: (props: { searchParams: Promise<unknown> }) => {
     mocks.recebido(props.searchParams);
-    return <h1>Entrar no painel</h1>;
+    return <h1>Entrar</h1>;
   },
 }));
 
@@ -19,7 +19,7 @@ describe("EntrarPage", () => {
 
     render(<EntrarPage searchParams={parametros} />);
 
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Entrar no painel");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Entrar");
     expect(mocks.recebido).toHaveBeenCalledWith(parametros);
   });
 });

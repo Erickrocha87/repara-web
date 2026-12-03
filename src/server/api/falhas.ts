@@ -24,6 +24,8 @@ export type PainelFailure =
   | { tipo: "tokenGoogleInvalido" }
   /** `403 GESTOR_NAO_AUTORIZADO`: valid Google account that is not on the allowlist. */
   | { tipo: "gestorNaoAutorizado" }
+  /** `401 CREDENCIAIS_INVALIDAS`: e-mail and password refused (one answer for every cause). */
+  | { tipo: "credenciaisInvalidas" }
   | { tipo: "acessoNegado" }
   | { tipo: "naoEncontrado" }
   /** `causa` is absent for a plain conflict (stale data, already decided, ...). */
@@ -31,8 +33,11 @@ export type PainelFailure =
   | {
       tipo: "requisicaoInvalida";
       campos: readonly string[];
-      /** `422 TRANSICAO_INVALIDA`: status change not allowed. */
-      causa?: "transicaoInvalida";
+      /**
+       * `transicaoInvalida`: `422 TRANSICAO_INVALIDA`, status change not allowed.
+       * `demandaEncerrada`: the demanda chosen in a review is closed.
+       */
+      causa?: "transicaoInvalida" | "demandaEncerrada";
     }
   | { tipo: "limiteExcedido"; segundos?: number }
   /** `segundos`: wait asked by `Retry-After`, kept only where an adapter reads it (photos). */
@@ -58,6 +63,29 @@ export function falhou<T = never>(falha: PainelFailure): Resultado<T> {
   return { ok: false, falha };
 }
 
+/**
+ * Whether a mutation that WAS SENT and ended with this failure may have been applied (WD7
+ * AC-6): no answer, or one that does not say what happened. `servicoIndisponivel` (nothing
+ * written) and `limiteExcedido` are known outcomes. A failure of a read made before the change
+ * was sent is not an unknown outcome: the caller decides that, not this function.
+ */
+export function resultadoIncerto(falha: PainelFailure): boolean {
+  switch (falha.tipo) {
+    case "tempoEsgotado":
+    case "semConexao":
+    case "respostaInvalida":
+    case "servidor":
+    case "desconhecida":
+      return true;
+    default:
+      return false;
+  }
+}
+
+/** Shown instead of "try again" when the outcome of a sent mutation is unknown (WD7 AC-8). */
+export const MENSAGEM_RESULTADO_INCERTO =
+  "Não foi possível confirmar se a alteração foi salva. A tela foi atualizada: confira antes de tentar de novo.";
+
 /** App-owned pt-BR text for a failure. Context-specific copy (AC-8, AC-11, AC-21, AC-27) is chosen by the caller. */
 export function mensagemDaFalha(falha: PainelFailure): string {
   switch (falha.tipo) {
@@ -67,6 +95,8 @@ export function mensagemDaFalha(falha: PainelFailure): string {
       return "Não foi possível concluir a entrada. Tente novamente.";
     case "gestorNaoAutorizado":
       return "Sua conta Google não tem acesso ao painel. Peça a um administrador.";
+    case "credenciaisInvalidas":
+      return "E-mail ou senha incorretos.";
     case "acessoNegado":
       return "Você não tem permissão para esta ação.";
     case "naoEncontrado":

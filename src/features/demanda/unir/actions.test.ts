@@ -1,7 +1,13 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { falhou, ok, type PainelFailure, type Resultado } from "@/server/api/falhas";
+import {
+  falhou,
+  MENSAGEM_RESULTADO_INCERTO,
+  ok,
+  type PainelFailure,
+  type Resultado,
+} from "@/server/api/falhas";
 import type { CandidataUniao, DemandaDetalhe } from "@/server/painel/dominio";
 import type { SessaoPainel } from "@/server/session/dal";
 
@@ -9,12 +15,16 @@ import { buscarCandidatasUniao, unirDemandas } from "./actions";
 import {
   ESTADO_UNIAO_INICIAL,
   MSG_BUSCA_INVALIDA,
+  MSG_CONFIRME,
   MSG_CONFLITO,
   MSG_ENCERRADA,
+  MSG_INDISPONIVEL,
   MSG_NAO_ENCONTRADA,
-  MSG_ORIGEM_ENCERRADA,
+  MSG_ORIGEM_INDISPONIVEL,
   MSG_ORIGEM_INVALIDA,
   MSG_REVISE,
+  MSG_SO_ADMIN,
+  MSG_UMA_ENCERRADA,
 } from "./estado";
 
 class Redirecionou extends Error {
@@ -24,11 +34,12 @@ class Redirecionou extends Error {
 }
 
 const mocks = vi.hoisted(() => ({
-  executarComSessao: vi.fn(),
+  executarComoAdministrador: vi.fn(),
   demanda: vi.fn(),
   unir: vi.fn(),
   candidatasUniao: vi.fn(),
   revalidatePath: vi.fn(),
+  papel: { atual: "ADMINISTRADOR" as "ADMINISTRADOR" | "SERVIDOR_PUBLICO" },
 }));
 
 vi.mock("next/navigation", () => ({
@@ -37,7 +48,9 @@ vi.mock("next/navigation", () => ({
   },
 }));
 vi.mock("next/cache", () => ({ revalidatePath: mocks.revalidatePath }));
-vi.mock("@/server/session/dal", () => ({ executarComSessao: mocks.executarComSessao }));
+vi.mock("@/server/session/dal", () => ({
+  executarComoAdministrador: mocks.executarComoAdministrador,
+}));
 
 const BURACO = { id: 1, codigo: "BURACO", nome: "Buraco" };
 
@@ -49,35 +62,49 @@ const ATUAL: DemandaDetalhe = {
   criadoEm: "2026-11-12T15:00:00Z",
   raioAgrupamentoMetros: 40,
   historico: [],
+  unioes: [],
   transicoesPermitidas: ["EM_ANDAMENTO"],
   versao: "v1",
   totalOcorrencias: 2,
 };
-const ORIGEM: DemandaDetalhe = { ...ATUAL, id: 7, versao: "o1", relatos: 1, totalOcorrencias: 1 };
 
-/** The repository answers by id: 42 is the current demanda, 7 the candidate. */
-function repositorioPorId(atual: Resultado<DemandaDetalhe>, origem: Resultado<DemandaDetalhe>) {
-  mocks.demanda.mockImplementation((id: number) => Promise.resolve(id === 42 ? atual : origem));
+/** The only detail the action reads is the surviving demanda's (42). */
+function sobrevivente(atual: Resultado<DemandaDetalhe>) {
+  mocks.demanda.mockResolvedValue(atual);
+}
+
+/** Everything the page shows that a union (or a stale screen) changes. */
+function esperarAtualizacao() {
+  expect(mocks.revalidatePath.mock.calls).toEqual([
+    ["/demandas/42"],
+    ["/demandas/7"],
+    ["/demandas"],
+    ["/", "layout"],
+  ]);
 }
 
 beforeEach(() => {
   mocks.demanda.mockReset();
-  repositorioPorId(ok(ATUAL), ok(ORIGEM));
-  mocks.unir.mockReset().mockResolvedValue(ok(undefined));
+  sobrevivente(ok(ATUAL));
+  mocks.unir.mockReset().mockResolvedValue(ok(ATUAL));
   // By default the repository offers the chosen demanda (7) for the current one.
   mocks.candidatasUniao.mockReset().mockResolvedValue(ok([candidata(7)]));
   mocks.revalidatePath.mockReset();
-  mocks.executarComSessao.mockReset().mockImplementation(
+  mocks.papel.atual = "ADMINISTRADOR";
+  // Same contract as the DAL: a non-administrator never reaches `fn`.
+  mocks.executarComoAdministrador.mockReset().mockImplementation(
     (fn: (sessao: SessaoPainel) => Promise<Resultado<unknown>>) =>
-      fn({
-        gestor: { nome: "G", papel: "SERVIDOR_PUBLICO" },
-        modo: "demo",
-        repositorio: {
-          demanda: mocks.demanda,
-          unir: mocks.unir,
-          candidatasUniao: mocks.candidatasUniao,
-        },
-      } as unknown as SessaoPainel),
+      mocks.papel.atual !== "ADMINISTRADOR"
+        ? Promise.resolve(falhou({ tipo: "acessoNegado" }))
+        : fn({
+            gestor: { nome: "G", papel: "ADMINISTRADOR" },
+            modo: "demo",
+            repositorio: {
+              demanda: mocks.demanda,
+              unir: mocks.unir,
+              candidatasUniao: mocks.candidatasUniao,
+            },
+          } as unknown as SessaoPainel),
   );
 });
 
@@ -87,17 +114,24 @@ function formulario(campos: Record<string, string>): FormData {
   return dados;
 }
 
-const PEDIDO = { demandaId: "42", origemId: "7", versao: "v1" };
+const PEDIDO = {
+  demandaId: "42",
+  origemId: "7",
+  versao: "v1",
+  versaoOrigem: "o7",
+  confirmacao: "sim",
+};
+const ENVIADO = { demandaId: 42, origemId: 7, versao: "v1", versaoOrigem: "o7" };
 
 const enviar = (campos: Record<string, string> = PEDIDO) =>
   unirDemandas(ESTADO_UNIAO_INICIAL, formulario(campos));
 
 describe("unirDemandas: success", () => {
-  it("merges with the version the user saw and keeps the current demanda as the survivor", async () => {
+  it("merges with both versions the user saw and keeps the current demanda as the survivor", async () => {
     const estado = await enviar();
 
     expect(mocks.unir).toHaveBeenCalledTimes(1);
-    expect(mocks.unir).toHaveBeenCalledWith({ demandaId: 42, origemId: 7, versao: "v1" });
+    expect(mocks.unir).toHaveBeenCalledWith(ENVIADO);
     expect(estado).toEqual({
       tipo: "sucesso",
       origemId: 7,
@@ -105,11 +139,15 @@ describe("unirDemandas: success", () => {
     });
   });
 
-  it("re-reads BOTH demandas from the repository before the merge", async () => {
+  it("re-reads the survivor and then the candidates before the merge, not the absorbed detail", async () => {
     await enviar();
 
-    expect(mocks.demanda).toHaveBeenCalledWith(42);
-    expect(mocks.demanda).toHaveBeenCalledWith(7);
+    expect(mocks.demanda.mock.calls).toEqual([[42]]);
+    expect(mocks.candidatasUniao.mock.calls).toEqual([[42, undefined]]);
+    const ordem = [mocks.demanda, mocks.candidatasUniao, mocks.unir].map(
+      (mock) => mock.mock.invocationCallOrder[0]!,
+    );
+    expect(ordem).toEqual([...ordem].sort((a, b) => a - b));
   });
 
   it("revalidates both demandas, the queue and the layout (menu counters)", async () => {
@@ -121,16 +159,16 @@ describe("unirDemandas: success", () => {
     expect(mocks.revalidatePath).toHaveBeenCalledWith("/", "layout");
   });
 
-  it("ignores forged extra fields (category, author, versions of the other demanda)", async () => {
-    await enviar({ ...PEDIDO, categoriaId: "9", gestorNome: "Outro", versaoOrigem: "x", status: "RESOLVIDA" });
+  it("ignores forged extra fields (category, author, status)", async () => {
+    await enviar({ ...PEDIDO, categoriaId: "9", gestorNome: "Outro", status: "RESOLVIDA" });
 
-    expect(mocks.unir).toHaveBeenCalledWith({ demandaId: 42, origemId: 7, versao: "v1" });
+    expect(mocks.unir).toHaveBeenCalledWith(ENVIADO);
   });
 });
 
 describe("unirDemandas: session", () => {
   it("answers naoAutenticado with a redirect and calls nothing", async () => {
-    mocks.executarComSessao.mockResolvedValue(falhou({ tipo: "naoAutenticado" }));
+    mocks.executarComoAdministrador.mockResolvedValue(falhou({ tipo: "naoAutenticado" }));
 
     const erro = await enviar().catch((e: unknown) => e);
 
@@ -142,11 +180,11 @@ describe("unirDemandas: session", () => {
   });
 
   it("the session is checked before the input is read (even a forged form needs it)", async () => {
-    mocks.executarComSessao.mockResolvedValue(falhou({ tipo: "naoAutenticado" }));
+    mocks.executarComoAdministrador.mockResolvedValue(falhou({ tipo: "naoAutenticado" }));
 
     await expect(enviar({ demandaId: "lixo" })).rejects.toBeInstanceOf(Redirecionou);
 
-    expect(mocks.executarComSessao).toHaveBeenCalledTimes(1);
+    expect(mocks.executarComoAdministrador).toHaveBeenCalledTimes(1);
   });
 
   it("a backend 401 during the merge also goes to /entrar", async () => {
@@ -155,14 +193,38 @@ describe("unirDemandas: session", () => {
     await expect(enviar()).rejects.toHaveProperty("destino", "/entrar?expirou=1");
   });
 
-  it("a session without permission is shown as the permission text", async () => {
-    mocks.executarComSessao.mockResolvedValue(falhou({ tipo: "acessoNegado" }));
+  it.each([
+    ["a valid form", PEDIDO],
+    ["a forged form", { demandaId: "lixo" }],
+  ])(
+    "a SERVIDOR_PUBLICO sending %s gets the administrators-only text and no repository call",
+    async (_nome, campos: Record<string, string>) => {
+      mocks.papel.atual = "SERVIDOR_PUBLICO";
 
-    const estado = await enviar();
+      const estado = await enviar(campos);
 
-    expect(estado).toMatchObject({ tipo: "erro", causa: "geral", mensagem: "Você não tem permissão para esta ação." });
-    expect(mocks.unir).not.toHaveBeenCalled();
-  });
+      expect(estado).toStrictEqual({ tipo: "erro", causa: "geral", mensagem: MSG_SO_ADMIN, campos: {} });
+      expect(estado).toMatchObject({ mensagem: "Só administradores podem unir demandas." });
+      expect(mocks.executarComoAdministrador).toHaveBeenCalledTimes(1);
+      expect(mocks.demanda).not.toHaveBeenCalled();
+      expect(mocks.candidatasUniao).not.toHaveBeenCalled();
+      expect(mocks.unir).not.toHaveBeenCalled();
+      expect(mocks.revalidatePath).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["demanda", "candidatasUniao"] as const)(
+    "a backend 403 on the %s read is the same text, with no merge and no refresh",
+    async (leitura) => {
+      mocks[leitura].mockResolvedValue(falhou({ tipo: "acessoNegado" }));
+
+      const estado = await enviar();
+
+      expect(estado).toStrictEqual({ tipo: "erro", causa: "geral", mensagem: MSG_SO_ADMIN, campos: {} });
+      expect(mocks.unir).not.toHaveBeenCalled();
+      expect(mocks.revalidatePath).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe("unirDemandas: input", () => {
@@ -190,12 +252,37 @@ describe("unirDemandas: input", () => {
   it.each(["", "0", "-3", "1.5", "abc"])("a forged current id (%j) is a generic error", async (id) => {
     const estado = await enviar({ ...PEDIDO, demandaId: id });
 
-    expect(estado).toMatchObject({
-      tipo: "erro",
-      causa: "geral",
-      mensagem: "Algum dado não foi aceito. Revise e tente novamente.",
-    });
+    expect(estado).toEqual({ tipo: "erro", causa: "geral", mensagem: MSG_REVISE, campos: {} });
     expect(mocks.demanda).not.toHaveBeenCalled();
+    expect(mocks.unir).not.toHaveBeenCalled();
+    expect(mocks.revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it.each(["", "v".repeat(257)])(
+    "a bad version of the chosen demanda (%j) is a field error and refreshes nothing",
+    async (versaoOrigem) => {
+      const estado = await enviar({ ...PEDIDO, versaoOrigem });
+
+      expect(estado).toEqual({
+        tipo: "erro",
+        causa: "campo",
+        mensagem: MSG_REVISE,
+        campos: { origemId: MSG_ORIGEM_INVALIDA },
+      });
+      expect(mocks.demanda).not.toHaveBeenCalled();
+      expect(mocks.candidatasUniao).not.toHaveBeenCalled();
+      expect(mocks.unir).not.toHaveBeenCalled();
+      expect(mocks.revalidatePath).not.toHaveBeenCalled();
+    },
+  );
+
+  it("a missing version of the chosen demanda is the same field error", async () => {
+    const sem: Record<string, string> = { ...PEDIDO };
+    delete sem.versaoOrigem;
+
+    const estado = await enviar(sem);
+
+    expect(estado).toMatchObject({ causa: "campo", campos: { origemId: MSG_ORIGEM_INVALIDA } });
     expect(mocks.unir).not.toHaveBeenCalled();
   });
 
@@ -205,24 +292,126 @@ describe("unirDemandas: input", () => {
 
     const estado = await enviar(sem);
 
-    expect(estado).toMatchObject({ tipo: "erro", causa: "geral" });
+    expect(estado).toEqual({ tipo: "erro", causa: "geral", mensagem: MSG_REVISE, campos: {} });
+    expect(mocks.unir).not.toHaveBeenCalled();
+    expect(mocks.revalidatePath).not.toHaveBeenCalled();
+  });
+});
+
+describe("unirDemandas: confirmation", () => {
+  it.each(["", "Sim", "on", "true"])(
+    "confirmacao %j is a field error on the box, with no read, merge or refresh",
+    async (confirmacao) => {
+      const estado = await enviar({ ...PEDIDO, confirmacao });
+
+      expect(estado).toStrictEqual({
+        tipo: "erro",
+        causa: "campo",
+        mensagem: MSG_REVISE,
+        campos: { confirmacao: MSG_CONFIRME },
+      });
+      expect(MSG_CONFIRME).toBe("Confirme que a união não pode ser desfeita.");
+      expect(mocks.demanda).not.toHaveBeenCalled();
+      expect(mocks.candidatasUniao).not.toHaveBeenCalled();
+      expect(mocks.unir).not.toHaveBeenCalled();
+      expect(mocks.revalidatePath).not.toHaveBeenCalled();
+    },
+  );
+
+  it("a missing confirmation is the same refusal", async () => {
+    const sem: Record<string, string> = { ...PEDIDO };
+    delete sem.confirmacao;
+
+    const estado = await enviar(sem);
+
+    expect(estado).toMatchObject({ campos: { confirmacao: MSG_CONFIRME } });
     expect(mocks.unir).not.toHaveBeenCalled();
   });
 });
 
+describe("unirDemandas: panel guard", () => {
+  const BLOQUEIO_PROTOCOLO =
+    "A demanda 7 tem protocolo. Para quem a acompanha não perder o protocolo, faça a união a partir da demanda 7.";
+  const BLOQUEIO_AVANCADA =
+    "A demanda 7 está em andamento e esta está aberta. Para quem a acompanha não ver a situação voltar, faça a união a partir da demanda 7.";
+  const BLOQUEIO_DOS_DOIS =
+    "Não é possível unir estas demandas pelo painel: nos dois sentidos, quem acompanha uma delas perderia o protocolo ou veria a situação voltar.";
+
+  it.each<[string, Partial<DemandaDetalhe>, Partial<CandidataUniao["demanda"]>, string]>([
+    ["the absorbed one has a protocol", {}, { numeroProtocolo: "SEGREDO-ORIGEM" }, BLOQUEIO_PROTOCOLO],
+    ["the absorbed one is more advanced", {}, { status: "EM_ANDAMENTO" }, BLOQUEIO_AVANCADA],
+    [
+      "both have a protocol",
+      { numeroProtocolo: "SEGREDO-ATUAL" },
+      { numeroProtocolo: "SEGREDO-ORIGEM" },
+      BLOQUEIO_DOS_DOIS,
+    ],
+  ])(
+    "refuses on the fresh data when %s, without calling the port or refreshing",
+    async (_nome, atual, absorvida, mensagem) => {
+      sobrevivente(ok({ ...ATUAL, ...atual }));
+      mocks.candidatasUniao.mockResolvedValue(ok([candidata(7, absorvida)]));
+
+      const estado = await enviar();
+
+      expect(estado).toStrictEqual({
+        tipo: "erro",
+        causa: "campo",
+        mensagem: MSG_REVISE,
+        campos: { origemId: mensagem },
+      });
+      expect(JSON.stringify(estado)).not.toContain("SEGREDO");
+      expect(mocks.unir).not.toHaveBeenCalled();
+      expect(mocks.revalidatePath).not.toHaveBeenCalled();
+    },
+  );
+
+  it("allows the direction in which the survivor is ahead and has the protocol", async () => {
+    sobrevivente(ok({ ...ATUAL, status: "EM_ANDAMENTO", numeroProtocolo: "SEGREDO-ATUAL" }));
+
+    expect(await enviar()).toMatchObject({ tipo: "sucesso" });
+    expect(mocks.unir).toHaveBeenCalledWith(ENVIADO);
+  });
+
+  it("a stale version of the chosen demanda wins over the guard", async () => {
+    mocks.candidatasUniao.mockResolvedValue(
+      ok([{ ...candidata(7, { numeroProtocolo: "P" }), versao: "o8" }]),
+    );
+
+    expect(await enviar()).toMatchObject({ causa: "conflito", atualizar: true });
+    expect(mocks.unir).not.toHaveBeenCalled();
+  });
+});
+
+const INDISPONIVEL = {
+  tipo: "erro",
+  causa: "campo",
+  mensagem: MSG_REVISE,
+  campos: { origemId: MSG_ORIGEM_INDISPONIVEL },
+  atualizar: true,
+};
+const CONFLITO = { tipo: "erro", causa: "conflito", mensagem: MSG_CONFLITO, campos: {}, atualizar: true };
+
 describe("unirDemandas: repository rules", () => {
   it("a closed current demanda (target) says 'Demanda encerrada.' and refreshes the page", async () => {
-    repositorioPorId(ok({ ...ATUAL, status: "RESOLVIDA", transicoesPermitidas: [] }), ok(ORIGEM));
+    sobrevivente(ok({ ...ATUAL, status: "RESOLVIDA", transicoesPermitidas: [] }));
 
     const estado = await enviar();
 
-    expect(estado).toEqual({ tipo: "erro", causa: "geral", mensagem: MSG_ENCERRADA, campos: {} });
+    expect(estado).toEqual({
+      tipo: "erro",
+      causa: "geral",
+      mensagem: MSG_ENCERRADA,
+      campos: {},
+      atualizar: true,
+    });
+    expect(mocks.candidatasUniao).not.toHaveBeenCalled();
     expect(mocks.unir).not.toHaveBeenCalled();
-    expect(mocks.revalidatePath).toHaveBeenCalledWith("/demandas/42");
+    esperarAtualizacao();
   });
 
   it("closed by `encerradoEm` alone also counts as closed", async () => {
-    repositorioPorId(ok({ ...ATUAL, encerradoEm: "2026-11-20T10:00:00Z" }), ok(ORIGEM));
+    sobrevivente(ok({ ...ATUAL, encerradoEm: "2026-11-20T10:00:00Z" }));
 
     const estado = await enviar();
 
@@ -230,51 +419,34 @@ describe("unirDemandas: repository rules", () => {
     expect(mocks.unir).not.toHaveBeenCalled();
   });
 
-  it("a closed chosen demanda is a field error on the choice, not a merge", async () => {
-    repositorioPorId(ok(ATUAL), ok({ ...ORIGEM, status: "REJEITADA", transicoesPermitidas: [] }));
+  it("a choice no longer listed (closed, merged or moved) is a field error, not a merge", async () => {
+    mocks.candidatasUniao.mockResolvedValue(ok([candidata(9)]));
 
     const estado = await enviar();
 
-    expect(estado).toEqual({
-      tipo: "erro",
-      causa: "campo",
-      mensagem: MSG_REVISE,
-      campos: { origemId: MSG_ORIGEM_ENCERRADA },
-    });
+    expect(estado).toEqual(INDISPONIVEL);
     expect(mocks.unir).not.toHaveBeenCalled();
-    expect(mocks.revalidatePath).toHaveBeenCalledWith("/demandas/42");
+    esperarAtualizacao();
   });
 
-  it("a chosen demanda of another category is refused, even if the browser listed it", async () => {
-    repositorioPorId(ok(ATUAL), ok({ ...ORIGEM, categoria: { id: 2, codigo: "ESGOTO", nome: "Esgoto" } }));
+  it("a listed demanda of another category is refused, even before its version", async () => {
+    mocks.candidatasUniao.mockResolvedValue(
+      ok([candidata(7, { categoria: { id: 2, codigo: "ESGOTO", nome: "Esgoto" } })]),
+    );
 
-    const estado = await enviar();
+    const estado = await enviar({ ...PEDIDO, versaoOrigem: "velha" });
 
-    expect(estado).toMatchObject({ causa: "campo", campos: { origemId: MSG_ORIGEM_INVALIDA } });
+    expect(estado).toEqual(INDISPONIVEL);
     expect(mocks.unir).not.toHaveBeenCalled();
+    esperarAtualizacao();
   });
 
-  it("a chosen demanda that no longer exists is a choice error, not 'demanda not found'", async () => {
-    repositorioPorId(ok(ATUAL), falhou({ tipo: "naoEncontrado" }));
-
-    const estado = await enviar();
-
-    expect(estado).toMatchObject({ causa: "campo", campos: { origemId: MSG_ORIGEM_INVALIDA } });
-    expect(mocks.unir).not.toHaveBeenCalled();
-  });
-
-  it("a forged far-away origin that exists, is open and of the same category but was never offered is refused", async () => {
-    repositorioPorId(ok(ATUAL), ok({ ...ORIGEM, id: 7777 }));
+  it("a forged far-away origin that was never offered is refused", async () => {
     mocks.candidatasUniao.mockResolvedValue(ok([candidata(7), candidata(9)]));
 
     const estado = await enviar({ ...PEDIDO, origemId: "7777" });
 
-    expect(estado).toEqual({
-      tipo: "erro",
-      causa: "campo",
-      mensagem: MSG_REVISE,
-      campos: { origemId: MSG_ORIGEM_INVALIDA },
-    });
+    expect(estado).toEqual(INDISPONIVEL);
     expect(mocks.candidatasUniao).toHaveBeenCalledWith(42, undefined);
     expect(mocks.unir).not.toHaveBeenCalled();
   });
@@ -286,12 +458,18 @@ describe("unirDemandas: repository rules", () => {
     expect(mocks.unir).toHaveBeenCalledTimes(1);
   });
 
+  it("checks the offered list with the cleaned search text", async () => {
+    await enviar({ ...PEDIDO, busca: "Rua\u2028 B\uE000" });
+
+    expect(mocks.candidatasUniao).toHaveBeenCalledWith(42, "Rua B");
+  });
+
   it("a choice only offered by a different search is refused when that search is not sent", async () => {
     mocks.candidatasUniao.mockImplementation((_id: number, q?: string) =>
       Promise.resolve(ok(q === "Rua B" ? [candidata(7)] : [])),
     );
 
-    expect(await enviar()).toMatchObject({ causa: "campo", campos: { origemId: MSG_ORIGEM_INVALIDA } });
+    expect(await enviar()).toEqual(INDISPONIVEL);
     expect(mocks.unir).not.toHaveBeenCalled();
   });
 
@@ -303,48 +481,81 @@ describe("unirDemandas: repository rules", () => {
     expect(mocks.unir).not.toHaveBeenCalled();
   });
 
-  it("a failure while listing the offered candidates becomes app text and no merge happens", async () => {
-    mocks.candidatasUniao.mockResolvedValue(falhou({ tipo: "servidor" }));
+  it.each(["demanda", "candidatasUniao"] as const)(
+    "a failure of the %s read becomes app text, with no merge and no refresh",
+    async (leitura) => {
+      mocks[leitura].mockResolvedValue(falhou({ tipo: "servidor" }));
 
-    const estado = await enviar();
+      const estado = await enviar();
 
-    expect(estado).toEqual({
-      tipo: "erro",
-      causa: "geral",
-      mensagem: "Erro no servidor. Tente novamente.",
-      campos: {},
-    });
-    expect(mocks.unir).not.toHaveBeenCalled();
-  });
+      expect(estado).toEqual({
+        tipo: "erro",
+        causa: "geral",
+        mensagem: "Erro no servidor. Tente novamente.",
+        campos: {},
+      });
+      expect(mocks.unir).not.toHaveBeenCalled();
+      expect(mocks.revalidatePath).not.toHaveBeenCalled();
+    },
+  );
 
-  it("a current demanda that no longer exists is 'not found' and refreshes the page", async () => {
-    repositorioPorId(falhou({ tipo: "naoEncontrado" }), ok(ORIGEM));
+  it.each(["demanda", "candidatasUniao"] as const)(
+    "a 404 on the %s read is 'not found' and refreshes the page",
+    async (leitura) => {
+      mocks[leitura].mockResolvedValue(falhou({ tipo: "naoEncontrado" }));
 
-    const estado = await enviar();
+      const estado = await enviar();
 
-    expect(estado).toMatchObject({ causa: "geral", mensagem: MSG_NAO_ENCONTRADA });
-    expect(mocks.unir).not.toHaveBeenCalled();
-    expect(mocks.revalidatePath).toHaveBeenCalledWith("/demandas/42");
-  });
+      expect(estado).toEqual({
+        tipo: "erro",
+        causa: "geral",
+        mensagem: MSG_NAO_ENCONTRADA,
+        campos: {},
+        atualizar: true,
+      });
+      expect(mocks.unir).not.toHaveBeenCalled();
+      esperarAtualizacao();
+    },
+  );
+
+  it.each(["demanda", "candidatasUniao"] as const)(
+    "a 401 on the %s read goes to /entrar",
+    async (leitura) => {
+      mocks[leitura].mockResolvedValue(falhou({ tipo: "naoAutenticado" }));
+
+      await expect(enviar()).rejects.toHaveProperty("destino", "/entrar?expirou=1");
+      expect(mocks.unir).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe("unirDemandas: conflict", () => {
   it("a different version is a conflict detected before any merge, and the page data is refreshed", async () => {
-    repositorioPorId(ok({ ...ATUAL, versao: "v9" }), ok(ORIGEM));
+    sobrevivente(ok({ ...ATUAL, versao: "v9" }));
 
     const estado = await enviar();
 
-    expect(estado).toEqual({ tipo: "erro", causa: "conflito", mensagem: MSG_CONFLITO, campos: {} });
+    expect(estado).toEqual(CONFLITO);
     expect(mocks.unir).not.toHaveBeenCalled();
-    expect(mocks.revalidatePath).toHaveBeenCalledWith("/demandas/42");
+    esperarAtualizacao();
   });
 
   it("the conflict is checked before 'closed': stale data never reads as another error", async () => {
-    repositorioPorId(ok({ ...ATUAL, versao: "v9", status: "RESOLVIDA", transicoesPermitidas: [] }), ok(ORIGEM));
+    sobrevivente(ok({ ...ATUAL, versao: "v9", status: "RESOLVIDA", transicoesPermitidas: [] }));
 
     const estado = await enviar();
 
     expect(estado).toMatchObject({ causa: "conflito" });
+  });
+
+  it("a different version of the chosen demanda is a conflict, with no merge", async () => {
+    mocks.candidatasUniao.mockResolvedValue(ok([{ ...candidata(7), versao: "o8" }]));
+
+    const estado = await enviar();
+
+    expect(estado).toEqual(CONFLITO);
+    expect(mocks.unir).not.toHaveBeenCalled();
+    esperarAtualizacao();
   });
 
   it("a 409 from the backend on the merge is the same conflict", async () => {
@@ -352,22 +563,31 @@ describe("unirDemandas: conflict", () => {
 
     const estado = await enviar();
 
-    expect(estado).toMatchObject({ tipo: "erro", causa: "conflito", mensagem: "Esta demanda mudou enquanto você editava." });
-    expect(mocks.revalidatePath).toHaveBeenCalledWith("/demandas/42");
+    expect(estado).toEqual(CONFLITO);
+    esperarAtualizacao();
+  });
+
+  it("a 'demanda closed' from the merge says that one of the two was closed", async () => {
+    mocks.unir.mockResolvedValue(falhou({ tipo: "conflito", causa: "demandaEncerrada" }));
+
+    const estado = await enviar();
+
+    expect(estado).toEqual({
+      tipo: "erro",
+      causa: "geral",
+      mensagem: MSG_UMA_ENCERRADA,
+      campos: {},
+      atualizar: true,
+    });
+    esperarAtualizacao();
   });
 });
 
 describe("unirDemandas: failures become app-owned text", () => {
   const casos: ReadonlyArray<[string, PainelFailure, string]> = [
-    ["naoEncontrado", { tipo: "naoEncontrado" }, MSG_NAO_ENCONTRADA],
     ["limiteExcedido", { tipo: "limiteExcedido", segundos: 30 }, "Muitas tentativas. Aguarde 30 s."],
     ["servicoIndisponivel", { tipo: "servicoIndisponivel" }, "Serviço indisponível. Tente em instantes."],
-    ["servidor", { tipo: "servidor" }, "Erro no servidor. Tente novamente."],
-    ["semConexao", { tipo: "semConexao" }, "Sem conexão com o servidor. Tente novamente."],
-    ["tempoEsgotado", { tipo: "tempoEsgotado" }, "O servidor demorou para responder. Tente novamente."],
-    ["respostaInvalida", { tipo: "respostaInvalida" }, "O servidor enviou uma resposta inesperada. Tente novamente."],
-    ["desconhecida", { tipo: "desconhecida", status: 418 }, "Não foi possível concluir a ação. Tente novamente."],
-    ["acessoNegado", { tipo: "acessoNegado" }, "Você não tem permissão para esta ação."],
+    ["acessoNegado", { tipo: "acessoNegado" }, "Só administradores podem unir demandas."],
   ];
 
   it.each(casos)("%s from the merge", async (_nome, falha, mensagem) => {
@@ -376,8 +596,23 @@ describe("unirDemandas: failures become app-owned text", () => {
     const estado = await enviar();
 
     expect(estado).toEqual({ tipo: "erro", causa: "geral", mensagem, campos: {} });
-    // Only "gone" refreshes the page; no other failure changes the data.
-    expect(mocks.revalidatePath).toHaveBeenCalledTimes(falha.tipo === "naoEncontrado" ? 4 : 0);
+    // None of these changes the data.
+    expect(mocks.revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it("naoEncontrado from the merge says one of the two is gone, and refreshes", async () => {
+    mocks.unir.mockResolvedValue(falhou({ tipo: "naoEncontrado" }));
+
+    const estado = await enviar();
+
+    expect(estado).toEqual({
+      tipo: "erro",
+      causa: "geral",
+      mensagem: MSG_INDISPONIVEL,
+      campos: {},
+      atualizar: true,
+    });
+    esperarAtualizacao();
   });
 
   it("a backend field error on the choice shows app text, never the server's", async () => {
@@ -392,8 +627,10 @@ describe("unirDemandas: failures become app-owned text", () => {
       causa: "campo",
       mensagem: MSG_REVISE,
       campos: { origemId: MSG_ORIGEM_INVALIDA },
+      atualizar: true,
     });
     expect(JSON.stringify(estado)).not.toContain("campoSecreto");
+    esperarAtualizacao();
   });
 
   it("a backend validation error on a field the form does not own is the generic text", async () => {
@@ -416,6 +653,45 @@ describe("unirDemandas: failures become app-owned text", () => {
   });
 });
 
+describe("unirDemandas: unknown outcome (WD7)", () => {
+  const INCERTAS: ReadonlyArray<[string, PainelFailure, string]> = [
+    ["tempoEsgotado", { tipo: "tempoEsgotado" }, "O servidor demorou para responder. Tente novamente."],
+    ["semConexao", { tipo: "semConexao" }, "Sem conexão com o servidor. Tente novamente."],
+    ["respostaInvalida", { tipo: "respostaInvalida" }, "O servidor enviou uma resposta inesperada. Tente novamente."],
+    ["servidor", { tipo: "servidor" }, "Erro no servidor. Tente novamente."],
+    ["desconhecida", { tipo: "desconhecida", status: 418 }, "Não foi possível concluir a ação. Tente novamente."],
+  ];
+
+  it.each(INCERTAS)("%s after the merge was sent: refreshes, asks to check, never resends", async (_n, falha) => {
+    mocks.unir.mockResolvedValue(falhou(falha));
+
+    const estado = await enviar();
+
+    expect(estado).toEqual({
+      tipo: "erro",
+      causa: "geral",
+      mensagem: MENSAGEM_RESULTADO_INCERTO,
+      campos: {},
+      atualizar: true,
+    });
+    esperarAtualizacao();
+    expect(mocks.unir).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(INCERTAS)("%s on a read before the merge: the common text, no refresh", async (_n, falha, mensagem) => {
+    const esperado = { tipo: "erro", causa: "geral", mensagem, campos: {} };
+
+    mocks.candidatasUniao.mockResolvedValue(falhou(falha));
+    expect(await enviar()).toStrictEqual(esperado);
+
+    sobrevivente(falhou(falha));
+    expect(await enviar()).toStrictEqual(esperado);
+
+    expect(mocks.revalidatePath).not.toHaveBeenCalled();
+    expect(mocks.unir).not.toHaveBeenCalled();
+  });
+});
+
 function candidata(id: number, extra: Partial<CandidataUniao["demanda"]> = {}): CandidataUniao {
   return {
     demanda: {
@@ -424,26 +700,61 @@ function candidata(id: number, extra: Partial<CandidataUniao["demanda"]> = {}): 
       status: "ABERTA",
       relatos: 3,
       criadoEm: "2026-11-01T10:00:00Z",
-      numeroProtocolo: "SEGREDO-PROTOCOLO",
       ...extra,
     },
+    versao: `o${id}`,
     distanciaMetros: 120,
   };
 }
 
 describe("buscarCandidatasUniao", () => {
   it("lists the candidates of the repository as display fields only", async () => {
-    mocks.candidatasUniao.mockResolvedValue(ok([candidata(7, { endereco: "Rua B, 5", bairro: "Centro" })]));
+    const extra = { endereco: "Rua B, 5", bairro: "Centro", numeroProtocolo: "SEGREDO-PROTOCOLO" };
+    mocks.candidatasUniao.mockResolvedValue(ok([candidata(7, extra)]));
 
     const resposta = await buscarCandidatasUniao(42, "");
 
     expect(mocks.candidatasUniao).toHaveBeenCalledWith(42, undefined);
-    expect(resposta).toEqual({
+    expect(resposta).toStrictEqual({
       tipo: "ok",
-      candidatas: [{ id: 7, endereco: "Rua B, 5", distanciaMetros: 120, relatos: 3, status: "ABERTA" }],
+      candidatas: [
+        {
+          id: 7,
+          endereco: "Rua B, 5",
+          numeroProtocolo: "SEGREDO-PROTOCOLO",
+          versao: "o7",
+          distanciaMetros: 120,
+          relatos: 3,
+          status: "ABERTA",
+        },
+      ],
     });
-    expect(JSON.stringify(resposta)).not.toContain("SEGREDO");
     expect(JSON.stringify(resposta)).not.toContain("Centro");
+    expect(JSON.stringify(resposta)).not.toContain("BURACO");
+    expect(JSON.stringify(resposta)).not.toContain("2026-11-01");
+  });
+
+  it("leaves out the address and protocol a candidate does not have", async () => {
+    mocks.candidatasUniao.mockResolvedValue(ok([candidata(7)]));
+
+    const resposta = await buscarCandidatasUniao(42, "");
+
+    expect(resposta).toStrictEqual({
+      tipo: "ok",
+      candidatas: [{ id: 7, versao: "o7", distanciaMetros: 120, relatos: 3, status: "ABERTA" }],
+    });
+  });
+
+  it("sends the search without the characters the backend refuses, and none when nothing is left", async () => {
+    mocks.candidatasUniao.mockResolvedValue(ok([]));
+
+    await buscarCandidatasUniao(42, "Rua\u2028 B\uE000");
+    await buscarCandidatasUniao(42, "\uE000");
+
+    expect(mocks.candidatasUniao.mock.calls).toEqual([
+      [42, "Rua B"],
+      [42, undefined],
+    ]);
   });
 
   it("sends the trimmed search to the repository (the search runs on the server)", async () => {
@@ -467,8 +778,34 @@ describe("buscarCandidatasUniao", () => {
     expect(await buscarCandidatasUniao(42, "")).toEqual({ tipo: "ok", candidatas: [] });
   });
 
+  it.each([
+    ["valid arguments", 42, ""],
+    ["a forged id", -1, ""],
+    ["an invalid search", 42, "a\nb"],
+  ])(
+    "a SERVIDOR_PUBLICO with %s gets the administrators-only text and no repository call",
+    async (_nome, id, busca) => {
+      mocks.papel.atual = "SERVIDOR_PUBLICO";
+
+      expect(await buscarCandidatasUniao(id, busca)).toStrictEqual({
+        tipo: "erro",
+        mensagem: MSG_SO_ADMIN,
+      });
+      expect(mocks.executarComoAdministrador).toHaveBeenCalledTimes(1);
+      expect(mocks.demanda).not.toHaveBeenCalled();
+      expect(mocks.candidatasUniao).not.toHaveBeenCalled();
+      expect(mocks.unir).not.toHaveBeenCalled();
+    },
+  );
+
+  it("a backend 403 while listing is the administrators-only text", async () => {
+    mocks.candidatasUniao.mockResolvedValue(falhou({ tipo: "acessoNegado" }));
+
+    expect(await buscarCandidatasUniao(42, "")).toStrictEqual({ tipo: "erro", mensagem: MSG_SO_ADMIN });
+  });
+
   it("runs inside the session and answers naoAutenticado with a typed result, not a redirect", async () => {
-    mocks.executarComSessao.mockResolvedValue(falhou({ tipo: "naoAutenticado" }));
+    mocks.executarComoAdministrador.mockResolvedValue(falhou({ tipo: "naoAutenticado" }));
 
     expect(await buscarCandidatasUniao(42, "")).toEqual({ tipo: "sessaoExpirada" });
     expect(mocks.candidatasUniao).not.toHaveBeenCalled();

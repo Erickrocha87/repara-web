@@ -60,8 +60,8 @@ function FormularioDeBusca({
 
       <div className="flex gap-2">
         <div className="relative">
-          <span className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-ink-3">
-            <Icon name="search" />
+          <span className="pointer-events-none absolute inset-y-0 left-3.5 flex items-center text-ink-3">
+            <Icon name="search" size={16} />
           </span>
           <input
             key={valor}
@@ -79,7 +79,7 @@ function FormularioDeBusca({
             maxLength={100}
             aria-invalid={mensagem ? true : undefined}
             aria-describedby={mensagem ? "busca-erro" : undefined}
-            className="w-80 rounded-10 border border-line-2 bg-white py-2.5 pr-3 pl-10 text-[15px] text-ink"
+            className="h-11 w-[340px] rounded-11 bg-white pr-3 pl-10 text-[14.5px] text-ink shadow-[inset_0_0_0_1px_var(--color-line-2)] outline-none focus:shadow-[inset_0_0_0_2px_var(--color-brand)]"
           />
         </div>
         <Button type="submit" variant="secondary" pending={pendente}>

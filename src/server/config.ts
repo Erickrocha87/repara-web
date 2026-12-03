@@ -20,6 +20,12 @@ export type PainelConfig = {
   chaveIp?: string;
   /** Google OAuth client of the panel (spec AC-18). Present only when all three variables are set. */
   google?: ConfigGoogle;
+  /**
+   * MapTiler key for the map tiles (`PAINEL_MAPTILER_KEY`, optional). The browser requests the tiles,
+   * so this key is public by nature: restrict it to the panel's origin in the MapTiler dashboard.
+   * Absent: the map uses the OpenStreetMap demo tiles (the same fallback as the mobile app).
+   */
+  chaveMapa?: string;
 };
 
 export type ConfigGoogle = {
@@ -50,6 +56,7 @@ const VARIAVEIS = [
   "PAINEL_GOOGLE_CLIENT_ID",
   "PAINEL_GOOGLE_CLIENT_SECRET",
   "PAINEL_URL_PUBLICA",
+  "PAINEL_MAPTILER_KEY",
 ] as const;
 const MIN_CARACTERES_CHAVE_IP = 32;
 const HOSTS_HTTP_LOCAL = new Set(["localhost", "127.0.0.1"]);
@@ -252,6 +259,19 @@ export function lerConfig(
 
   const google = lerGoogle(env, producao, erros);
 
+  const chaveMapaBruta = valor(env, "PAINEL_MAPTILER_KEY");
+  let chaveMapa: string | undefined;
+  if (chaveMapaBruta !== undefined) {
+    if (/^[A-Za-z0-9_-]{8,128}$/.test(chaveMapaBruta)) {
+      chaveMapa = chaveMapaBruta;
+    } else {
+      erros.push({
+        variavel: "PAINEL_MAPTILER_KEY",
+        mensagem: "Use a chave do MapTiler como fornecida (letras, números, - e _).",
+      });
+    }
+  }
+
   if (erros.length > 0 || chave === undefined) return { ok: false, erros };
   return {
     ok: true,
@@ -259,6 +279,7 @@ export function lerConfig(
       modo,
       ipCliente,
       ...(google === undefined ? {} : { google }),
+      ...(chaveMapa === undefined ? {} : { chaveMapa }),
       ...(chaveIp === undefined ? {} : { chaveIp }),
       ...(apiBaseUrl === undefined ? {} : { apiBaseUrl }),
       chaveSessao: chave,

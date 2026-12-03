@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { falhou, ok, type Resultado } from "@/server/api/falhas";
+import { falhou, MENSAGEM_RESULTADO_INCERTO, ok, type Resultado } from "@/server/api/falhas";
 import type { Servidor } from "@/server/painel/dominio";
 import type { SessaoPainel } from "@/server/session/dal";
 
@@ -219,12 +219,14 @@ describe("autorizarServidor", () => {
   it.each([
     [{ tipo: "limiteExcedido", segundos: 12 }, "Muitas tentativas. Aguarde 12 s."],
     [{ tipo: "servicoIndisponivel" }, "Serviço indisponível. Tente em instantes."],
-    [{ tipo: "semConexao" }, "Sem conexão com o servidor. Tente novamente."],
     [{ tipo: "acessoNegado" }, "Você não tem permissão para esta ação."],
   ] as const)("falha %j vira texto nosso", async (falha, mensagem) => {
     mocks.autorizar.mockResolvedValue(falhou(falha));
 
     expect(await autorizar(VALIDO)).toEqual({ tipo: "erro", causa: "geral", mensagem, campos: {} });
+    // A known outcome: nothing to refresh (WD7 AC-7).
+    expect(mocks.revalidatePath).not.toHaveBeenCalled();
+    expect(mocks.autorizar).toHaveBeenCalledTimes(1);
   });
 
   it("um adaptador que lanca nao e engolido", async () => {
@@ -376,10 +378,75 @@ describe("desativarServidor", () => {
       causa: "geral",
       mensagem: "Muitas tentativas. Aguarde 30 s.",
     });
+    expect(mocks.revalidatePath).not.toHaveBeenCalled();
+    expect(mocks.desativar).toHaveBeenCalledTimes(1);
+  });
+
+  it("503 depois do envio (resultado conhecido): texto nosso, sem atualizar e sem reenviar", async () => {
+    mocks.desativar.mockResolvedValue(falhou({ tipo: "servicoIndisponivel" }));
+
+    expect(await desativar({ id: "3" })).toEqual({
+      tipo: "erro",
+      causa: "geral",
+      mensagem: "Serviço indisponível. Tente em instantes.",
+    });
+    expect(mocks.revalidatePath).not.toHaveBeenCalled();
+    expect(mocks.desativar).toHaveBeenCalledTimes(1);
   });
 
   it("um adaptador que lanca nao e engolido", async () => {
     mocks.desativar.mockRejectedValue(new Error("falha do adaptador"));
     await expect(desativar({ id: "3" })).rejects.toThrow("falha do adaptador");
+  });
+});
+
+describe("unknown outcome (WD7)", () => {
+  const INCERTAS = [
+    ["tempoEsgotado", { tipo: "tempoEsgotado" }, "O servidor demorou para responder. Tente novamente."],
+    ["semConexao", { tipo: "semConexao" }, "Sem conexão com o servidor. Tente novamente."],
+    ["respostaInvalida", { tipo: "respostaInvalida" }, "O servidor enviou uma resposta inesperada. Tente novamente."],
+    ["servidor", { tipo: "servidor" }, "Erro no servidor. Tente novamente."],
+    ["desconhecida", { tipo: "desconhecida", status: 418 }, "Não foi possível concluir a ação. Tente novamente."],
+  ] as const;
+
+  it.each(INCERTAS)("%s after authorizing was sent: refreshes, asks to check, never resends", async (_n, falha) => {
+    mocks.autorizar.mockResolvedValue(falhou(falha));
+
+    expect(await autorizar(VALIDO)).toEqual({
+      tipo: "erro",
+      causa: "geral",
+      mensagem: MENSAGEM_RESULTADO_INCERTO,
+      campos: {},
+    });
+    expect(mocks.revalidatePath.mock.calls).toEqual([["/admin/servidores"]]);
+    expect(mocks.autorizar).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(INCERTAS)("%s after deactivating was sent: refreshes, asks to check, never resends", async (_n, falha) => {
+    mocks.desativar.mockResolvedValue(falhou(falha));
+
+    expect(await desativar({ id: "3" })).toEqual({
+      tipo: "erro",
+      causa: "geral",
+      mensagem: MENSAGEM_RESULTADO_INCERTO,
+    });
+    expect(mocks.revalidatePath.mock.calls).toEqual([["/admin/servidores"]]);
+    expect(mocks.desativar).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(INCERTAS)("%s before authorizing was sent (session): the common text, no refresh", async (_n, falha, mensagem) => {
+    mocks.executarComoAdministrador.mockResolvedValue(falhou(falha));
+
+    expect(await autorizar(VALIDO)).toEqual({ tipo: "erro", causa: "geral", mensagem, campos: {} });
+    expect(mocks.revalidatePath).not.toHaveBeenCalled();
+    expect(mocks.autorizar).not.toHaveBeenCalled();
+  });
+
+  it.each(INCERTAS)("%s on the list read before deactivating: the common text, no refresh", async (_n, falha, mensagem) => {
+    mocks.listar.mockResolvedValue(falhou(falha));
+
+    expect(await desativar({ id: "3" })).toEqual({ tipo: "erro", causa: "geral", mensagem });
+    expect(mocks.revalidatePath).not.toHaveBeenCalled();
+    expect(mocks.desativar).not.toHaveBeenCalled();
   });
 });

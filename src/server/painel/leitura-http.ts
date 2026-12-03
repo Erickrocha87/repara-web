@@ -12,13 +12,17 @@ import {
   type DemandaDetalhe,
   type DemandaResumo,
   type EventoHistorico,
+  type DemandaNoMapa,
   type ImagemRef,
+  type MapaDemandas,
   type Ocorrencia,
   type OrigemOcorrencia,
   type PaginaFila,
   type PaginaOcorrencias,
+  type Posicao,
   type StatusDemanda,
   type TokenSessao,
+  type UniaoDemanda,
 } from "./dominio";
 import type { PainelRepositorio } from "./portas";
 
@@ -43,6 +47,7 @@ export type LeituraDoPainel = Pick<
   | "demandaPorCodigo"
   | "demanda"
   | "ocorrencias"
+  | "mapa"
 >;
 
 const ROTA_CONTADORES = "/gestor/contadores";
@@ -51,6 +56,12 @@ const ROTA_DEMANDAS = "/gestor/demandas";
 const ROTA_POR_CODIGO = "/gestor/demandas/por-codigo";
 const ROTA_DEMANDA_LOG = "/gestor/demandas/:id";
 const ROTA_OCORRENCIAS_LOG = "/gestor/demandas/:id/ocorrencias";
+const ROTA_MAPA = "/gestor/demandas/mapa";
+
+/** Demandas asked for the map (backend default 500, maximum 1000). */
+export const LIMITE_MAPA = 1000;
+/** Body cap of the map: 1000 items of about 300 bytes. */
+const LIMITE_CORPO_MAPA_BYTES = 2 * 1_048_576;
 
 /**
  * Body cap of the occurrence page. 100 descriptions of 2000 characters, each escaped as
@@ -61,6 +72,7 @@ export const LIMITE_CORPO_OCORRENCIAS_BYTES = 2 * 1_048_576;
 const MAX_CODIGO = 64;
 const MAX_CATEGORIAS = 1000;
 const MAX_EVENTOS = 10_000;
+const MAX_UNIOES = 10_000;
 const MAX_TRANSICOES = 20;
 const MAX_IMAGENS = 50;
 // Upper bounds in UTF-16 units: twice the backend column sizes (counted in characters).
@@ -77,11 +89,11 @@ const ORIGENS: readonly OrigemOcorrencia[] = ["AUTOMATICA", "REVISAO", "MANUAL"]
 
 // --- field readers -----------------------------------------------------------
 
-function ehObjeto(valor: unknown): valor is Record<string, unknown> {
+export function ehObjeto(valor: unknown): valor is Record<string, unknown> {
   return typeof valor === "object" && valor !== null && !Array.isArray(valor);
 }
 
-function inteiro(valor: unknown, minimo: number): valor is number {
+export function inteiro(valor: unknown, minimo: number): valor is number {
   return typeof valor === "number" && Number.isSafeInteger(valor) && valor >= minimo;
 }
 
@@ -90,24 +102,24 @@ export function ehId(valor: unknown): valor is number {
   return inteiro(valor, 1);
 }
 
-function contagem(valor: unknown): valor is number {
+export function contagem(valor: unknown): valor is number {
   return inteiro(valor, 0);
 }
 
-function medida(valor: unknown): valor is number {
+export function medida(valor: unknown): valor is number {
   return typeof valor === "number" && Number.isFinite(valor) && valor >= 0;
 }
 
-function textoNaoVazio(valor: unknown, maximo: number): valor is string {
+export function textoNaoVazio(valor: unknown, maximo: number): valor is string {
   return typeof valor === "string" && valor !== "" && valor.length <= maximo;
 }
 
-function instante(valor: unknown): valor is string {
+export function instante(valor: unknown): valor is string {
   return typeof valor === "string" && INSTANTE.test(valor) && Number.isFinite(Date.parse(valor));
 }
 
 /** Reads every element with `ler`; `undefined` when it is not a list, too long or any item is bad. */
-function lista<T>(
+export function lista<T>(
   valor: unknown,
   maximo: number,
   ler: (item: unknown) => T | undefined,
@@ -131,7 +143,7 @@ function lerContadores(json: unknown): Contadores | undefined {
   return { demandasNaoEncerradas, revisoes };
 }
 
-function lerCategoria(json: unknown): Categoria | undefined {
+export function lerCategoria(json: unknown): Categoria | undefined {
   if (!ehObjeto(json)) return undefined;
   const { id, codigo, nome } = json;
   if (!ehId(id)) return undefined;
@@ -145,7 +157,7 @@ function lerStatus(valor: unknown): StatusDemanda | undefined {
 }
 
 /** `DemandaResumo`. `atualizadoEm` is on the wire but not in the domain. */
-function lerResumo(json: unknown): DemandaResumo | undefined {
+export function lerResumo(json: unknown): DemandaResumo | undefined {
   if (!ehObjeto(json)) return undefined;
   const { id, relatos, criadoEm, encerradoEm, numeroProtocolo } = json;
   const categoria = lerCategoria(json.categoria);
@@ -209,7 +221,67 @@ function lerTransicoes(valor: unknown): StatusDemanda[] | undefined {
   return brutas.flatMap((item) => lerStatus(item) ?? []);
 }
 
-/** The answer must be the demanda that was asked for. `unioes` is not in the domain yet (WD6). */
+/** One direct absorption of a union (`unioes[]`, contract "Reads" / `DemandaDetalhe`). */
+function lerUniao(json: unknown): UniaoDemanda | undefined {
+  if (!ehObjeto(json)) return undefined;
+  const { demandaId, numeroProtocolo, em, gestorNome } = json;
+  if (!ehId(demandaId) || !instante(em) || !textoNaoVazio(gestorNome, MAX_NOME)) return undefined;
+  // Optional fields are omitted when null; a present but bad value is invalid.
+  if (numeroProtocolo !== undefined && !textoNaoVazio(numeroProtocolo, MAX_PROTOCOLO)) {
+    return undefined;
+  }
+  return {
+    demandaId,
+    ...(numeroProtocolo === undefined ? {} : { numeroProtocolo }),
+    em,
+    gestorNome,
+  };
+}
+
+/** A WGS-84 position; `undefined` when either coordinate is missing or out of range. */
+export function lerPosicao(latitude: unknown, longitude: unknown): Posicao | undefined {
+  if (typeof latitude !== "number" || !Number.isFinite(latitude) || Math.abs(latitude) > 90) {
+    return undefined;
+  }
+  if (typeof longitude !== "number" || !Number.isFinite(longitude) || Math.abs(longitude) > 180) {
+    return undefined;
+  }
+  return { latitude, longitude };
+}
+
+function lerItemMapa(json: unknown): DemandaNoMapa | undefined {
+  if (!ehObjeto(json)) return undefined;
+  const { id, relatos, posicaoFila, criadoEm, numeroProtocolo } = json;
+  const categoria = lerCategoria(json.categoria);
+  const status = lerStatus(json.status);
+  const posicao = lerPosicao(json.latitude, json.longitude);
+  if (!ehId(id) || categoria === undefined || status === undefined || posicao === undefined) {
+    return undefined;
+  }
+  if (!contagem(relatos) || !ehId(posicaoFila) || !instante(criadoEm)) return undefined;
+  if (numeroProtocolo !== undefined && !textoNaoVazio(numeroProtocolo, MAX_PROTOCOLO)) {
+    return undefined;
+  }
+  return {
+    id,
+    categoria,
+    status,
+    relatos,
+    posicaoFila,
+    posicao,
+    criadoEm,
+    ...(numeroProtocolo === undefined ? {} : { numeroProtocolo }),
+  };
+}
+
+export function lerMapa(json: unknown): MapaDemandas | undefined {
+  if (!ehObjeto(json) || typeof json.truncado !== "boolean") return undefined;
+  const itens = lista(json.itens, LIMITE_MAPA, lerItemMapa);
+  if (itens === undefined) return undefined;
+  return { itens, truncado: json.truncado };
+}
+
+/** The answer must be the demanda that was asked for. */
 export function lerDetalhe(idPedido: number): (json: unknown) => DemandaDetalhe | undefined {
   return (json) => {
     if (!ehObjeto(json)) return undefined;
@@ -217,23 +289,29 @@ export function lerDetalhe(idPedido: number): (json: unknown) => DemandaDetalhe 
     const { versao, raioAgrupamentoMetros, totalOcorrencias } = json;
     const historico = lista(json.historico, MAX_EVENTOS, lerEvento);
     const transicoesPermitidas = lerTransicoes(json.transicoesPermitidas);
+    const unioes = lista(json.unioes, MAX_UNIOES, lerUniao);
     if (resumo === undefined || resumo.id !== idPedido) return undefined;
     if (!contagem(versao) || !medida(raioAgrupamentoMetros)) return undefined;
     if (!contagem(totalOcorrencias)) return undefined;
     if (historico === undefined || transicoesPermitidas === undefined) return undefined;
+    if (unioes === undefined) return undefined;
+    // Optional: an older backend omits it; a present but bad pair is ignored (the map is extra).
+    const posicao = lerPosicao(json.latitude, json.longitude);
     return {
       ...resumo,
       raioAgrupamentoMetros,
       historico,
       transicoesPermitidas,
+      unioes,
       // The domain token is a string; a mutation converts it back to a JSON integer.
       versao: String(versao),
       totalOcorrencias,
+      ...(posicao === undefined ? {} : { posicao }),
     };
   };
 }
 
-function lerImagem(json: unknown): ImagemRef | undefined {
+export function lerImagem(json: unknown): ImagemRef | undefined {
   if (!ehObjeto(json) || !ehId(json.id)) return undefined;
   return { id: String(json.id) };
 }
@@ -286,7 +364,7 @@ function recusado<T>(campo: string): Promise<Resultado<T>> {
 }
 
 /** The first of `pagina`/`tamanho` the backend would refuse, so no request is spent on it. */
-function campoDePaginaInvalido(pagina: number, tamanho: number): string | undefined {
+export function campoDePaginaInvalido(pagina: number, tamanho: number): string | undefined {
   if (!inteiro(pagina, 1)) return "pagina";
   if (!inteiro(tamanho, 1) || tamanho > MAX_TAMANHO_PAGINA) return "tamanho";
   return undefined;
@@ -378,6 +456,18 @@ export function criarLeituraHttp(cliente: ClienteBackend, token: TokenSessao): L
         limiteCorpoBytes: LIMITE_CORPO_OCORRENCIAS_BYTES,
         token,
         ler: lerOcorrencias(tamanho),
+      });
+    },
+
+    mapa() {
+      return cliente.requisitar({
+        metodo: "GET",
+        caminho: ROTA_MAPA,
+        rotaLog: ROTA_MAPA,
+        consulta: { limite: LIMITE_MAPA },
+        limiteCorpoBytes: LIMITE_CORPO_MAPA_BYTES,
+        token,
+        ler: lerMapa,
       });
     },
   };

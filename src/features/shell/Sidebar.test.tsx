@@ -25,7 +25,7 @@ describe("Sidebar", () => {
     const barra = screen.getByRole("complementary", { name: "Barra lateral" });
 
     expect(barra.textContent).toContain("Repara");
-    expect(barra.textContent).toContain("Painel do servidor");
+    expect(barra.textContent).toContain("Painel da prefeitura");
     expect(barra.contains(screen.getByRole("navigation", { name: "Principal" }))).toBe(true);
     expect(barra.textContent).toContain("Ana Souza");
     expect(barra.textContent).toContain("Servidor público");

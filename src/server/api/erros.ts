@@ -91,6 +91,8 @@ export function mapearErro(
       return { tipo: "naoAutenticado" };
     case "ACESSO_NEGADO":
       return { tipo: "acessoNegado" };
+    case "CREDENCIAIS_INVALIDAS":
+      return { tipo: "credenciaisInvalidas" };
     case "TOKEN_GOOGLE_INVALIDO":
       return { tipo: "tokenGoogleInvalido" };
     case "GESTOR_NAO_AUTORIZADO":
@@ -129,6 +131,7 @@ export function mapearErro(
         : { tipo: "limiteExcedido", segundos };
     case "SERVICO_INDISPONIVEL":
     case "LOGIN_GOOGLE_INDISPONIVEL":
+    case "LOGIN_SENHA_INDISPONIVEL":
       return { tipo: "servicoIndisponivel" };
     case "ERRO_INTERNO":
       return { tipo: "servidor" };

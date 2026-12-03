@@ -2,6 +2,7 @@ import "server-only";
 
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
+import { connection } from "next/server";
 import { cache } from "react";
 
 import { falhou, type PainelFailure, type Resultado } from "@/server/api/falhas";
@@ -25,7 +26,8 @@ import { abrir, type ConteudoSessao } from "./selo";
  * Data access layer (spec AC-8, "Sessão e acesso"). Every page, layout, Server
  * Action and Route Handler that touches panel data goes through this file. It
  * checks the session AND the role on the server on each call: `proxy.ts` is only
- * an optimistic redirect and is never relied on for security.
+ * an optimistic redirect and is never relied on for security. The one exception to
+ * "asks the backend on each call" is `executarComSessaoSelada` (photo route only).
  *
  * The backend token never leaves this module: callers get `{ gestor, modo,
  * repositorio }` where `repositorio` is already bound to the token.
@@ -34,6 +36,16 @@ import { abrir, type ConteudoSessao } from "./selo";
  * page flavor (`getGestorAtual`) only redirects; the action flavor
  * (`executarComSessao`, `sessaoParaAcao`, usable in Server Actions and Route
  * Handlers) also clears the cookie when the session is dead.
+ *
+ * Request time only: every entry point awaits `connection()` (from `next/server`)
+ * right after `cookies()` and before the config, the panel (`obterPainel`) and the
+ * seal check (`abrir`, which reads the clock). With Cache Components and
+ * `partialPrefetching`, a runtime prerender of the App Shell resolves `cookies()`,
+ * so `cookies()` alone does not stop the prerender before `new Date()`; `connection()`
+ * suspends there (the caller's Suspense fallback is shown) and resolves only for a
+ * real request (pages and layouts at runtime, Server Actions, Route Handlers). So no
+ * session data and no backend call ever enter a prefetch. Never call this module from
+ * `"use cache"`, `"use cache: private"` or `after()`: `connection()` throws there.
  */
 
 export type SessaoPainel = {
@@ -91,9 +103,20 @@ export class SessaoIndisponivelError extends Error {
   }
 }
 
-/** Core check. Reads the cookie first (dynamic data), then the panel, then the backend. */
-async function verificar(): Promise<ResultadoSessao> {
+/** A cookie that opened locally. Holds the backend token: it never leaves this module. */
+type CookieAberto =
+  | { ok: true; painel: Painel; conteudo: ConteudoSessao }
+  | { ok: false; falha: FalhaDeSessao };
+
+/**
+ * Local half of the check, with no backend call: reads the cookie first (dynamic
+ * data), waits for a real request (`connection()`), then the config and the panel,
+ * then opens the seal.
+ */
+async function abrirCookieDeSessao(): Promise<CookieAberto> {
   const jar = await cookies();
+  // Request time only: nothing below (backend, clock) may run in a prerender.
+  await connection();
 
   let painel: Painel;
   let segredo: Uint8Array;
@@ -110,7 +133,15 @@ async function verificar(): Promise<ResultadoSessao> {
   if (valor === undefined) return { ok: false, falha: { motivo: "semSessao" } };
   const aberto = abrir(valor, segredo);
   if (!aberto.ok) return { ok: false, falha: { motivo: aberto.motivo } };
+  return { ok: true, painel, conteudo: aberto.conteudo };
+}
 
+/** Core check: the cookie (`abrirCookieDeSessao`), then the backend and the role. */
+async function verificar(): Promise<ResultadoSessao> {
+  const aberto = await abrirCookieDeSessao();
+  if (!aberto.ok) return aberto;
+
+  const { painel } = aberto;
   const { token } = aberto.conteudo;
   const atual = await painel.autenticacao.gestorAtual(token);
   if (!atual.ok) {
@@ -194,6 +225,8 @@ export async function limparCookieDeSessao(): Promise<void> {
  */
 export async function lerSessaoSelada(): Promise<ConteudoSessao | undefined> {
   const jar = await cookies();
+  // Request time only: `abrir` reads the clock.
+  await connection();
   const aberto = abrir(jar.get(NOME_COOKIE)?.value, obterConfig().chaveSessao);
   return aberto.ok ? aberto.conteudo : undefined;
 }
@@ -257,9 +290,54 @@ export async function executarComSessao<T>(
 ): Promise<Resultado<T>> {
   const sessao = await sessaoParaAcao();
   if (!sessao.ok) return falhou(falhaDeSessaoParaFalha(sessao.falha));
-  const resultado = await fn(sessao.sessao);
+  return limparSeTokenRecusado(await fn(sessao.sessao));
+}
+
+/** A 401 from the backend during an operation means the session is dead (AC-8). */
+async function limparSeTokenRecusado<T>(resultado: Resultado<T>): Promise<Resultado<T>> {
   if (!resultado.ok && resultado.falha.tipo === "naoAutenticado") {
     await limparCookieDeSessao();
   }
   return resultado;
+}
+
+/**
+ * Session check WITHOUT the per-call `gestorAtual` (`GET /gestor/me`) in `api` mode
+ * (spec WD-A16). ONLY the photo route (`server/painel/fotos.ts`) may use it, and a
+ * test enforces that: never use it for a page, a Server Action or a mutation.
+ *
+ * It is acceptable there because `fn` makes a backend call that checks the same
+ * bearer (`GET /gestor/imagens/{id}`). What still stops a bad session in `api` mode:
+ * - no cookie: `naoAutenticado`, no backend call, cookie untouched;
+ * - forged, tampered, other key, garbage or oversize seal, or one past its expiry:
+ *   `naoAutenticado`, no backend call, cookie cleared;
+ * - sealed role outside the panel roles: `acessoNegado`, no backend call, cookie kept
+ *   (the sealed role only refuses early, it never grants anything);
+ * - authentic seal whose backend session is dead (logout, idle, eviction, role change,
+ *   deactivation): the backend answers 401 to `fn`, and the cookie is cleared;
+ * - a resource the manager may not see, or a backend outage: the answer of `fn`,
+ *   cookie kept.
+ *
+ * What is lost: the panel's own second liveness check. If the backend call made by
+ * `fn` stopped validating the bearer, the panel would not notice.
+ *
+ * Demo mode has no backend to enforce the session, so it runs the full check
+ * (`executarComSessao`). `fn` gets only the bound repository, never the token, the
+ * manager or the administration port.
+ */
+export async function executarComSessaoSelada<T>(
+  fn: (acesso: Pick<SessaoPainel, "repositorio">) => Promise<Resultado<T>>,
+): Promise<Resultado<T>> {
+  const aberto = await abrirCookieDeSessao();
+  if (!aberto.ok) {
+    if (sessaoMorta(aberto.falha)) await limparCookieDeSessao();
+    return falhou(falhaDeSessaoParaFalha(aberto.falha));
+  }
+  const { painel, conteudo } = aberto;
+  // Anything other than `api` gets the full check.
+  if (painel.modo !== "api") {
+    return executarComSessao(({ repositorio }) => fn({ repositorio }));
+  }
+  if (!papelPermitidoNoPainel(conteudo.gestor.papel)) return falhou({ tipo: "acessoNegado" });
+  return limparSeTokenRecusado(await fn({ repositorio: painel.repositorioPara(conteudo.token) }));
 }

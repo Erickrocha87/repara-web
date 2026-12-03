@@ -199,6 +199,7 @@ describe("alterarSituacao: success body", () => {
         numeroProtocolo: PROTOCOLO,
         raioAgrupamentoMetros: 50,
         historico: DETALHE.historico,
+        unioes: [],
         transicoesPermitidas: ["RESOLVIDA", "REJEITADA"],
         versao: "8",
         totalOcorrencias: 3,

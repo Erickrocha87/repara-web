@@ -36,7 +36,8 @@ export function StatusPill({ status, className }: { status: string; className?: 
   return (
     <span
       className={cn(
-        "inline-flex items-center rounded-pill px-2.5 py-0.5 text-[13px] font-bold whitespace-nowrap",
+        "inline-flex h-[26px] shrink-0 items-center gap-1.5 rounded-pill px-2.5 text-[13px] font-bold whitespace-nowrap",
+        "before:size-[7px] before:rounded-full before:bg-current before:content-['']",
         visual?.classes ?? NEUTRO,
         className,
       )}

@@ -1,14 +1,19 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { falhou, ok, type PainelFailure, type Resultado } from "@/server/api/falhas";
-import type { DemandaDetalhe, Ocorrencia, PaginaOcorrencias } from "@/server/painel/dominio";
+import {
+  falhou,
+  MENSAGEM_RESULTADO_INCERTO,
+  ok,
+  type PainelFailure,
+  type Resultado,
+} from "@/server/api/falhas";
+import type { DemandaDetalhe } from "@/server/painel/dominio";
 import type { SessaoPainel } from "@/server/session/dal";
 
 import { corrigirCategoriaOcorrencia, separarOcorrencia } from "./actions";
 import {
   ESTADO_OCORRENCIA_INICIAL,
-  MSG_BUSCA_INCOMPLETA,
   MSG_CATEGORIA_ATUAL,
   MSG_CATEGORIA_INVALIDA,
   MSG_CONFLITO,
@@ -54,31 +59,19 @@ const ATUAL: DemandaDetalhe = {
   criadoEm: "2026-11-12T15:00:00Z",
   raioAgrupamentoMetros: 40,
   historico: [],
+  unioes: [],
   transicoesPermitidas: ["EM_ANDAMENTO"],
   versao: "v1",
   totalOcorrencias: 2,
 };
 
-function ocorrencia(id: number): Ocorrencia {
-  return {
-    id,
-    criadoEm: "2026-11-01T15:05:00Z",
-    descricao: `Relato ${id}`,
-    distanciaMetros: 5,
-    identificada: false,
-    origem: "AUTOMATICA",
-    imagens: [],
-  };
-}
-
-const PAGINA: PaginaOcorrencias = { itens: [ocorrencia(13), ocorrencia(12)], total: 2 };
-
 beforeEach(() => {
   mocks.demanda.mockReset().mockResolvedValue(ok(ATUAL));
-  mocks.ocorrencias.mockReset().mockResolvedValue(ok(PAGINA));
+  // Present only so the tests can prove the actions never list occurrences.
+  mocks.ocorrencias.mockReset();
   mocks.categorias.mockReset().mockResolvedValue(ok([BURACO, ESGOTO]));
   mocks.separar.mockReset().mockResolvedValue(ok({ demandaNovaId: 77 }));
-  mocks.corrigirCategoria.mockReset().mockResolvedValue(ok(undefined));
+  mocks.corrigirCategoria.mockReset().mockResolvedValue(ok({ reavaliacao: true }));
   mocks.revalidatePath.mockReset();
   mocks.executarComSessao.mockReset().mockImplementation(
     (fn: (sessao: SessaoPainel) => Promise<Resultado<unknown>>) =>
@@ -105,6 +98,10 @@ function formulario(campos: Record<string, string>): FormData {
 const BASE = { demandaId: "42", ocorrenciaId: "13", versao: "v1" };
 const PEDIDO_CATEGORIA = { ...BASE, categoriaId: "2" };
 
+/** What the port receives. */
+const PEDIDO_SEPARAR = { ocorrenciaId: 13, demandaId: 42, versao: "v1" };
+const PEDIDO_PORTA_CATEGORIA = { ...PEDIDO_SEPARAR, categoriaId: 2 };
+
 const separar = (campos: Record<string, string> = BASE) =>
   separarOcorrencia(ESTADO_OCORRENCIA_INICIAL, formulario(campos));
 const corrigir = (campos: Record<string, string> = PEDIDO_CATEGORIA) =>
@@ -122,7 +119,7 @@ describe("separarOcorrencia: success", () => {
     const estado = await separar();
 
     expect(mocks.separar).toHaveBeenCalledTimes(1);
-    expect(mocks.separar).toHaveBeenCalledWith(13);
+    expect(mocks.separar).toHaveBeenCalledWith(PEDIDO_SEPARAR);
     expect(estado).toEqual({
       tipo: "sucesso",
       mensagem: "Ocorrência separada na nova demanda 77.",
@@ -130,11 +127,18 @@ describe("separarOcorrencia: success", () => {
     });
   });
 
-  it("re-reads the demanda and checks the occurrence is in it before the call", async () => {
+  it("re-reads the demanda before the call and never lists its occurrences", async () => {
     await separar();
 
     expect(mocks.demanda).toHaveBeenCalledWith(42);
-    expect(mocks.ocorrencias).toHaveBeenCalledWith(42, { pagina: 1, tamanho: 50 });
+    expect(mocks.ocorrencias).not.toHaveBeenCalled();
+  });
+
+  it("sends the form's demanda and version; the backend decides whether the occurrence is there", async () => {
+    await separar({ ...BASE, ocorrenciaId: "999" });
+
+    expect(mocks.separar).toHaveBeenCalledWith({ ...PEDIDO_SEPARAR, ocorrenciaId: 999 });
+    expect(mocks.ocorrencias).not.toHaveBeenCalled();
   });
 
   it("revalidates the old and the new demanda, the queue and the layout (menu counters)", async () => {
@@ -149,20 +153,7 @@ describe("separarOcorrencia: success", () => {
   it("ignores forged extra fields (status, category, author)", async () => {
     await separar({ ...BASE, categoriaId: "9", status: "RESOLVIDA", gestorNome: "Outro" });
 
-    expect(mocks.separar).toHaveBeenCalledWith(13);
-  });
-
-  it("finds an occurrence that is on a later page of the demanda", async () => {
-    mocks.ocorrencias.mockImplementation((_id: number, pag: { pagina: number }) =>
-      Promise.resolve(
-        ok({ itens: pag.pagina === 1 ? [ocorrencia(1)] : [ocorrencia(13)], total: 51 }),
-      ),
-    );
-
-    await separar();
-
-    expect(mocks.ocorrencias).toHaveBeenCalledTimes(2);
-    expect(mocks.separar).toHaveBeenCalledWith(13);
+    expect(mocks.separar).toHaveBeenCalledWith(PEDIDO_SEPARAR);
   });
 });
 
@@ -257,29 +248,6 @@ describe("separarOcorrencia: repository rules", () => {
     expect(mocks.separar).not.toHaveBeenCalled();
   });
 
-  it("an occurrence of ANOTHER demanda (forged id) is refused and nothing is split", async () => {
-    const estado = await separar({ ...BASE, ocorrenciaId: "999" });
-
-    expect(estado).toEqual({ tipo: "erro", causa: "geral", mensagem: MSG_OCORRENCIA_AUSENTE, campos: {} });
-    expect(mocks.separar).not.toHaveBeenCalled();
-    expect(mocks.revalidatePath).toHaveBeenCalledWith("/demandas/42");
-  });
-
-  it("stops looking after the last page when the occurrence is not found", async () => {
-    mocks.ocorrencias.mockResolvedValue(ok({ itens: [ocorrencia(1)], total: 1 }));
-
-    await separar({ ...BASE, ocorrenciaId: "999" });
-
-    expect(mocks.ocorrencias).toHaveBeenCalledTimes(1);
-  });
-
-  it("stops looking on an empty page (a repository that lies about the total)", async () => {
-    mocks.ocorrencias.mockResolvedValue(ok({ itens: [], total: 5000 }));
-
-    expect(await separar()).toMatchObject({ mensagem: MSG_OCORRENCIA_AUSENTE });
-    expect(mocks.ocorrencias).toHaveBeenCalledTimes(1);
-  });
-
   it("a demanda that no longer exists is 'not found' and refreshes the page", async () => {
     mocks.demanda.mockResolvedValue(falhou({ tipo: "naoEncontrado" }));
 
@@ -288,103 +256,6 @@ describe("separarOcorrencia: repository rules", () => {
     expect(estado).toEqual({ tipo: "erro", causa: "geral", mensagem: MSG_NAO_ENCONTRADA, campos: {} });
     expect(mocks.separar).not.toHaveBeenCalled();
     expect(mocks.revalidatePath).toHaveBeenCalledWith("/demandas/42");
-  });
-
-  it("a failure while listing the occurrences becomes app text and nothing is split", async () => {
-    mocks.ocorrencias.mockResolvedValue(falhou({ tipo: "servidor" }));
-
-    expect(await separar()).toMatchObject({ causa: "geral", mensagem: "Erro no servidor. Tente novamente." });
-    expect(mocks.separar).not.toHaveBeenCalled();
-  });
-});
-
-/** A repository whose page size is capped below the requested one (the real backend may do it). */
-function repositorioComTeto(todas: readonly number[], teto: number): void {
-  mocks.ocorrencias.mockImplementation((_id: number, pag: { pagina: number; tamanho: number }) => {
-    const tamanho = Math.min(pag.tamanho, teto);
-    const inicio = (pag.pagina - 1) * tamanho;
-    return Promise.resolve(
-      ok({ itens: todas.slice(inicio, inicio + tamanho).map(ocorrencia), total: todas.length }),
-    );
-  });
-}
-
-describe("ownership scan (M1)", () => {
-  const ids = Array.from({ length: 95 }, (_v, i) => i + 1);
-
-  it("finds an occurrence when the backend caps the page size below the requested one", async () => {
-    repositorioComTeto(ids, 20);
-
-    expect(await separar({ ...BASE, ocorrenciaId: "95" })).toMatchObject({ tipo: "sucesso" });
-    expect(mocks.separar).toHaveBeenCalledWith(95);
-  });
-
-  it("a forged id is 'not in this demanda' after reading everything the backend announced", async () => {
-    repositorioComTeto(ids, 20);
-
-    expect(await separar({ ...BASE, ocorrenciaId: "999" })).toMatchObject({
-      mensagem: MSG_OCORRENCIA_AUSENTE,
-    });
-    expect(mocks.ocorrencias).toHaveBeenCalledTimes(5);
-    expect(mocks.separar).not.toHaveBeenCalled();
-  });
-
-  it("stops on an empty page even when the announced total is far larger", async () => {
-    mocks.ocorrencias.mockResolvedValue(ok({ itens: [], total: 5000 }));
-
-    expect(await corrigir()).toMatchObject({ mensagem: MSG_OCORRENCIA_AUSENTE });
-    expect(mocks.ocorrencias).toHaveBeenCalledTimes(1);
-    expect(mocks.corrigirCategoria).not.toHaveBeenCalled();
-  });
-
-  it("reaching the page cap is an explicit 'incomplete search', not 'not in this demanda'", async () => {
-    mocks.ocorrencias.mockImplementation((_id: number, pag: { pagina: number }) =>
-      Promise.resolve(
-        ok({
-          itens: Array.from({ length: 50 }, (_v, i) => ocorrencia(10_000 + pag.pagina * 100 + i)),
-          total: 100_000,
-        }),
-      ),
-    );
-
-    const estado = await separar();
-
-    expect(estado).toEqual({ tipo: "erro", causa: "geral", mensagem: MSG_BUSCA_INCOMPLETA, campos: {} });
-    expect(mocks.ocorrencias).toHaveBeenCalledTimes(40);
-    expect(mocks.separar).not.toHaveBeenCalled();
-    expect(mocks.revalidatePath).not.toHaveBeenCalled();
-  });
-
-  it("the incomplete search also blocks a category change", async () => {
-    mocks.ocorrencias.mockImplementation((_id: number, pag: { pagina: number }) =>
-      Promise.resolve(ok({ itens: [ocorrencia(20_000 + pag.pagina)], total: 100_000 })),
-    );
-
-    expect(await corrigir()).toMatchObject({ mensagem: MSG_BUSCA_INCOMPLETA });
-    expect(mocks.corrigirCategoria).not.toHaveBeenCalled();
-  });
-
-  it("cheap checks run before the scan: a bad category never lists occurrences", async () => {
-    await corrigir({ ...BASE, categoriaId: "99" });
-    await corrigir({ ...BASE, categoriaId: "1" });
-
-    expect(mocks.ocorrencias).not.toHaveBeenCalled();
-  });
-
-  it("a single-occurrence demanda is refused before the scan on a split", async () => {
-    mocks.demanda.mockResolvedValue(ok({ ...ATUAL, totalOcorrencias: 1 }));
-
-    await separar();
-
-    expect(mocks.ocorrencias).not.toHaveBeenCalled();
-  });
-
-  it("version conflict and closed still come first, ahead of the category checks", async () => {
-    mocks.demanda.mockResolvedValue(ok({ ...ATUAL, versao: "v9" }));
-    expect(await corrigir({ ...BASE, categoriaId: "99" })).toMatchObject({ causa: "conflito" });
-
-    mocks.demanda.mockResolvedValue(ok({ ...ATUAL, status: "RESOLVIDA", transicoesPermitidas: [] }));
-    expect(await corrigir({ ...BASE, categoriaId: "99" })).toMatchObject({ mensagem: MSG_ENCERRADA });
   });
 });
 
@@ -416,17 +287,22 @@ describe("separarOcorrencia: conflict", () => {
     expect(estado).toEqual({ tipo: "erro", causa: "conflito", mensagem: MSG_CONFLITO, campos: {} });
     expect(mocks.revalidatePath).toHaveBeenCalledWith("/demandas/42");
   });
+
+  it.each([
+    ["demandaEncerrada", MSG_ENCERRADA],
+    ["ocorrenciaUnica", MSG_UNICA],
+  ] as const)("a 409 %s from the split has its own text and refreshes", async (causa, mensagem) => {
+    mocks.separar.mockResolvedValue(falhou({ tipo: "conflito", causa }));
+
+    expect(await separar()).toEqual({ tipo: "erro", causa: "geral", mensagem, campos: {} });
+    expect(mocks.revalidatePath).toHaveBeenCalledWith("/demandas/42");
+  });
 });
 
 describe("separarOcorrencia: failures become app-owned text", () => {
   const casos: ReadonlyArray<[string, PainelFailure, string]> = [
     ["limiteExcedido", { tipo: "limiteExcedido", segundos: 30 }, "Muitas tentativas. Aguarde 30 s."],
     ["servicoIndisponivel", { tipo: "servicoIndisponivel" }, "Serviço indisponível. Tente em instantes."],
-    ["servidor", { tipo: "servidor" }, "Erro no servidor. Tente novamente."],
-    ["semConexao", { tipo: "semConexao" }, "Sem conexão com o servidor. Tente novamente."],
-    ["tempoEsgotado", { tipo: "tempoEsgotado" }, "O servidor demorou para responder. Tente novamente."],
-    ["respostaInvalida", { tipo: "respostaInvalida" }, "O servidor enviou uma resposta inesperada. Tente novamente."],
-    ["desconhecida", { tipo: "desconhecida", status: 418 }, "Não foi possível concluir a ação. Tente novamente."],
     ["acessoNegado", { tipo: "acessoNegado" }, "Você não tem permissão para esta ação."],
     ["requisicaoInvalida", { tipo: "requisicaoInvalida", campos: ["ocorrenciaId", "segredo"] }, "Algum dado não foi aceito. Revise e tente novamente."],
   ];
@@ -465,11 +341,34 @@ describe("corrigirCategoriaOcorrencia: success", () => {
     const estado = await corrigir();
 
     expect(mocks.corrigirCategoria).toHaveBeenCalledTimes(1);
-    expect(mocks.corrigirCategoria).toHaveBeenCalledWith(13, 2);
+    expect(mocks.corrigirCategoria).toHaveBeenCalledWith(PEDIDO_PORTA_CATEGORIA);
+    expect(mocks.ocorrencias).not.toHaveBeenCalled();
     expect(estado).toEqual({
       tipo: "sucesso",
-      mensagem: "Categoria corrigida para Esgoto. A ocorrência saiu desta demanda e foi agrupada de novo.",
+      mensagem:
+        "Categoria corrigida para Esgoto. A ocorrência saiu desta demanda e passa de novo pelo agrupamento automático.",
     });
+  });
+
+  it.each([
+    [
+      "the whole demanda moved, although the screen showed two occurrences",
+      2,
+      { reavaliacao: false, demandaId: 42 },
+      "Categoria corrigida para Esgoto. A demanda inteira passou para essa categoria.",
+    ],
+    [
+      "the occurrence left, although the screen showed a single one",
+      1,
+      { reavaliacao: true },
+      "Categoria corrigida para Esgoto. A ocorrência saiu desta demanda e passa de novo pelo agrupamento automático.",
+    ],
+  ] as const)("the message follows the port's answer: %s", async (_nome, total, resposta, mensagem) => {
+    mocks.demanda.mockResolvedValue(ok({ ...ATUAL, totalOcorrencias: total }));
+    mocks.corrigirCategoria.mockResolvedValue(ok(resposta));
+
+    expect(await corrigir()).toEqual({ tipo: "sucesso", mensagem });
+    expect(mocks.revalidatePath).toHaveBeenCalledWith("/demandas/42");
   });
 
   it("revalidates this demanda, every detail (the receiving one is unknown), the queue and the layout", async () => {
@@ -484,7 +383,7 @@ describe("corrigirCategoriaOcorrencia: success", () => {
   it("ignores forged extra fields", async () => {
     await corrigir({ ...PEDIDO_CATEGORIA, status: "RESOLVIDA", gestorNome: "Outro" });
 
-    expect(mocks.corrigirCategoria).toHaveBeenCalledWith(13, 2);
+    expect(mocks.corrigirCategoria).toHaveBeenCalledWith(PEDIDO_PORTA_CATEGORIA);
   });
 });
 
@@ -527,6 +426,7 @@ describe("corrigirCategoriaOcorrencia: repository rules", () => {
       campos: { categoriaId: MSG_CATEGORIA_INVALIDA },
     });
     expect(mocks.corrigirCategoria).not.toHaveBeenCalled();
+    expect(mocks.revalidatePath).not.toHaveBeenCalled();
   });
 
   it("the current category is a field error with its own text", async () => {
@@ -539,6 +439,7 @@ describe("corrigirCategoriaOcorrencia: repository rules", () => {
       campos: { categoriaId: MSG_CATEGORIA_ATUAL },
     });
     expect(mocks.corrigirCategoria).not.toHaveBeenCalled();
+    expect(mocks.revalidatePath).not.toHaveBeenCalled();
   });
 
   it("a closed demanda says 'Demanda encerrada.' and refreshes the page", async () => {
@@ -549,19 +450,11 @@ describe("corrigirCategoriaOcorrencia: repository rules", () => {
     expect(mocks.revalidatePath).toHaveBeenCalledWith("/demandas/42");
   });
 
-  it("an occurrence of ANOTHER demanda (forged id) is refused", async () => {
-    expect(await corrigir({ ...PEDIDO_CATEGORIA, ocorrenciaId: "999" })).toMatchObject({
-      mensagem: MSG_OCORRENCIA_AUSENTE,
-    });
-    expect(mocks.corrigirCategoria).not.toHaveBeenCalled();
-  });
-
   it("the last occurrence of a demanda CAN change category (only the split needs two)", async () => {
     mocks.demanda.mockResolvedValue(ok({ ...ATUAL, totalOcorrencias: 1 }));
-    mocks.ocorrencias.mockResolvedValue(ok({ itens: [ocorrencia(13)], total: 1 }));
 
     expect(await corrigir()).toMatchObject({ tipo: "sucesso" });
-    expect(mocks.corrigirCategoria).toHaveBeenCalledWith(13, 2);
+    expect(mocks.corrigirCategoria).toHaveBeenCalledWith(PEDIDO_PORTA_CATEGORIA);
   });
 
   it("a failure while listing the categories becomes app text and nothing changes", async () => {
@@ -589,11 +482,61 @@ describe("corrigirCategoriaOcorrencia: conflict and backend failures", () => {
     expect(mocks.revalidatePath).toHaveBeenCalledWith("/demandas/42");
   });
 
+  it("version conflict and closed still come first, ahead of the category checks", async () => {
+    mocks.demanda.mockResolvedValue(ok({ ...ATUAL, versao: "v9" }));
+    expect(await corrigir({ ...BASE, categoriaId: "99" })).toMatchObject({ causa: "conflito" });
+
+    mocks.demanda.mockResolvedValue(ok({ ...ATUAL, status: "RESOLVIDA", transicoesPermitidas: [] }));
+    expect(await corrigir({ ...BASE, categoriaId: "99" })).toMatchObject({ mensagem: MSG_ENCERRADA });
+  });
+
   it("a 409 from the backend is the same conflict", async () => {
     mocks.corrigirCategoria.mockResolvedValue(falhou({ tipo: "conflito" }));
 
     expect(await corrigir()).toMatchObject({ causa: "conflito", mensagem: MSG_CONFLITO });
     expect(mocks.revalidatePath).toHaveBeenCalledWith("/demandas/42");
+  });
+
+  it("a 409 demandaEncerrada from the change says 'Demanda encerrada.' and refreshes", async () => {
+    mocks.corrigirCategoria.mockResolvedValue(
+      falhou({ tipo: "conflito", causa: "demandaEncerrada" }),
+    );
+
+    expect(await corrigir()).toEqual({ tipo: "erro", causa: "geral", mensagem: MSG_ENCERRADA, campos: {} });
+    expect(mocks.revalidatePath).toHaveBeenCalledWith("/demandas/42");
+  });
+
+  it("naoEncontrado from the change is 'the occurrence is not here any more' and refreshes", async () => {
+    mocks.corrigirCategoria.mockResolvedValue(falhou({ tipo: "naoEncontrado" }));
+
+    expect(await corrigir()).toEqual({
+      tipo: "erro",
+      causa: "geral",
+      mensagem: MSG_OCORRENCIA_AUSENTE,
+      campos: {},
+    });
+    expect(mocks.revalidatePath).toHaveBeenCalledWith("/demandas/42");
+  });
+
+  it("naoEncontrado from the category list is not about the occurrence and refreshes nothing", async () => {
+    mocks.categorias.mockResolvedValue(falhou({ tipo: "naoEncontrado" }));
+
+    expect(await corrigir()).toMatchObject({
+      causa: "geral",
+      mensagem: "Não encontramos o que você procurou.",
+    });
+    expect(mocks.corrigirCategoria).not.toHaveBeenCalled();
+    expect(mocks.revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [{ tipo: "servicoIndisponivel" }, "Serviço indisponível. Tente em instantes."],
+    [{ tipo: "limiteExcedido", segundos: 30 }, "Muitas tentativas. Aguarde 30 s."],
+  ] as const)("%j from the change is app text and refreshes nothing", async (falha, mensagem) => {
+    mocks.corrigirCategoria.mockResolvedValue(falhou(falha));
+
+    expect(await corrigir()).toEqual({ tipo: "erro", causa: "geral", mensagem, campos: {} });
+    expect(mocks.revalidatePath).not.toHaveBeenCalled();
   });
 
   it("a backend field error on the category shows app text, never the server's", async () => {
@@ -610,12 +553,14 @@ describe("corrigirCategoriaOcorrencia: conflict and backend failures", () => {
       campos: { categoriaId: MSG_CATEGORIA_INVALIDA },
     });
     expect(JSON.stringify(estado)).not.toContain("campoSecreto");
+    expect(mocks.revalidatePath).toHaveBeenCalledWith("/demandas/42");
   });
 
   it("a backend validation error on a field the form does not own is the generic text", async () => {
     mocks.corrigirCategoria.mockResolvedValue(falhou({ tipo: "requisicaoInvalida", campos: ["versao"] }));
 
     expect(await corrigir()).toEqual(GERAL_INVALIDO);
+    expect(mocks.revalidatePath).not.toHaveBeenCalled();
   });
 
   it("a backend 401 goes to /entrar", async () => {
@@ -624,21 +569,69 @@ describe("corrigirCategoriaOcorrencia: conflict and backend failures", () => {
     await expect(corrigir()).rejects.toHaveProperty("destino", "/entrar?expirou=1");
   });
 
-  it("a server failure is app text and refreshes nothing", async () => {
-    mocks.corrigirCategoria.mockResolvedValue(falhou({ tipo: "servidor" }));
-
-    expect(await corrigir()).toEqual({
-      tipo: "erro",
-      causa: "geral",
-      mensagem: "Erro no servidor. Tente novamente.",
-      campos: {},
-    });
-    expect(mocks.revalidatePath).not.toHaveBeenCalled();
-  });
-
   it("does not swallow an exception of the repository", async () => {
     mocks.corrigirCategoria.mockRejectedValue(new Error("boom"));
 
     await expect(corrigir()).rejects.toThrow("boom");
+  });
+});
+
+describe("unknown outcome (WD7)", () => {
+  const INCERTAS: ReadonlyArray<[string, PainelFailure, string]> = [
+    ["tempoEsgotado", { tipo: "tempoEsgotado" }, "O servidor demorou para responder. Tente novamente."],
+    ["semConexao", { tipo: "semConexao" }, "Sem conexão com o servidor. Tente novamente."],
+    ["respostaInvalida", { tipo: "respostaInvalida" }, "O servidor enviou uma resposta inesperada. Tente novamente."],
+    ["servidor", { tipo: "servidor" }, "Erro no servidor. Tente novamente."],
+    ["desconhecida", { tipo: "desconhecida", status: 418 }, "Não foi possível concluir a ação. Tente novamente."],
+  ];
+  const AVISO = {
+    tipo: "erro",
+    causa: "geral",
+    mensagem: MENSAGEM_RESULTADO_INCERTO,
+    campos: {},
+    // The typed flag the screen keys on (never the text).
+    incerto: true,
+  };
+
+  it.each(INCERTAS)("%s after the split was sent: refreshes, asks to check, never resends", async (_n, falha) => {
+    mocks.separar.mockResolvedValue(falhou(falha));
+
+    expect(await separar()).toEqual(AVISO);
+    expect(mocks.revalidatePath.mock.calls).toEqual([["/demandas/42"], ["/demandas"], ["/", "layout"]]);
+    expect(mocks.separar).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(INCERTAS)("%s after the category change was sent: also refreshes every detail", async (_n, falha) => {
+    mocks.corrigirCategoria.mockResolvedValue(falhou(falha));
+
+    expect(await corrigir()).toEqual(AVISO);
+    expect(mocks.revalidatePath.mock.calls).toEqual([
+      ["/demandas/42"],
+      ["/demandas"],
+      ["/", "layout"],
+      ["/demandas/[id]", "page"],
+    ]);
+    expect(mocks.corrigirCategoria).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(INCERTAS)("%s on the read before the split: the common text, no refresh", async (_n, falha, mensagem) => {
+    mocks.demanda.mockResolvedValue(falhou(falha));
+
+    expect(await separar()).toEqual({ tipo: "erro", causa: "geral", mensagem, campos: {} });
+    expect(mocks.revalidatePath).not.toHaveBeenCalled();
+    expect(mocks.separar).not.toHaveBeenCalled();
+  });
+
+  it.each(INCERTAS)("%s on a read before the category change: the common text, no refresh", async (_n, falha, mensagem) => {
+    const esperado = { tipo: "erro", causa: "geral", mensagem, campos: {} };
+
+    mocks.categorias.mockResolvedValue(falhou(falha));
+    expect(await corrigir()).toEqual(esperado);
+
+    mocks.demanda.mockResolvedValue(falhou(falha));
+    expect(await corrigir()).toEqual(esperado);
+
+    expect(mocks.revalidatePath).not.toHaveBeenCalled();
+    expect(mocks.corrigirCategoria).not.toHaveBeenCalled();
   });
 });

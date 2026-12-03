@@ -1,3 +1,4 @@
+import { limparTextoDeBusca } from "@/lib/format/busca";
 import { contemCodigoRastreio } from "@/lib/format/codigo";
 import type { UnirDemandas } from "@/server/painel/dominio";
 
@@ -7,7 +8,8 @@ import { MAX_BUSCA, type CampoUniao } from "./estado";
 /**
  * Input of "Unir demandas" (spec AC-22, ADR-W4: own code, no schema library). Nothing from the
  * browser is trusted: unknown fields are ignored, ids must be plain positive integers, the
- * values must be strings (a `File` is invalid) and a demanda cannot be merged into itself.
+ * values must be strings (a `File` is invalid), a demanda cannot be merged into itself and the
+ * confirmation must be exactly "sim".
  * Same category, open state and the version are checked by the action against the repository.
  */
 
@@ -21,7 +23,7 @@ export type LeituraUniao =
   | {
       ok: true;
       pedido: UnirDemandas;
-      /** Trimmed search text of the list shown to the user ("" = no filter). */
+      /** Cleaned search text of the list shown to the user ("" = no filter). */
       busca: string;
     }
   /**
@@ -34,22 +36,23 @@ function texto(valor: FormDataEntryValue | null): string | undefined {
   return typeof valor === "string" ? valor : undefined;
 }
 
+function lerTokenVersao(valor: FormDataEntryValue | null): string | undefined {
+  const versao = texto(valor);
+  return versao === undefined || versao === "" || versao.length > MAX_VERSAO ? undefined : versao;
+}
+
 export function lerPedidoUniao(formData: FormData): LeituraUniao {
   const brutoAtual = texto(formData.get("demandaId"));
   const demandaId = brutoAtual === undefined ? undefined : lerIdDemanda(brutoAtual);
-  const versao = texto(formData.get("versao"));
-  if (
-    demandaId === undefined ||
-    versao === undefined ||
-    versao === "" ||
-    versao.length > MAX_VERSAO
-  ) {
-    return { ok: false, campos: [] };
-  }
+  const versao = lerTokenVersao(formData.get("versao"));
+  if (demandaId === undefined || versao === undefined) return { ok: false, campos: [] };
 
   const brutoOrigem = texto(formData.get("origemId"));
   const origemId = brutoOrigem === undefined ? undefined : lerIdDemanda(brutoOrigem);
-  if (origemId === undefined || origemId === demandaId) return { ok: false, campos: ["origemId"] };
+  const versaoOrigem = lerTokenVersao(formData.get("versaoOrigem"));
+  if (origemId === undefined || origemId === demandaId || versaoOrigem === undefined) {
+    return { ok: false, campos: ["origemId"] };
+  }
 
   // The search text of the list the user chose from; the action asks the repository for the
   // candidates of that same search to confirm the choice was offered. Absent means no filter.
@@ -57,17 +60,23 @@ export function lerPedidoUniao(formData: FormData): LeituraUniao {
   const busca = brutaBusca === null ? "" : lerBusca(brutaBusca);
   if (busca === undefined) return { ok: false, campos: ["origemId"] };
 
-  return { ok: true, pedido: { demandaId, origemId, versao }, busca };
+  // The union cannot be undone: the box must be checked (client obligation 8, WD6 W-3).
+  if (formData.get("confirmacao") !== "sim") return { ok: false, campos: ["confirmacao"] };
+
+  return { ok: true, pedido: { demandaId, origemId, versao, versaoOrigem }, busca };
 }
 
 /**
- * The trimmed search text, or `undefined` when it is not acceptable. Empty is valid (no filter).
- * A text carrying a tracking code is refused: it never goes to the backend (A-15).
+ * The search text to send, or `undefined` when it is not acceptable. Empty is valid (no
+ * filter). A text carrying a tracking code is refused: it never goes to the backend (A-15).
+ * What the backend's `q` rule refuses beyond that is dropped (`limparTextoDeBusca`).
  */
 export function lerBusca(bruto: unknown): string | undefined {
   if (typeof bruto !== "string") return undefined;
   const busca = bruto.trim();
   if (Array.from(busca).length > MAX_BUSCA || CARACTERE_INVISIVEL.test(busca)) return undefined;
-  if (contemCodigoRastreio(busca)) return undefined;
-  return busca;
+  const limpa = limparTextoDeBusca(busca) ?? "";
+  // Checked again after cleaning: dropping a character can join the two halves of a code.
+  if (contemCodigoRastreio(busca) || contemCodigoRastreio(limpa)) return undefined;
+  return limpa;
 }

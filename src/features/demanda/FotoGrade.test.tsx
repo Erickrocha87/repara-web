@@ -24,6 +24,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -293,11 +294,11 @@ describe("FotoGrade", () => {
     expect(enderecos()).toEqual(rotas("1-1", "1-3", "1-4", "1-5", "1-6"));
   });
 
-  it("starts a short burst of thumbnails and then paces them, retries included", () => {
+  it("starts a short burst of thumbnails and then paces them, failed ones counted", () => {
     vi.useFakeTimers();
     const { rajada, intervaloMs } = RITMO_MINIATURAS;
     render(<FotoGrade fotos={fotosDe(1, rajada + 2)} data={DATA} />);
-    // The first one fails once: its retry must wait for the pace like any other.
+    // The first one fails once: that attempt still spends a grant of the burst.
     fireEvent.error(miniaturas()[0]);
     const carregar = () => {
       for (;;) {
@@ -319,16 +320,22 @@ describe("FotoGrade", () => {
 
   it("a retry waits for the pace once the burst is used", () => {
     vi.useFakeTimers();
+    // No random extra wait: the retry is due at a known instant.
+    vi.spyOn(Math, "random").mockReturnValue(0);
     const { rajada, intervaloMs } = RITMO_MINIATURAS;
     render(<FotoGrade fotos={[{ id: "11-1" }]} data={DATA} />);
     fireEvent.error(screen.getByRole("img"));
-    // Use up the saved grants just before the retry is due.
+    // Use up the saved grants 1 ms before the retry is due.
     esperar(ESPERAS_FOTO_MS[0] - 1);
     for (let i = 0; i < rajada; i += 1) filaDeMiniaturas.pedir(() => undefined)();
 
-    esperar(FOLGA_ALEATORIA_MS + 1 - intervaloMs);
+    // The retry is due now, but the next grant is not.
+    esperar(1);
     expect(screen.queryByRole("img")).toBeNull();
-    esperar(intervaloMs);
+    // 1 ms before a full interval has passed since the last grant.
+    esperar(intervaloMs - 2);
+    expect(screen.queryByRole("img")).toBeNull();
+    esperar(1);
 
     expect(screen.getByRole("img").getAttribute("src")).toBe("/api/fotos/11-1?tentativa=1");
   });

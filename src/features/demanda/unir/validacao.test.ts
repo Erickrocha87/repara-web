@@ -8,15 +8,21 @@ function formulario(campos: Record<string, string | File>): FormData {
   return dados;
 }
 
-const PEDIDO = { demandaId: "42", origemId: "7", versao: "v1" };
+const PEDIDO = {
+  demandaId: "42",
+  origemId: "7",
+  versao: "v1",
+  versaoOrigem: "o1",
+  confirmacao: "sim",
+};
 
 describe("lerPedidoUniao", () => {
-  it("reads the ids and the version, ignoring forged extra fields", () => {
+  it("reads the ids and both versions, ignoring forged extra fields", () => {
     const leitura = lerPedidoUniao(formulario({ ...PEDIDO, categoriaId: "9", gestorNome: "X" }));
 
     expect(leitura).toEqual({
       ok: true,
-      pedido: { demandaId: 42, origemId: 7, versao: "v1" },
+      pedido: { demandaId: 42, origemId: 7, versao: "v1", versaoOrigem: "o1" },
       busca: "",
     });
   });
@@ -78,6 +84,58 @@ describe("lerPedidoUniao", () => {
     });
   });
 
+  it("a missing, empty, oversized or non-text version of the origin flags the choice", () => {
+    const sem: Record<string, string> = { ...PEDIDO };
+    delete sem.versaoOrigem;
+    const recusa = { ok: false, campos: ["origemId"] };
+
+    expect(lerPedidoUniao(formulario(sem))).toEqual(recusa);
+    for (const versaoOrigem of ["", "v".repeat(257), new File(["x"], "x.txt")]) {
+      expect(lerPedidoUniao(formulario({ ...PEDIDO, versaoOrigem }))).toEqual(recusa);
+    }
+    expect(lerPedidoUniao(formulario({ ...PEDIDO, versaoOrigem: "v".repeat(256) }))).toMatchObject({
+      ok: true,
+    });
+  });
+
+  it("a bad current version wins over a bad version of the origin", () => {
+    expect(lerPedidoUniao(formulario({ ...PEDIDO, versao: "", versaoOrigem: "" }))).toEqual({
+      ok: false,
+      campos: [],
+    });
+  });
+
+  it.each(["", "Sim", "SIM", "sim ", "on", "true"])(
+    "a confirmation that is not exactly 'sim' (%j) flags the box",
+    (confirmacao) => {
+      expect(lerPedidoUniao(formulario({ ...PEDIDO, confirmacao }))).toEqual({
+        ok: false,
+        campos: ["confirmacao"],
+      });
+    },
+  );
+
+  it("a missing or non-text confirmation flags the box", () => {
+    const sem: Record<string, string> = { ...PEDIDO };
+    delete sem.confirmacao;
+    const recusa = { ok: false, campos: ["confirmacao"] };
+    const arquivo = new File(["sim"], "sim");
+
+    expect(lerPedidoUniao(formulario(sem))).toEqual(recusa);
+    expect(lerPedidoUniao(formulario({ ...PEDIDO, confirmacao: arquivo }))).toEqual(recusa);
+  });
+
+  it("a bad choice or version wins over a missing confirmation", () => {
+    expect(lerPedidoUniao(formulario({ ...PEDIDO, origemId: "", confirmacao: "" }))).toEqual({
+      ok: false,
+      campos: ["origemId"],
+    });
+    expect(lerPedidoUniao(formulario({ ...PEDIDO, versao: "", confirmacao: "" }))).toEqual({
+      ok: false,
+      campos: [],
+    });
+  });
+
   it("a file where a text is expected is invalid", () => {
     const arquivo = new File(["x"], "x.txt");
 
@@ -105,6 +163,26 @@ describe("lerBusca", () => {
   it.each(["a\nb", "a\u0000b", "a​b"])("refuses control or invisible characters (%j)", (texto) => {
     expect(lerBusca(texto)).toBeUndefined();
   });
+
+  it("drops the characters the backend refuses instead of sending them", () => {
+    expect(lerBusca("Rua\u2028 B")).toBe("Rua B");
+    expect(lerBusca("Rua\uE000 B\uD800")).toBe("Rua B");
+    expect(lerBusca("x\u0301\u0302\u0303\u0304\u0305")).toBe(
+      "x\u0301\u0302\u0303",
+    );
+    expect(lerBusca("\uE000")).toBe("");
+    expect(lerPedidoUniao(formulario({ ...PEDIDO, busca: "Rua\uE000 B" }))).toMatchObject({
+      ok: true,
+      busca: "Rua B",
+    });
+  });
+
+  it.each(["rua 7K3M\u20289QX2", "rua 7K3M\uE0009QX2"])(
+    "refuses a tracking code that dropping a character would join (%j)",
+    (texto) => {
+      expect(lerBusca(texto)).toBeUndefined();
+    },
+  );
 
   it.each(["7K3M9QX2", "RPR-7K3M-9QX2", "RPR: 7K3M-9QX2", "7K3M/9QX2", "codigo 7K3M9QX2"])(
     "refuses a text carrying a tracking code (%j)",

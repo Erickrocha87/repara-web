@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 
 import { Button } from "@/ui/Button";
+import { cn } from "@/ui/cn";
 import { Dialog } from "@/ui/Dialog";
 
 import { filaDeMiniaturas, useCarregamentoDeFoto } from "./carregamento-foto";
@@ -20,6 +21,8 @@ import { filaDeMiniaturas, useCarregamentoDeFoto } from "./carregamento-foto";
  * its slot.
  */
 
+const TAMANHO = (grade: boolean): string => (grade ? "h-[190px] w-full" : "h-[120px] w-[168px]");
+
 const rotaDaFoto = (id: string): string => `/api/fotos/${encodeURIComponent(id)}`;
 
 function Miniatura({
@@ -27,12 +30,14 @@ function Miniatura({
   numero,
   data,
   aoAmpliar,
+  grade,
 }: {
   id: string;
   /** Position in the occurrence, from 1. */
   numero: number;
   data: string;
   aoAmpliar: () => void;
+  grade: boolean;
 }) {
   const item = useRef<HTMLLIElement>(null);
   const { src, indisponivel, aoCarregar, aoFalhar, tentarDeNovo } = useCarregamentoDeFoto(
@@ -41,7 +46,7 @@ function Miniatura({
   );
 
   return (
-    <li ref={item}>
+    <li ref={item} className={grade ? "min-w-0" : undefined}>
       {/* One button in every state: the dialog gives focus back to it on close, and a
           replaced element would lose that focus. */}
       <button
@@ -55,8 +60,8 @@ function Miniatura({
         onClick={indisponivel ? tentarDeNovo : aoAmpliar}
         className={
           indisponivel
-            ? "flex h-24 w-24 cursor-pointer flex-col items-center justify-center gap-1 rounded-10 border border-line bg-canvas p-2 text-center text-[12.5px] text-ink-3"
-            : "flex h-24 w-24 cursor-pointer items-center justify-center overflow-hidden rounded-10 border border-line"
+            ? cn(TAMANHO(grade), "flex cursor-pointer flex-col items-center justify-center gap-1 rounded-10 bg-canvas p-2 text-center text-[12.5px] text-ink-3 shadow-[inset_0_0_0_1px_var(--color-line)]")
+            : cn(TAMANHO(grade), "flex cursor-pointer items-center justify-center overflow-hidden rounded-10 bg-[#B9C0BC]")
         }
       >
         {indisponivel ? (
@@ -76,7 +81,7 @@ function Miniatura({
             referrerPolicy="no-referrer"
             onLoad={aoCarregar}
             onError={aoFalhar}
-            className="h-24 w-24 object-cover"
+            className="size-full object-cover"
           />
         )}
       </button>
@@ -131,17 +136,21 @@ function Ampliada({ id }: { id: string }) {
 export function FotoGrade({
   fotos,
   data,
+  variante = "linha",
 }: {
   fotos: readonly { id: string }[];
   /** Date of the report, already formatted; part of the alt text. */
   data: string;
+  /** "linha": 168×120 thumbnails in a row (demanda); "grade": two columns, 190 px tall (review). */
+  variante?: "linha" | "grade";
 }) {
+  const grade = variante === "grade";
   const [aberta, setAberta] = useState<number | undefined>(undefined);
   const aberto = aberta === undefined ? undefined : fotos[aberta];
 
   return (
     <>
-      <ul className="flex flex-wrap gap-2">
+      <ul className={grade ? "grid grid-cols-2 gap-2" : "flex flex-wrap gap-2"}>
         {fotos.map((foto, indice) => (
           <Miniatura
             key={foto.id}
@@ -149,6 +158,7 @@ export function FotoGrade({
             numero={indice + 1}
             data={data}
             aoAmpliar={() => setAberta(indice)}
+            grade={grade}
           />
         ))}
       </ul>

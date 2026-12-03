@@ -3,7 +3,14 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 
-import { falhou, mensagemDaFalha, ok, type PainelFailure } from "@/server/api/falhas";
+import {
+  falhou,
+  mensagemDaFalha,
+  MENSAGEM_RESULTADO_INCERTO,
+  ok,
+  resultadoIncerto,
+  type PainelFailure,
+} from "@/server/api/falhas";
 import { executarComoAdministrador } from "@/server/session/dal";
 
 import {
@@ -31,7 +38,9 @@ import { ehUltimoAdministrador, lerIdServidor, lerPedidoAutorizacao } from "./va
  * 3. for a deactivation, a fresh read of the list: an unknown id is "not found", the last active
  *    administrator and the caller's own row are refused (UX only: the backend is the atomic
  *    authority and answers `409`; the own row is the one the backend marks `eu`);
- * 4. the call, built only from the validated fields (never from the raw form).
+ * 4. the call, built only from the validated fields (never from the raw form). It is sent once;
+ *    when it ends with an unknown outcome (`resultadoIncerto`) the list is refreshed and the
+ *    user is asked to check (WD7).
  *
  * Messages are app-owned pt-BR text chosen by the failure type; the e-mail typed or returned is
  * never put in a message. A `401` goes to `/entrar?expirou=1`. A repository that throws is not
@@ -54,14 +63,16 @@ export async function autorizarServidor(
   formData: FormData,
 ): Promise<EstadoAutorizacao> {
   // Filled inside the session callback: our own field messages (the failure carries names only).
-  const lido: { campos?: Readonly<Partial<Record<"email" | "papel", string>>> } = {};
+  const lido: { campos?: Readonly<Partial<Record<"email" | "papel", string>>>; enviado?: true } = {};
   const resposta = await executarComoAdministrador(async ({ administracao }) => {
     const leitura = lerPedidoAutorizacao(formData);
     if (!leitura.ok) {
       lido.campos = leitura.campos;
       return falhou({ tipo: "requisicaoInvalida", campos: Object.keys(leitura.campos) });
     }
-    return administracao().autorizar(leitura.pedido);
+    const porta = administracao();
+    lido.enviado = true;
+    return porta.autorizar(leitura.pedido);
   });
 
   if (resposta.ok) {
@@ -70,6 +81,11 @@ export async function autorizarServidor(
   }
 
   const { falha } = resposta;
+  // Sent, and nobody knows whether it was applied: refresh and say so; never resend.
+  if (lido.enviado && resultadoIncerto(falha)) {
+    revalidar();
+    return { tipo: "erro", causa: "geral", mensagem: MENSAGEM_RESULTADO_INCERTO, campos: {} };
+  }
   switch (falha.tipo) {
     case "naoAutenticado":
       return redirect("/entrar?expirou=1");
@@ -98,6 +114,8 @@ export async function desativarServidor(
   _anterior: EstadoDesativacao,
   formData: FormData,
 ): Promise<EstadoDesativacao> {
+  // Filled inside the session callback.
+  const lido: { enviado?: true } = {};
   const resposta = await executarComoAdministrador(async ({ administracao }) => {
     const id = lerIdServidor(formData.get("id"));
     if (id === undefined) return falhou({ tipo: "requisicaoInvalida", campos: ["id"] });
@@ -112,6 +130,7 @@ export async function desativarServidor(
     if (alvo.ativo && (alvo.eu || ehUltimoAdministrador(lista.valor, alvo))) {
       return falhou({ tipo: "conflito" });
     }
+    lido.enviado = true;
     const desativado = await porta.desativar(id);
     return desativado.ok ? ok(undefined) : desativado;
   });
@@ -122,6 +141,11 @@ export async function desativarServidor(
   }
 
   const { falha } = resposta;
+  // Sent, and nobody knows whether it was applied: refresh and say so; never resend.
+  if (lido.enviado && resultadoIncerto(falha)) {
+    revalidar();
+    return { tipo: "erro", causa: "geral", mensagem: MENSAGEM_RESULTADO_INCERTO };
+  }
   switch (falha.tipo) {
     case "naoAutenticado":
       return redirect("/entrar?expirou=1");

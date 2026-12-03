@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 
+import { NOME_ORGAO_PADRAO, obterConfig } from "@/server/config";
 import { lerSessaoPainel } from "@/server/session/dal";
 
 import { DemoBanner } from "./DemoBanner";
@@ -34,12 +35,22 @@ export async function GuardaDoPainel({ children }: { children: ReactNode }) {
     );
   }
   const { gestor, modo, repositorio } = resultado.sessao;
+  let orgao = NOME_ORGAO_PADRAO;
+  try {
+    orgao = obterConfig().nomeOrgao;
+  } catch {
+    // Validated above (lerSessaoPainel); an unreadable config only loses the agency name here.
+  }
   return (
     <>
       <DemoBanner modo={modo} />
       <div className="flex min-h-screen">
         {/* Only name and role cross into the tree: never the session or its token. */}
-        <Sidebar gestor={{ nome: gestor.nome, papel: gestor.papel }} repositorio={repositorio} />
+        <Sidebar
+          gestor={{ nome: gestor.nome, papel: gestor.papel }}
+          repositorio={repositorio}
+          orgao={orgao}
+        />
         <div className="min-w-0 flex-1">{children}</div>
       </div>
     </>

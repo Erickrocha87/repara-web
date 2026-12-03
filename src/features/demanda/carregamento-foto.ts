@@ -35,15 +35,16 @@ export type Ritmo = {
 };
 
 /**
- * Pace of the thumbnails. Every photo costs one `GET /gestor/me` in the panel server,
- * limited to 120 per minute per session (spec decision A-16). In any 60 s one tab starts
- * at most `rajada + 60000 / intervaloMs` = 83 thumbnails, retries included, which leaves
- * room for pages, actions and enlarged pictures. The pause starts above the four attempts
- * of a single broken photo, so one such photo does not stop the others by itself.
+ * Pace of the thumbnails. Each one is a `GET /gestor/imagens/{id}` through the panel server,
+ * limited to 300 per minute per session by the backend (spec decision A-16: in api mode the
+ * photo route no longer calls `GET /gestor/me`). In any 60 s one tab starts at most
+ * `rajada + 60000 / intervaloMs` = 158 thumbnails, retries included, about half of that
+ * limit, which leaves room for pages, actions and enlarged pictures. The pause starts above
+ * the four attempts of a single broken photo, so one such photo does not stop the others by itself.
  */
 export const RITMO_MINIATURAS: Ritmo = {
   rajada: 8,
-  intervaloMs: 800,
+  intervaloMs: 400,
   falhasParaPausar: 5,
   pausaMs: 15_000,
 };

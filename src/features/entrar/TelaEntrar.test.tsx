@@ -42,9 +42,20 @@ describe("TelaEntrar", () => {
   it("renders the heading and the form without a session", async () => {
     await abrir();
 
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Entrar no painel");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Entrar");
     expect(screen.getByText("formulario")).toBeTruthy();
     expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("shows the brand, the subtitle and the product line", async () => {
+    await abrir();
+
+    expect(screen.getByText("Repara")).toBeTruthy();
+    expect(screen.getByText("Painel da prefeitura")).toBeTruthy();
+    expect(screen.getByText("Use a conta institucional cadastrada.")).toBeTruthy();
+    expect(document.body.textContent).toContain("Os relatos da cidade, organizados em uma fila só.");
+    expect(screen.getAllByRole("heading")).toHaveLength(1);
+    expect(document.querySelector("input")).toBeNull();
   });
 
   it("redirects a valid session to /demandas and renders nothing", async () => {
@@ -107,6 +118,8 @@ describe("TelaEntrar", () => {
     [{ erro: "access_denied" }],
     [{ erro: "<script>alert(1)</script>" }],
     [{ erro: "GESTOR_NAO_AUTORIZADO" }],
+    [{ erro: "credenciais" }],
+    [{ erro: "validacao" }],
     [{ erro: "" }],
     [{}],
   ])("ignores an erro outside the closed set (%j) and never echoes it", async (parametros) => {

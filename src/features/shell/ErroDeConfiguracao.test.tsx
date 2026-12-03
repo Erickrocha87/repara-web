@@ -26,13 +26,17 @@ describe("PaginaErroDeConfiguracao", () => {
     render(
       <PaginaErroDeConfiguracao
         erro={{
-          tipo: "adaptadorIndisponivel",
-          titulo: "Painel ainda não conectado ao backend",
-          mensagem: "A integração com o backend ainda não está disponível.",
+          tipo: "configInvalida",
+          titulo: "Configuração inválida",
+          mensagem: "Corrija as variáveis de ambiente listadas e reinicie o painel.",
           detalhes: [],
         }}
       />,
     );
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Configuração inválida");
+    expect(
+      screen.getByText("Corrija as variáveis de ambiente listadas e reinicie o painel."),
+    ).toBeTruthy();
     expect(screen.queryByRole("list")).toBeNull();
   });
 });

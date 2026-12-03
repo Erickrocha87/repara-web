@@ -4,7 +4,13 @@ import { describe, expect, it } from "vitest";
 import type { DemandaDetalhe } from "@/server/painel/dominio";
 
 import { CabecalhoDemanda, estaEncerrada, textoPeriodo } from "./CabecalhoDemanda";
-import { CicloDeVida, etapasDoCiclo, HistoricoSituacao, RaioAgrupamento } from "./ColunaLateral";
+import {
+  CicloDeVida,
+  etapasDoCiclo,
+  HistoricoSituacao,
+  RaioAgrupamento,
+  UnioesDemanda,
+} from "./ColunaLateral";
 
 const AGORA = new Date("2026-11-22T15:00:00Z");
 
@@ -17,6 +23,7 @@ function demanda(extra: Partial<DemandaDetalhe> = {}): DemandaDetalhe {
     criadoEm: "2026-11-12T15:00:00Z",
     raioAgrupamentoMetros: 40,
     historico: [],
+    unioes: [],
     transicoesPermitidas: ["EM_ANDAMENTO"],
     versao: "v-secreta-1",
     totalOcorrencias: 3,
@@ -68,8 +75,8 @@ describe("CabecalhoDemanda", () => {
     expect(within(trilha).getByText("Demanda 42").getAttribute("aria-current")).toBe("page");
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Buraco");
     expect(screen.getByText("Em andamento")).toBeTruthy();
-    expect(screen.getByText("Rua A, 10 · Centro")).toBeTruthy();
-    expect(screen.getByText("relatos")).toBeTruthy();
+    expect(screen.getByText("Rua A, 10 – Centro")).toBeTruthy();
+    expect(screen.getByText("relatos independentes")).toBeTruthy();
     expect(screen.getByText("10 dias em aberto, desde 12 nov")).toBeTruthy();
     expect(screen.getByText("2026/123")).toBeTruthy();
     expect(screen.queryByText("Demanda encerrada.")).toBeNull();
@@ -80,7 +87,7 @@ describe("CabecalhoDemanda", () => {
 
     expect(screen.getByText("Endereço indisponível")).toBeTruthy();
     expect(screen.getByText("Não informado")).toBeTruthy();
-    expect(screen.getByText("relato")).toBeTruthy();
+    expect(screen.getByText("relato independente")).toBeTruthy();
   });
 
   it("a closed demanda says so", () => {
@@ -102,7 +109,11 @@ describe("CicloDeVida", () => {
     render(<CicloDeVida status="EM_ANDAMENTO" />);
 
     const itens = screen.getAllByRole("listitem");
-    expect(itens.map((i) => i.textContent)).toEqual(["Aberta", "Em andamento (atual)", "Resolvida"]);
+    expect(itens.map((i) => i.textContent)).toEqual([
+      "Aberta",
+      "Em andamento (atual)Atual",
+      "Resolvida ou rejeitadaEncerra a demanda",
+    ]);
     expect(itens[1]?.getAttribute("aria-current")).toBe("step");
   });
 
@@ -164,5 +175,60 @@ describe("RaioAgrupamento", () => {
 
     expect(screen.getByRole("heading", { name: "Raio de agrupamento" })).toBeTruthy();
     expect(screen.getByText("40 m")).toBeTruthy();
+  });
+});
+
+describe("UnioesDemanda", () => {
+  it("renders nothing when no demanda was absorbed into this one", () => {
+    const { container } = render(<UnioesDemanda unioes={[]} />);
+
+    expect(container.innerHTML).toBe("");
+    expect(screen.queryByRole("heading", { name: "Demandas unidas a esta" })).toBeNull();
+  });
+
+  it("lists each absorbed demanda with its id, protocol, date, time and manager", () => {
+    render(
+      <UnioesDemanda
+        unioes={[
+          { demandaId: 41, numeroProtocolo: "2026/041", em: "2026-11-21T10:00:00Z", gestorNome: "Maria Silva" },
+          { demandaId: 39, em: "2026-11-22T13:30:00Z", gestorNome: "João" },
+        ]}
+      />,
+    );
+
+    expect(screen.getByRole("heading", { name: "Demandas unidas a esta" })).toBeTruthy();
+    const itens = screen.getAllByRole("listitem");
+    expect(itens.map((i) => i.textContent)).toEqual([
+      "Demanda 41Protocolo 2026/04121/11/2026 07:00 · por Maria Silva",
+      "Demanda 3922/11/2026 10:30 · por João",
+    ]);
+    expect(screen.getByText("Protocolo 2026/041")).toBeTruthy();
+    expect(screen.getByText("21/11/2026 07:00 · por Maria Silva")).toBeTruthy();
+  });
+
+  it("shows 'Data indisponível' when the instant cannot be read", () => {
+    render(<UnioesDemanda unioes={[{ demandaId: 41, em: "lixo", gestorNome: "Maria" }]} />);
+
+    expect(screen.getByText("Data indisponível · por Maria")).toBeTruthy();
+  });
+
+  it("shows the names and protocols as plain text, with no link", () => {
+    render(
+      <UnioesDemanda
+        unioes={[
+          {
+            demandaId: 41,
+            numeroProtocolo: '<a href="https://exemplo.invalido">P</a>',
+            em: "2026-11-21T10:00:00Z",
+            gestorNome: '<img src=x onerror="alert(1)"> Ana',
+          },
+        ]}
+      />,
+    );
+
+    expect(screen.queryAllByRole("link")).toHaveLength(0);
+    expect(document.querySelector("img")).toBeNull();
+    expect(screen.getByText('Protocolo <a href="https://exemplo.invalido">P</a>')).toBeTruthy();
+    expect(screen.getByText('21/11/2026 07:00 · por <img src=x onerror="alert(1)"> Ana')).toBeTruthy();
   });
 });

@@ -17,6 +17,8 @@ describe("mapearErro por internalCode", () => {
     ["NAO_AUTENTICADO", 401, "naoAutenticado"],
     ["ACESSO_NEGADO", 403, "acessoNegado"],
     ["TOKEN_GOOGLE_INVALIDO", 401, "tokenGoogleInvalido"],
+    ["CREDENCIAIS_INVALIDAS", 401, "credenciaisInvalidas"],
+    ["LOGIN_SENHA_INDISPONIVEL", 503, "servicoIndisponivel"],
     ["GESTOR_NAO_AUTORIZADO", 403, "gestorNaoAutorizado"],
     ["LOGIN_GOOGLE_INDISPONIVEL", 503, "servicoIndisponivel"],
     ["RECURSO_NAO_ENCONTRADO", 404, "naoEncontrado"],

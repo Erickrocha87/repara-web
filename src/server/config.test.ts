@@ -285,6 +285,25 @@ describe("lerConfig", () => {
   });
 });
 
+describe("PAINEL_MAPTILER_KEY", () => {
+  it("is optional and read as given", () => {
+    const sem = lerConfig(ambiente(), "production");
+    expect(sem.ok && sem.config.chaveMapa).toBe(undefined);
+
+    const com = lerConfig(ambiente({ PAINEL_MAPTILER_KEY: "AbC123_-xyz" }), "production");
+    expect(com.ok && com.config.chaveMapa).toBe("AbC123_-xyz");
+  });
+
+  it("refuses a malformed key by name only, and the NEXT_PUBLIC_ prefix", () => {
+    expect(variaveisComErro(ambiente({ PAINEL_MAPTILER_KEY: "com espaço" }))).toEqual(["PAINEL_MAPTILER_KEY"]);
+    const r = lerConfig(ambiente({ PAINEL_MAPTILER_KEY: "x y" }), "development");
+    expect(JSON.stringify(r)).not.toContain("x y");
+    expect(variaveisComErro(ambiente({ NEXT_PUBLIC_PAINEL_MAPTILER_KEY: "abcdefgh" }))).toEqual([
+      "NEXT_PUBLIC_PAINEL_MAPTILER_KEY",
+    ]);
+  });
+});
+
 describe("obterConfig", () => {
   it("lanca ConfigInvalidaError que cita so os nomes", () => {
     const antes = { ...process.env };

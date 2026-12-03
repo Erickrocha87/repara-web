@@ -8,7 +8,15 @@ import type { PainelFailure } from "@/server/api/falhas";
  * screen or the URL.
  */
 
-export type CausaDaEntrada = "naoAutorizado" | "tenteNovamente" | "limite" | "indisponivel";
+export type CausaDaEntrada =
+  | "naoAutorizado"
+  | "tenteNovamente"
+  | "limite"
+  | "indisponivel"
+  /** E-mail and password refused (password sign-in only; never read from the URL). */
+  | "credenciais"
+  /** Local field validation of the password form (no request was made). */
+  | "validacao";
 
 export type EstadoEntrar =
   | { tipo: "inicial" }
@@ -17,6 +25,8 @@ export type EstadoEntrar =
       causa: CausaDaEntrada;
       /** App-owned pt-BR text. */
       mensagem: string;
+      /** Field to flag when `causa` is `validacao`. */
+      campo?: "email" | "senha";
     };
 
 export const ESTADO_ENTRAR_INICIAL: EstadoEntrar = { tipo: "inicial" };
@@ -25,6 +35,12 @@ export const MSG_NAO_AUTORIZADO = "Sua conta Google não tem acesso ao painel. P
 export const MSG_TENTE_NOVAMENTE = "Não foi possível concluir a entrada. Tente novamente.";
 export const MSG_INDISPONIVEL = "Não foi possível entrar agora. Tente em instantes.";
 
+export const MSG_CREDENCIAIS = "E-mail ou senha incorretos.";
+export const MSG_EMAIL_INVALIDO = "Informe um e-mail válido.";
+export const MSG_SENHA_VAZIA = "Informe a senha.";
+export const MSG_SENHA_LONGA = "A senha informada é longa demais.";
+
+// Causes accepted from `?erro=`: the Google round trip only.
 const CAUSAS: readonly CausaDaEntrada[] = ["naoAutorizado", "tenteNovamente", "limite", "indisponivel"];
 const MAX_ESPERA_SEG = 3600;
 
@@ -46,6 +62,10 @@ export function mensagemDaCausa(causa: CausaDaEntrada, segundos?: number): strin
       return mensagemDeLimite(segundos);
     case "indisponivel":
       return MSG_INDISPONIVEL;
+    case "credenciais":
+      return MSG_CREDENCIAIS;
+    case "validacao":
+      return MSG_EMAIL_INVALIDO;
   }
 }
 
@@ -82,6 +102,27 @@ export function causaDeFalhaDeEntrada(falha: PainelFailure): {
 export function estadoDeFalhaDeEntrada(falha: PainelFailure): EstadoEntrar {
   const { causa, segundos } = causaDeFalhaDeEntrada(falha);
   return estadoDeErro(causa, segundos);
+}
+
+/**
+ * Password sign-in failure to state. `credenciaisInvalidas` is the one wrong-credentials
+ * message; a limit shows the wait; everything else (service down, network, timeout,
+ * unreadable answer, a refused body) is "unavailable".
+ */
+export function estadoDeFalhaDeSenha(falha: PainelFailure): EstadoEntrar {
+  switch (falha.tipo) {
+    case "credenciaisInvalidas":
+      return estadoDeErro("credenciais");
+    case "limiteExcedido":
+      return estadoDeErro("limite", falha.segundos);
+    default:
+      return estadoDeErro("indisponivel");
+  }
+}
+
+/** Field validation failure (no request is made). */
+export function estadoDeValidacao(campo: "email" | "senha", mensagem: string): EstadoEntrar {
+  return { tipo: "erro", causa: "validacao", mensagem, campo };
 }
 
 /** Destination of the redirect that carries a cause back to the screen. */

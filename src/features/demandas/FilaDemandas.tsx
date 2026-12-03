@@ -62,21 +62,31 @@ export async function FilaDemandas({ searchParams }: { searchParams: Promise<Par
   const agora = new Date();
 
   return (
-    <main className="flex flex-col gap-6 p-8">
+    <main className="flex flex-col gap-4 px-10 pt-7 pb-10">
       <div className="flex flex-wrap items-start justify-between gap-4">
-        <h1 className="text-[28px] font-extrabold tracking-[-0.03em] text-ink">Fila de demandas</h1>
+        <div className="flex flex-1 flex-col gap-1">
+          <h1 className="text-[28px] font-extrabold tracking-[-0.03em] text-ink">Fila de demandas</h1>
+          <p className="text-[15px] text-ink-2">
+            {parametros.aba === "abertas"
+              ? "Mais relatos primeiro. Em empate, a mais antiga vem antes."
+              : "Encerradas mais recentemente primeiro."}
+          </p>
+        </div>
         {/* Address search exists only where the repository has address data (B9). */}
         <BuscaDemanda parametros={parametros} buscaPorEndereco={repositorio.suportaBairro} />
       </div>
 
       {fila.ok ? (
         <>
-          <AbasSituacao parametros={parametros} totais={fila.valor.totaisPorAba} />
-          <FiltrosFila
-            parametros={parametros}
-            categorias={listaDeCategorias}
-            suportaBairro={repositorio.suportaBairro}
-          />
+          <div className="flex flex-wrap items-center gap-3 pt-2">
+            <AbasSituacao parametros={parametros} totais={fila.valor.totaisPorAba} />
+            <span aria-hidden="true" className="mx-1 h-7 w-px bg-line-2" />
+            <FiltrosFila
+              parametros={parametros}
+              categorias={listaDeCategorias}
+              suportaBairro={repositorio.suportaBairro}
+            />
+          </div>
           {categorias.ok ? null : (
             <p role="status" className="text-[13.5px] text-ink-2">
               O filtro por categoria está indisponível agora
@@ -85,7 +95,7 @@ export async function FilaDemandas({ searchParams }: { searchParams: Promise<Par
           )}
           {fila.valor.itens.length > 0 ? (
             <>
-              <p className="text-[14.5px] text-ink-2">
+              <p className="sr-only">
                 {fila.valor.total} {fila.valor.total === 1 ? "demanda" : "demandas"}
               </p>
               <TabelaFila

@@ -57,6 +57,8 @@ export type AlterarSituacaoProps = {
   encerrada: boolean;
   /** Id of the header's "Demanda encerrada.", which also describes a disabled button of a closed demanda. */
   descritoPor?: string;
+  /** Opens the dialog on the first render (link from the map). */
+  abrirAoCarregar?: boolean;
 };
 
 export function AlterarSituacao({
@@ -67,8 +69,10 @@ export function AlterarSituacao({
   transicoes,
   encerrada,
   descritoPor,
+  abrirAoCarregar = false,
 }: AlterarSituacaoProps) {
-  const [aberto, setAberto] = useState(false);
+  // The map's "Alterar situação" link lands here with the dialog open (`?acao=situacao`).
+  const [aberto, setAberto] = useState(abrirAoCarregar && transicoes.length > 0);
   const [aviso, setAviso] = useState("");
   // True while the action runs: the dialog must not unmount (and lose the answer) meanwhile.
   const ocupado = useRef(false);
@@ -130,6 +134,14 @@ export function AlterarSituacao({
     </div>
   );
 }
+
+/** What each target means (design copy). */
+const DESCRICAO_DA_OPCAO: Readonly<Record<StatusDemanda, string>> = {
+  ABERTA: "Volta para a fila como aberta.",
+  EM_ANDAMENTO: "O órgão responsável recebeu e vai atuar.",
+  RESOLVIDA: "O problema foi corrigido. Encerra a demanda e some do mapa público.",
+  REJEITADA: "Não procede ou não cabe à prefeitura. Encerra a demanda.",
+};
 
 function FormularioSituacao({
   demandaId,
@@ -237,11 +249,11 @@ function FormularioSituacao({
         </div>
       ) : null}
 
-      <p className="flex items-center gap-2 text-[14.5px] text-ink-2">
-        Situação atual: <StatusPill status={status} />
+      <p className="-mt-3 flex items-center gap-2 text-[14px] text-ink-3">
+        Demanda {demandaId}. Hoje está <StatusPill status={status} />
       </p>
 
-      <fieldset className="flex flex-col gap-2">
+      <fieldset className="flex flex-col gap-2.5">
         <legend className="mb-2 text-[14px] font-bold">Nova situação</legend>
         {transicoes.map((opcao) => (
           <RadioCard
@@ -249,6 +261,7 @@ function FormularioSituacao({
             name="status"
             value={opcao}
             title={rotuloSituacao(opcao)}
+            description={DESCRICAO_DA_OPCAO[opcao]}
             checked={atual === opcao}
             onChange={() => setEscolhida(opcao)}
             required
@@ -297,11 +310,10 @@ function FormularioSituacao({
         />
       ) : null}
 
-      <p className="text-[13.5px] text-ink-3">
-        Quem acompanha esta demanda passa a ver a nova situação.
-      </p>
-
-      <div className="flex justify-end gap-3 border-t border-line pt-4">
+      <div className="-mx-6 -mb-6 flex items-center gap-2.5 border-t border-line px-6 py-4">
+        <p className="flex-1 text-[13.5px] text-ink-3">
+          Quem acompanha esta demanda passa a ver a nova situação.
+        </p>
         <Button variant="secondary" onClick={onCancelar}>
           Cancelar
         </Button>

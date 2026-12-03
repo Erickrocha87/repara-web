@@ -26,21 +26,24 @@ function Sinal({
 }) {
   const valor = percentual(score);
   return (
-    <li className="flex flex-col gap-1">
-      <div className="flex items-baseline justify-between gap-3">
-        <span className={destaque ? "text-[14.5px] font-bold text-ink" : "text-[14px] text-ink-2"}>
+    <li className={destaque ? "flex flex-col gap-2 lg:border-l lg:border-line lg:pl-7" : "flex flex-col gap-2"}>
+      <div className="flex items-baseline justify-between gap-3 text-[14px]">
+        <span className={destaque ? "font-extrabold text-ink" : "font-bold text-ink"}>
           {rotulo}
         </span>
-        <span className="text-[14px] font-bold tabular-nums text-ink">
+        <span className={destaque ? "font-extrabold tabular-nums text-ink" : "font-bold tabular-nums text-ink"}>
           {valor === undefined ? <span className="font-normal text-ink-3">Sem dado</span> : `${valor}%`}
         </span>
       </div>
-      <div aria-hidden="true" className="h-2 overflow-hidden rounded-full bg-canvas">
+      <div aria-hidden="true" className="h-2 overflow-hidden rounded-[4px] bg-[#E9EDEB]">
         {valor === undefined ? null : (
-          <div className="h-full rounded-full bg-brand" style={{ width: `${valor}%` }} />
+          <div
+            className={destaque ? "h-full rounded-[4px] bg-situacao-aberta-fg" : "h-full rounded-[4px] bg-ink-2"}
+            style={{ width: `${valor}%` }}
+          />
         )}
       </div>
-      {detalhe === undefined ? null : <p className="text-[13px] text-ink-3">{detalhe}</p>}
+      {detalhe === undefined ? null : <p className="text-[13.5px] leading-[1.45] text-ink-3">{detalhe}</p>}
     </li>
   );
 }
@@ -54,7 +57,7 @@ export function textoDeLocalizacao(distanciaMetros: number, raioMetros: number):
 
 export function SinaisSemelhanca({ candidata }: { candidata: CandidataRevisao }) {
   return (
-    <ul aria-label="Sinais de semelhança" className="flex flex-col gap-3">
+    <ul aria-label="Sinais de semelhança" className="grid grid-cols-2 gap-7 lg:grid-cols-4">
       <Sinal
         rotulo="Localização"
         score={candidata.scoreLocalizacao}

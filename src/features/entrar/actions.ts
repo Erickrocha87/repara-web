@@ -26,8 +26,10 @@ import { selarLogin } from "@/server/session/selo-login";
 import {
   estadoDeErro,
   estadoDeFalhaDeEntrada,
+  estadoDeFalhaDeSenha,
   type EstadoEntrar,
 } from "./estado";
+import { lerCredenciais } from "./validacao";
 
 /**
  * Sign-in start and sign-out Server Actions (spec AC-18, AC-20). Next only accepts
@@ -116,6 +118,41 @@ export async function entrarComGoogle(): Promise<EstadoEntrar> {
       verificador,
     }),
   );
+}
+
+/**
+ * "Entrar" with e-mail and password (spec login e-mail/senha, AC-14, AC-15, AC-18). Invalid
+ * fields are refused without a request. E-mail and password travel only in the POST body of
+ * this action and of the backend call; they are never logged, put in a URL or cookie, or
+ * returned in the state (the state carries app-owned text only). Returns only on failure.
+ */
+export async function entrarComSenha(
+  _anterior: EstadoEntrar,
+  formulario: FormData,
+): Promise<EstadoEntrar> {
+  const jar = await cookies(); // dynamic data first (obterPainel contract)
+  const cabecalhos = await headers();
+  const credenciais = lerCredenciais(formulario.get("email"), formulario.get("senha"));
+  if (!credenciais.ok) return credenciais.estado;
+  const contexto = await carregar();
+  if (contexto === undefined) return estadoDeErro("indisponivel");
+  const { config, painel } = contexto;
+  const ip = ipDoCliente(cabecalhos, config.ipCliente);
+
+  const resposta = await painel.autenticacao.entrarComSenha(credenciais.valor, ip);
+  if (!resposta.ok) return estadoDeFalhaDeSenha(resposta.falha);
+  const preparada = await prepararSessao({
+    painel,
+    segredo: config.chaveSessao,
+    sessao: resposta.valor,
+    cookieAtual: jar.get(NOME_COOKIE)?.value,
+  });
+  // The Google wording ("sua conta Google") does not fit here: a refused role is a refusal.
+  if (!preparada.ok) {
+    return estadoDeErro(preparada.causa === "naoAutorizado" ? "credenciais" : preparada.causa);
+  }
+  jar.set(NOME_COOKIE, preparada.valor, opcoesDoCookie(preparada.maxAge));
+  redirect("/demandas");
 }
 
 /**

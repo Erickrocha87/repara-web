@@ -386,9 +386,53 @@ describe("demanda", () => {
             motivo: "MOTIVO-SENTINELA",
           },
         ],
+        unioes: [{ demandaId: 41, em: "2026-11-21T10:00:00.123456Z", gestorNome: "Maria Silva" }],
       },
     });
-    expect(JSON.stringify(r)).not.toContain("unioes");
+  });
+
+  it("reads the direct unions in the order given, with and without a protocol", async () => {
+    const unioes = [
+      { demandaId: 41, numeroProtocolo: "2026/41", em: "2026-11-21T10:00:00Z", gestorNome: "Maria Silva" },
+      { demandaId: 39, em: "2026-11-20T10:00:00.5Z", gestorNome: "João" },
+    ];
+
+    const r = await montar(json({ ...DETALHE, unioes })).leitura.demanda(42);
+
+    expect(r.ok && r.valor.unioes).toStrictEqual(unioes);
+  });
+
+  it("reads an empty list of unions", async () => {
+    const r = await montar(json({ ...DETALHE, unioes: [] })).leitura.demanda(42);
+
+    expect(r.ok && r.valor.unioes).toStrictEqual([]);
+  });
+
+  it.each([
+    ["no unioes", { unioes: undefined }],
+    ["unioes null", { unioes: null }],
+    ["unioes not a list", { unioes: "x" }],
+    ["unioes object", { unioes: {} }],
+    ["an item that is not an object", { unioes: ["41"] }],
+    ["an item with no demandaId", { unioes: [{ em: "2026-11-21T10:00:00Z", gestorNome: "Maria" }] }],
+    ["an item with demandaId as text", { unioes: [{ demandaId: "41", em: "2026-11-21T10:00:00Z", gestorNome: "Maria" }] }],
+    ["an item with demandaId zero", { unioes: [{ demandaId: 0, em: "2026-11-21T10:00:00Z", gestorNome: "Maria" }] }],
+    ["an item with a bad instant", { unioes: [{ demandaId: 41, em: "ontem", gestorNome: "Maria" }] }],
+    ["an item with no instant", { unioes: [{ demandaId: 41, gestorNome: "Maria" }] }],
+    ["an item with no manager name", { unioes: [{ demandaId: 41, em: "2026-11-21T10:00:00Z" }] }],
+    ["an item with an empty manager name", { unioes: [{ demandaId: 41, em: "2026-11-21T10:00:00Z", gestorNome: "" }] }],
+    ["an item with null protocol", { unioes: [{ demandaId: 41, numeroProtocolo: null, em: "2026-11-21T10:00:00Z", gestorNome: "Maria" }] }],
+    ["an item with empty protocol", { unioes: [{ demandaId: 41, numeroProtocolo: "", em: "2026-11-21T10:00:00Z", gestorNome: "Maria" }] }],
+    ["an item with a protocol too long", { unioes: [{ demandaId: 41, numeroProtocolo: "p".repeat(101), em: "2026-11-21T10:00:00Z", gestorNome: "Maria" }] }],
+    ["a valid item next to a bad one", { unioes: [{ demandaId: 41, em: "2026-11-21T10:00:00Z", gestorNome: "Maria" }, { demandaId: 39, em: "x", gestorNome: "João" }] }],
+  ])("a union list with %s is respostaInvalida", async (_caso, mudanca) => {
+    expect(tipo(await montar(json({ ...DETALHE, ...mudanca })).leitura.demanda(42))).toBe("respostaInvalida");
+  });
+
+  it("refuses more unions than the list cap", async () => {
+    const muitas = Array.from({ length: 10_001 }, () => ({ demandaId: 41, em: "2026-11-21T10:00:00Z", gestorNome: "Maria" }));
+
+    expect(tipo(await montar(json({ ...DETALHE, unioes: muitas })).leitura.demanda(42))).toBe("respostaInvalida");
   });
 
   it("accepts a history reason of 1000 UTF-16 units and never logs it", async () => {
@@ -588,5 +632,73 @@ describe("ocorrencias", () => {
     expect(tipo(await demais.leitura.ocorrencias(42, { pagina: 1, tamanho: 1 }))).toBe("respostaInvalida");
 
     expect(tipo(await montar(json({ itens: [] })).leitura.ocorrencias(42, PAG))).toBe("respostaInvalida");
+  });
+});
+
+describe("posicao of the detail", () => {
+  it("reads the snapped position when present and ignores a bad pair", async () => {
+    const com = await montar(json({ ...DETALHE, latitude: -30.0345, longitude: -51.2175 })).leitura.demanda(42);
+    expect(com.ok && com.valor.posicao).toStrictEqual({ latitude: -30.0345, longitude: -51.2175 });
+
+    const ruim = await montar(json({ ...DETALHE, latitude: 91, longitude: -51 })).leitura.demanda(42);
+    expect(ruim.ok).toBe(true);
+    expect(ruim.ok && "posicao" in ruim.valor).toBe(false);
+  });
+});
+
+describe("mapa", () => {
+  const ITEM = {
+    id: 42,
+    categoria: CATEGORIA,
+    status: "ABERTA",
+    relatos: 6,
+    posicaoFila: 2,
+    latitude: -30.0345,
+    longitude: -51.2175,
+    criadoEm: "2026-11-20T10:00:00.123Z",
+  };
+
+  it("asks the fixed route with the limit and the bearer, and maps the items", async () => {
+    const { leitura, chamadas } = montar(json({ itens: [ITEM], truncado: false }));
+
+    const r = await leitura.mapa();
+
+    expect(chamadas).toHaveLength(1);
+    const url = new URL(chamadas[0]?.url ?? "");
+    expect(`${url.origin}${url.pathname}`).toBe(`${BASE}/gestor/demandas/mapa`);
+    expect(url.searchParams.get("limite")).toBe("1000");
+    expect(chamadas[0]?.init.method).toBe("GET");
+    expect(r).toStrictEqual({
+      ok: true,
+      valor: {
+        truncado: false,
+        itens: [
+          {
+            id: 42,
+            categoria: CATEGORIA,
+            status: "ABERTA",
+            relatos: 6,
+            posicaoFila: 2,
+            posicao: { latitude: -30.0345, longitude: -51.2175 },
+            criadoEm: "2026-11-20T10:00:00.123Z",
+          },
+        ],
+      },
+    });
+  });
+
+  it("refuses a malformed answer as a whole", async () => {
+    for (const corpo of [
+      { itens: [{ ...ITEM, latitude: "x" }], truncado: false },
+      { itens: [{ ...ITEM, posicaoFila: 0 }], truncado: false },
+      { itens: [ITEM] },
+      { itens: [{ ...ITEM, status: "OUTRO" }], truncado: true },
+    ]) {
+      expect(tipo(await montar(json(corpo)).leitura.mapa())).toBe("respostaInvalida");
+    }
+  });
+
+  it("maps backend errors", async () => {
+    expect(tipo(await montar(erro(401, "NAO_AUTENTICADO")).leitura.mapa())).toBe("naoAutenticado");
   });
 });

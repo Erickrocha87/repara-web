@@ -15,7 +15,7 @@ import type { AutenticacaoGestor } from "./portas";
 /**
  * HTTP adapter of `AutenticacaoGestor` (spec "Login do servidor", AC-4 to AC-7,
  * AC-13, AC-15, AC-19). Routes and bodies: `POST /gestor/sessao/nonce`,
- * `POST /gestor/sessao {idToken, vinculo}`, `GET /gestor/me`,
+ * `POST /gestor/sessao {idToken, vinculo}`, `POST /gestor/sessao/senha {email, senha}`, `GET /gestor/me`,
  * `POST /gestor/sessao/encerrar` (backend `LoginGestorResource`, `GestorResource`).
  * Failures come from the shared client: `internalCode` mapping lives in
  * `erros.ts` (`TOKEN_GOOGLE_INVALIDO`, `GESTOR_NAO_AUTORIZADO`, 429 and so on), so
@@ -24,6 +24,7 @@ import type { AutenticacaoGestor } from "./portas";
 
 const ROTA_NONCE = "/gestor/sessao/nonce";
 const ROTA_SESSAO = "/gestor/sessao";
+const ROTA_SENHA = "/gestor/sessao/senha";
 const ROTA_ME = "/gestor/me";
 const ROTA_ENCERRAR = "/gestor/sessao/encerrar";
 
@@ -106,6 +107,18 @@ export function criarAutenticacaoHttp(cliente: ClienteBackend): AutenticacaoGest
         caminho: ROTA_SESSAO,
         rotaLog: ROTA_SESSAO,
         corpo: { idToken: pedido.idToken, vinculo: pedido.vinculo },
+        ...comIp(ipCliente),
+        ler: lerSessao,
+      });
+    },
+
+    entrarComSenha(pedido, ipCliente) {
+      // One request, never resent. E-mail and password go only in the JSON body.
+      return cliente.requisitar({
+        metodo: "POST",
+        caminho: ROTA_SENHA,
+        rotaLog: ROTA_SENHA,
+        corpo: { email: pedido.email, senha: pedido.senha },
         ...comIp(ipCliente),
         ler: lerSessao,
       });

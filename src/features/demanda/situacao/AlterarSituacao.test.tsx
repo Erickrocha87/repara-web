@@ -42,7 +42,7 @@ describe("AlterarSituacao: trigger", () => {
     await abrir();
 
     const dialogo = screen.getByRole("dialog", { name: "Alterar situação" });
-    expect(within(dialogo).getByText("Situação atual:").textContent).toContain("Aberta");
+    expect(within(dialogo).getByText(/Hoje está/).textContent).toContain("Aberta");
     expect(
       within(dialogo).getByText("Quem acompanha esta demanda passa a ver a nova situação."),
     ).toBeTruthy();

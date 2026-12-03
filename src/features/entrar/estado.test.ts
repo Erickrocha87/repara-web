@@ -8,6 +8,8 @@ import {
   erroDaUrl,
   estadoDeErro,
   estadoDeFalhaDeEntrada,
+  estadoDeFalhaDeSenha,
+  estadoDeValidacao,
   mensagemDeLimite,
   MSG_INDISPONIVEL,
   MSG_NAO_AUTORIZADO,
@@ -111,5 +113,48 @@ describe("destinoDeErro e erroDaUrl", () => {
     expect(erroDaUrl("limite", "-5")).toEqual(estadoDeErro("limite"));
     expect(erroDaUrl("limite", "99999")).toEqual(estadoDeErro("limite"));
     expect(erroDaUrl("tenteNovamente", "120")).toEqual(estadoDeErro("tenteNovamente"));
+  });
+});
+
+describe("estadoDeFalhaDeSenha (login e-mail/senha AC-15)", () => {
+  it("credenciaisInvalidas e a mensagem unica de e-mail ou senha incorretos", () => {
+    expect(estadoDeFalhaDeSenha({ tipo: "credenciaisInvalidas" })).toEqual({
+      tipo: "erro",
+      causa: "credenciais",
+      mensagem: "E-mail ou senha incorretos.",
+    });
+  });
+
+  it("limiteExcedido mostra a espera em minutos", () => {
+    expect(estadoDeFalhaDeSenha({ tipo: "limiteExcedido", segundos: 600 })).toMatchObject({
+      mensagem: "Muitas tentativas. Tente de novo em 10 min.",
+    });
+    expect(estadoDeFalhaDeSenha({ tipo: "limiteExcedido" })).toMatchObject({ causa: "limite" });
+  });
+
+  it.each<PainelFailure>([
+    { tipo: "servicoIndisponivel" },
+    { tipo: "semConexao" },
+    { tipo: "tempoEsgotado" },
+    { tipo: "respostaInvalida" },
+    { tipo: "servidor" },
+    { tipo: "requisicaoInvalida", campos: ["senha"] },
+    { tipo: "naoAutenticado" },
+  ])("%j vira Nao foi possivel entrar agora", (falha) => {
+    expect(estadoDeFalhaDeSenha(falha)).toMatchObject({ causa: "indisponivel", mensagem: MSG_INDISPONIVEL });
+  });
+
+  it("estadoDeValidacao carrega o campo e a mensagem", () => {
+    expect(estadoDeValidacao("senha", "Informe a senha.")).toEqual({
+      tipo: "erro",
+      causa: "validacao",
+      mensagem: "Informe a senha.",
+      campo: "senha",
+    });
+  });
+
+  it("as causas de senha nao vem da URL", () => {
+    expect(erroDaUrl("credenciais", undefined)).toBeUndefined();
+    expect(erroDaUrl("validacao", undefined)).toBeUndefined();
   });
 });

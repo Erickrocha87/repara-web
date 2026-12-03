@@ -17,7 +17,14 @@ class Redirecionou extends Error {
 const mocks = vi.hoisted(() => ({
   jar: new Map<string, string>(),
   obterPainel: vi.fn(),
+  connection: vi.fn(async () => undefined),
 }));
+
+// The DAL awaits `connection()`, which throws outside a Next request.
+vi.mock("next/server", async (importarOriginal) => {
+  const real = await importarOriginal<typeof import("next/server")>();
+  return { ...real, connection: mocks.connection };
+});
 
 vi.mock("next/headers", () => ({
   cookies: async () => ({
@@ -46,6 +53,7 @@ const ambienteAntes = { ...process.env };
 beforeEach(() => {
   mocks.jar.clear();
   gestorAtual.mockReset();
+  mocks.connection.mockReset().mockImplementation(async () => undefined);
   mocks.obterPainel.mockReset();
   mocks.obterPainel.mockResolvedValue({
     modo: "demo",

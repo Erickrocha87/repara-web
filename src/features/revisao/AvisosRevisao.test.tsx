@@ -7,10 +7,10 @@ const mocks = vi.hoisted(() => ({ pathname: { atual: "/revisao/5" } }));
 
 vi.mock("next/navigation", () => ({ usePathname: () => mocks.pathname.atual }));
 
-function Disparador({ aviso }: { aviso: AvisoRevisao }) {
+function Disparador({ aviso, destino }: { aviso: AvisoRevisao; destino?: string }) {
   const anunciar = useAnunciarRevisao();
   return (
-    <button type="button" onClick={() => anunciar(aviso)}>
+    <button type="button" onClick={() => anunciar(aviso, destino)}>
       decidir
     </button>
   );
@@ -66,6 +66,34 @@ describe("AvisosRevisao", () => {
     // The user navigates to a different item: the stale notice goes away.
     mocks.pathname.atual = "/revisao/7";
     rerender(arvore(aviso));
+    expect(screen.queryByRole("group")).toBeNull();
+  });
+
+  it("when the screen stays on the same path, the notice is dropped on the first other path", () => {
+    mocks.pathname.atual = "/revisao";
+    const aviso = { mensagem: "Ocorrência enviada para nova comparação automática." };
+    const tela = (
+      <AvisosRevisao>
+        <Disparador aviso={aviso} destino="/revisao" />
+      </AvisosRevisao>
+    );
+    const { rerender } = render(tela);
+    decidir();
+
+    // The move goes to the same path (single item at the queue root): shown there.
+    rerender(
+      <AvisosRevisao>
+        <Disparador aviso={aviso} destino="/revisao" />
+      </AvisosRevisao>,
+    );
+    expect(screen.getByRole("group", { name: aviso.mensagem })).toBeTruthy();
+
+    mocks.pathname.atual = "/revisao/9";
+    rerender(
+      <AvisosRevisao>
+        <Disparador aviso={aviso} destino="/revisao" />
+      </AvisosRevisao>,
+    );
     expect(screen.queryByRole("group")).toBeNull();
   });
 

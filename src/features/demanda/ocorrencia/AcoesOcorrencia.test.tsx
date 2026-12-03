@@ -1,6 +1,8 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { MENSAGEM_RESULTADO_INCERTO } from "@/server/api/falhas";
 
 import { AcoesOcorrencia, type AcoesOcorrenciaProps } from "./AcoesOcorrencia";
 import { AvisosOcorrencias } from "./AvisosOcorrencias";
@@ -35,13 +37,23 @@ const SEPARADA: EstadoOcorrencia = {
 };
 const CORRIGIDA: EstadoOcorrencia = {
   tipo: "sucesso",
-  mensagem: "Categoria corrigida para Esgoto. A ocorrência saiu desta demanda e foi agrupada de novo.",
+  mensagem: "Categoria corrigida para Esgoto. A ocorrência saiu desta demanda e passa de novo pelo agrupamento automático.",
 };
 const erro = (
   causa: "campo" | "conflito" | "geral",
   mensagem: string,
   campos: Record<string, string> = {},
 ): EstadoOcorrencia => ({ tipo: "erro", causa, mensagem, campos });
+/** The action's answer for an unknown outcome: flagged, not recognized by its text. */
+const INCERTO: EstadoOcorrencia = {
+  tipo: "erro",
+  causa: "geral",
+  mensagem: MENSAGEM_RESULTADO_INCERTO,
+  campos: {},
+  incerto: true,
+};
+/** The notice names the occurrence (PROPS.ocorrenciaId) whose change to check (W7-10). */
+const AVISO_INCERTO = `Ocorrência 13: ${MENSAGEM_RESULTADO_INCERTO}`;
 
 beforeEach(() => {
   mocks.separarOcorrencia.mockReset().mockResolvedValue(SEPARADA);
@@ -66,6 +78,8 @@ const gatilhoSeparar = () => screen.getByRole("button", { name: "Separar em nova
 const gatilhoCategoria = () => screen.getByRole("button", { name: "Corrigir categoria" });
 // Notice and summary groups are named by their message (`aria-labelledby`), so the name is the text.
 const aviso = (nome: string | RegExp) => screen.getByRole("group", { name: nome });
+// For a notice that commits with the action's answer, after something that may commit first.
+const avisoAsync = (nome: string | RegExp) => screen.findByRole("group", { name: nome });
 const confirmar = () =>
   // While sending the name gains a visually hidden "Enviando…", hence the pattern.
   screen.getAllByRole("button", { name: /Separar em nova demanda/ }).find((b) => b.getAttribute("type") === "submit") as HTMLButtonElement;
@@ -128,7 +142,7 @@ describe("AcoesOcorrencia: separar dialog", () => {
     await user.click(confirmar());
 
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    const resumo = aviso("Ocorrência separada na nova demanda 77.");
+    const resumo = await avisoAsync("Ocorrência separada na nova demanda 77.");
     expect(resumo.getAttribute("aria-label")).toBeNull();
     expect(resumo.textContent).toContain("Ocorrência separada na nova demanda 77.");
     expect(screen.getByRole("link", { name: "Ver nova demanda 77" }).getAttribute("href")).toBe("/demandas/77");
@@ -209,7 +223,7 @@ describe("AcoesOcorrencia: separar dialog", () => {
     concluir(SEPARADA);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(mocks.separarOcorrencia).toHaveBeenCalledTimes(1);
-    expect(aviso(/nova demanda 77/).textContent).toContain("nova demanda 77");
+    expect((await avisoAsync(/nova demanda 77/)).textContent).toContain("nova demanda 77");
   });
 
   it("a demanda that becomes closed while the dialog is open keeps it open and says so", async () => {
@@ -244,6 +258,124 @@ describe("AcoesOcorrencia: separar dialog", () => {
       ).textContent,
     ).toBe("Esta é a única ocorrência da demanda e não pode ser separada.");
     expect(confirmar().getAttribute("aria-disabled")).toBe("true");
+  });
+});
+
+describe("AcoesOcorrencia: unknown outcome (WD7)", () => {
+  /** The list around the card: the refresh may drop the card that sent the change. */
+  function Lista({ comCartao }: { comCartao: boolean }) {
+    return <AvisosOcorrencias>{comCartao ? <AcoesOcorrencia {...PROPS} /> : null}</AvisosOcorrencias>;
+  }
+
+  const acoes = [
+    {
+      nome: "separar",
+      mock: mocks.separarOcorrencia,
+      enviar: async (user: ReturnType<typeof userEvent.setup>) => {
+        await user.click(gatilhoSeparar());
+        await user.click(confirmar());
+      },
+    },
+    {
+      nome: "corrigir categoria",
+      mock: mocks.corrigirCategoriaOcorrencia,
+      enviar: async (user: ReturnType<typeof userEvent.setup>) => {
+        await user.click(gatilhoCategoria());
+        await user.click(screen.getByRole("button", { name: "Esgoto" }));
+        await user.click(salvar());
+      },
+    },
+  ];
+
+  const fechados = () => {
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Corrigir categoria desta ocorrência" })).toBeNull();
+  };
+
+  it.each(acoes)(
+    "$nome: closes, and the notice around the list says it once, focused, and outlives the card",
+    async ({ mock, enviar }) => {
+      mock.mockResolvedValue(INCERTO);
+      const user = userEvent.setup();
+      const { rerender } = render(<Lista comCartao />);
+
+      await enviar(user);
+
+      await waitFor(fechados);
+      const resumo = await avisoAsync(AVISO_INCERTO);
+      expect(resumo.textContent).toBe(AVISO_INCERTO);
+      await waitFor(() => expect(document.activeElement).toBe(resumo));
+      // No inline summary besides the notice, and one announcement.
+      expect(screen.getAllByText(AVISO_INCERTO)).toHaveLength(1);
+      expect(screen.queryByText(MENSAGEM_RESULTADO_INCERTO)).toBeNull();
+      expect(resumo.className).toContain("text-warn");
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(screen.queryByRole("status")).toBeNull();
+      expect(screen.queryByRole("link")).toBeNull();
+
+      rerender(<Lista comCartao={false} />);
+
+      expect(aviso(AVISO_INCERTO)).toBe(resumo);
+      expect(document.activeElement).toBe(resumo);
+      expect(mock).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each(acoes)(
+    "$nome: the same text without the flag is an ordinary failure, kept in place",
+    async ({ mock, enviar }) => {
+      // The screen keys on `incerto`, not on the message: this answer stays where it was sent.
+      mock.mockResolvedValue(erro("geral", MENSAGEM_RESULTADO_INCERTO));
+      const user = userEvent.setup();
+      render(<Lista comCartao />);
+
+      await enviar(user);
+
+      const resumo = await avisoAsync(MENSAGEM_RESULTADO_INCERTO);
+      expect(screen.queryByText(AVISO_INCERTO)).toBeNull();
+      // Still open, with the summary inside it (not the notice around the list).
+      const aberto =
+        screen.queryByRole("dialog") ?? screen.getByRole("region", { name: "Corrigir categoria desta ocorrência" });
+      expect(aberto.contains(resumo)).toBe(true);
+    },
+  );
+
+  it.each(acoes)(
+    "$nome: the answer that arrives after the card left the list is still shown",
+    async ({ mock, enviar }) => {
+      let concluir: (estado: EstadoOcorrencia) => void = () => undefined;
+      mock.mockReturnValue(
+        new Promise<EstadoOcorrencia>((resolve) => {
+          concluir = resolve;
+        }),
+      );
+      const user = userEvent.setup();
+      const { rerender } = render(<Lista comCartao />);
+      await enviar(user);
+      await waitFor(() => expect(mock).toHaveBeenCalledTimes(1));
+
+      rerender(<Lista comCartao={false} />);
+      await act(async () => {
+        concluir(INCERTO);
+      });
+
+      const resumo = await avisoAsync(AVISO_INCERTO);
+      await waitFor(() => expect(document.activeElement).toBe(resumo));
+    },
+  );
+
+  it.each(acoes)("$nome: reopening starts clean", async ({ mock, enviar }) => {
+    mock.mockResolvedValue(INCERTO);
+    const user = userEvent.setup();
+    render(<Lista comCartao />);
+    await enviar(user);
+    await waitFor(fechados);
+    await avisoAsync(AVISO_INCERTO);
+
+    await user.click(gatilhoSeparar());
+
+    expect(screen.getByRole("dialog").textContent).not.toContain(MENSAGEM_RESULTADO_INCERTO);
+    expect(screen.getAllByText(AVISO_INCERTO)).toHaveLength(1);
   });
 });
 
@@ -297,7 +429,7 @@ describe("AcoesOcorrencia: corrigir categoria panel", () => {
     await abrirCategoria();
 
     expect(gatilhoCategoria().getAttribute("aria-expanded")).toBe("true");
-    const painel = screen.getByRole("region", { name: "Corrigir categoria" });
+    const painel = screen.getByRole("region", { name: "Corrigir categoria desta ocorrência" });
     const atual = screen.getByRole("button", { name: /Buraco/ });
     expect(atual.getAttribute("aria-pressed")).toBe("true");
     expect(atual.textContent).toContain("(atual)");
@@ -325,10 +457,19 @@ describe("AcoesOcorrencia: corrigir categoria panel", () => {
     expect(screen.getByRole("button", { name: /Buraco/ }).getAttribute("aria-pressed")).toBe("false");
     expect(
       screen.getByText(
-        "Com a categoria Esgoto, esta ocorrência sai desta demanda e é agrupada de novo com demandas de Esgoto próximas.",
+        "Com a categoria Esgoto, esta ocorrência sai desta demanda e passa de novo pelo agrupamento automático com demandas de Esgoto.",
       ),
     ).toBeTruthy();
     expect(salvar().disabled).toBe(false);
+  });
+
+  it("the preview says the whole demanda moves when the occurrence is the only one", async () => {
+    const { user } = await abrirCategoria({ unica: true });
+
+    await user.click(screen.getByRole("button", { name: "Esgoto" }));
+
+    expect(screen.getByText("Com a categoria Esgoto, a demanda inteira passa para Esgoto.")).toBeTruthy();
+    expect(screen.queryByText(/esta ocorrência sai desta demanda/)).toBeNull();
   });
 
   it("going back to the current category disables saving again", async () => {
@@ -362,11 +503,27 @@ describe("AcoesOcorrencia: corrigir categoria panel", () => {
 
     await user.click(salvar());
 
-    await waitFor(() => expect(screen.queryByRole("region", { name: "Corrigir categoria" })).toBeNull());
-    const resumo = aviso(/^Categoria corrigida para Esgoto\./);
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Corrigir categoria desta ocorrência" })).toBeNull());
+    const resumo = await avisoAsync(/^Categoria corrigida para Esgoto\./);
     expect(resumo.textContent).toContain("Categoria corrigida para Esgoto.");
     expect(screen.queryByRole("link")).toBeNull();
     await waitFor(() => expect(document.activeElement).toBe(resumo));
+  });
+
+  it("success for the only occurrence says the whole demanda moved, and the card stays", async () => {
+    const mensagem = "Categoria corrigida para Esgoto. A demanda inteira passou para essa categoria.";
+    mocks.corrigirCategoriaOcorrencia.mockResolvedValue({ tipo: "sucesso", mensagem });
+    const { user } = await abrirCategoria({ unica: true });
+    await user.click(screen.getByRole("button", { name: "Esgoto" }));
+
+    await user.click(salvar());
+
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Corrigir categoria desta ocorrência" })).toBeNull());
+    const resumo = await avisoAsync(mensagem);
+    expect(resumo.textContent).toBe(mensagem);
+    await waitFor(() => expect(document.activeElement).toBe(resumo));
+    expect(gatilhoCategoria().getAttribute("aria-expanded")).toBe("false");
+    expect(gatilhoSeparar()).toBeTruthy();
   });
 
   it("a field error shows on the category group, wired for assistive tech, and choosing again clears it", async () => {
@@ -403,7 +560,7 @@ describe("AcoesOcorrencia: corrigir categoria panel", () => {
     });
     expect(resumo.textContent).toContain("Os dados foram atualizados.");
     await waitFor(() => expect(document.activeElement).toBe(resumo));
-    expect(screen.getByRole("region", { name: "Corrigir categoria" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Corrigir categoria desta ocorrência" })).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
@@ -411,13 +568,13 @@ describe("AcoesOcorrencia: corrigir categoria panel", () => {
     const { user } = await abrirCategoria();
 
     await user.click(screen.getByRole("button", { name: "Cancelar" }));
-    expect(screen.queryByRole("region", { name: "Corrigir categoria" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Corrigir categoria desta ocorrência" })).toBeNull();
     expect(document.activeElement).toBe(gatilhoCategoria());
     expect(mocks.corrigirCategoriaOcorrencia).not.toHaveBeenCalled();
 
     await user.click(gatilhoCategoria());
     await user.keyboard("{Escape}");
-    expect(screen.queryByRole("region", { name: "Corrigir categoria" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Corrigir categoria desta ocorrência" })).toBeNull();
     expect(document.activeElement).toBe(gatilhoCategoria());
   });
 
@@ -426,7 +583,7 @@ describe("AcoesOcorrencia: corrigir categoria panel", () => {
 
     await user.click(gatilhoCategoria());
 
-    expect(screen.queryByRole("region", { name: "Corrigir categoria" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Corrigir categoria desta ocorrência" })).toBeNull();
     expect(gatilhoCategoria().getAttribute("aria-expanded")).toBe("false");
   });
 
@@ -448,10 +605,10 @@ describe("AcoesOcorrencia: corrigir categoria panel", () => {
     await user.click(gatilhoCategoria());
 
     expect(mocks.corrigirCategoriaOcorrencia).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole("region", { name: "Corrigir categoria" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Corrigir categoria desta ocorrência" })).toBeTruthy();
 
     concluir(CORRIGIDA);
-    await waitFor(() => expect(screen.queryByRole("region", { name: "Corrigir categoria" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Corrigir categoria desta ocorrência" })).toBeNull());
     expect(mocks.corrigirCategoriaOcorrencia).toHaveBeenCalledTimes(1);
   });
 
@@ -476,10 +633,10 @@ describe("AcoesOcorrencia: corrigir categoria panel", () => {
     // The panel is still busy: neither Cancelar nor the trigger may close it.
     await user.click(screen.getByRole("button", { name: "Cancelar" }));
     await user.click(gatilhoCategoria());
-    expect(screen.getByRole("region", { name: "Corrigir categoria" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Corrigir categoria desta ocorrência" })).toBeTruthy();
 
     concluir(CORRIGIDA);
-    await waitFor(() => expect(screen.queryByRole("region", { name: "Corrigir categoria" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Corrigir categoria desta ocorrência" })).toBeNull());
   });
 
   it("a demanda that becomes closed while the panel is open keeps it open and says so", async () => {
@@ -490,7 +647,7 @@ describe("AcoesOcorrencia: corrigir categoria panel", () => {
 
     rerender(<Cena encerrada />);
 
-    expect(screen.getByRole("region", { name: "Corrigir categoria" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Corrigir categoria desta ocorrência" })).toBeTruthy();
     const resumo = await screen.findByRole("group", { name: "Demanda encerrada." });
     expect(resumo.textContent).toBe("Demanda encerrada.");
     await waitFor(() => expect(document.activeElement).toBe(resumo));
