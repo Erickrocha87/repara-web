@@ -17,7 +17,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@/features/shell/sessao-ou-tela", () => ({ sessaoOuTela: mocks.sessaoOuTela }));
-vi.mock("next/navigation", () => ({ notFound: mocks.notFound }));
+vi.mock("next/navigation", () => ({ notFound: mocks.notFound, useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("@/server/session/dal", () => ({
   ehAdministrador: (gestor: { papel: string }) => gestor.papel === "ADMINISTRADOR",
 }));
@@ -140,7 +140,7 @@ describe("DetalheDemanda: success", () => {
   it("shows header, occurrences with photos from the proxy, and the side column", async () => {
     await renderizar();
 
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Buraco");
+    expect(screen.getByRole("heading", { level: 1, name: "Demanda 42" }).textContent).toBe("Demanda #42");
     expect(screen.getAllByRole("article")).toHaveLength(2);
     expect(screen.getAllByRole("img", { name: "Foto 1 do relato de 01/11/2026 12:05" })).toHaveLength(2);
     expect(document.querySelectorAll('img[src^="/api/fotos/"]')).toHaveLength(2);
@@ -150,18 +150,42 @@ describe("DetalheDemanda: success", () => {
     expect(within(lateral).getByText("40 m")).toBeTruthy();
   });
 
-  it("asks for the first page of 10 by default and for 10 x N when the URL says 'mais=N'", async () => {
+  it("asks for page 1 of 10 by default and for the page the URL says ('pagina=N')", async () => {
     await renderizar();
     expect(mocks.ocorrencias).toHaveBeenLastCalledWith(42, { pagina: 1, tamanho: 10 });
 
-    await renderizar("42", { mais: "3" });
-    expect(mocks.ocorrencias).toHaveBeenLastCalledWith(42, { pagina: 1, tamanho: 30 });
+    mocks.ocorrencias.mockResolvedValue(ok({ itens: [ocorrencia(1)], total: 25 }));
+    await renderizar("42", { pagina: "3" });
+    expect(mocks.ocorrencias).toHaveBeenLastCalledWith(42, { pagina: 3, tamanho: 10 });
+    expect(screen.getByRole("link", { name: "Página 3" }).getAttribute("aria-current")).toBe("page");
   });
 
-  it("ignores an invalid 'mais'", async () => {
-    await renderizar("42", { mais: "999" });
+  it("asks for the size the URL says ('tamanho=25'), and 10 for one not offered", async () => {
+    mocks.ocorrencias.mockResolvedValue(ok({ itens: [ocorrencia(1)], total: 60 }));
+    await renderizar("42", { tamanho: "25", pagina: "2" });
+    expect(mocks.ocorrencias).toHaveBeenLastCalledWith(42, { pagina: 2, tamanho: 25 });
+
+    await renderizar("42", { tamanho: "7" });
+    expect(mocks.ocorrencias).toHaveBeenLastCalledWith(42, { pagina: 1, tamanho: 10 });
+  });
+
+  it("ignores an invalid 'pagina'", async () => {
+    await renderizar("42", { pagina: "abc" });
 
     expect(mocks.ocorrencias).toHaveBeenLastCalledWith(42, { pagina: 1, tamanho: 10 });
+  });
+
+  it("a page past the end shows the last page instead", async () => {
+    mocks.ocorrencias
+      .mockResolvedValueOnce(ok({ itens: [], total: 22 }))
+      .mockResolvedValueOnce(ok({ itens: [ocorrencia(1), ocorrencia(2)], total: 22 }));
+
+    await renderizar("42", { pagina: "9" });
+
+    expect(mocks.ocorrencias).toHaveBeenNthCalledWith(1, 42, { pagina: 9, tamanho: 10 });
+    expect(mocks.ocorrencias).toHaveBeenNthCalledWith(2, 42, { pagina: 3, tamanho: 10 });
+    expect(screen.getAllByRole("article")).toHaveLength(2);
+    expect(screen.getByRole("link", { name: "Página 3" }).getAttribute("aria-current")).toBe("page");
   });
 
   it("never shows the concurrency token, a citizen identity or the tracking code", async () => {
@@ -278,7 +302,7 @@ describe("DetalheDemanda: success", () => {
 
     await renderizar();
 
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Buraco");
+    expect(screen.getByRole("heading", { level: 1, name: "Demanda 42" }).textContent).toBe("Demanda #42");
     const corrigir = screen.getAllByRole("button", { name: "Corrigir categoria" })[0];
     expect(corrigir.getAttribute("aria-disabled")).toBe("true");
     expect(screen.getAllByText("Categorias indisponíveis no momento.")).toHaveLength(2);
@@ -318,7 +342,7 @@ describe("DetalheDemanda: union is for administrators only (WD6 AC-5)", () => {
     expect(screen.queryByRole("button", { name: "Unir com outra demanda" })).toBeNull();
     const alterar = screen.getByRole("button", { name: "Alterar situação" });
     expect(alterar.getAttribute("aria-disabled")).toBeNull();
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Buraco");
+    expect(screen.getByRole("heading", { level: 1, name: "Demanda 42" }).textContent).toBe("Demanda #42");
     expect(screen.getAllByRole("article")).toHaveLength(2);
     expect(screen.getAllByRole("button", { name: "Separar em nova demanda" })).toHaveLength(2);
     expect(screen.getAllByRole("button", { name: "Corrigir categoria" })).toHaveLength(2);
@@ -345,7 +369,7 @@ describe("DetalheDemanda: empty occurrences", () => {
     await renderizar();
 
     expect(screen.getByText("Nenhuma ocorrência para mostrar.")).toBeTruthy();
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Buraco");
+    expect(screen.getByRole("heading", { level: 1, name: "Demanda 42" }).textContent).toBe("Demanda #42");
   });
 });
 
@@ -415,7 +439,7 @@ describe("DetalheDemanda: errors", () => {
 
     await renderizar();
 
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Buraco");
+    expect(screen.getByRole("heading", { level: 1, name: "Demanda 42" }).textContent).toBe("Demanda #42");
     const alerta = screen.getByRole("alert");
     expect(alerta.textContent).toContain("Não foi possível carregar as ocorrências.");
     expect(alerta.textContent).toContain("Sem conexão com o servidor. Tente novamente.");

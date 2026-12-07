@@ -1,36 +1,34 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useEffect } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { Notificacoes } from "@/ui/Notificacoes";
 
 import type { DemandaDoMapa } from "./tipos";
 
-const mocks = vi.hoisted(() => ({
-  fotosDaDemanda: vi.fn(),
-}));
-
-vi.mock("./actions", () => ({ fotosDaDemanda: mocks.fotosDaDemanda }));
-
-// Leaflet does not run in jsdom: a stand-in lists the markers it gets as buttons and reports
-// every demanda as visible.
+// Leaflet does not run in jsdom: a stand-in lists the markers it gets as buttons, reports every
+// demanda as visible and exposes the highlighted one.
 vi.mock("./MapaLeaflet", () => ({
   MapaLeaflet: ({
     demandas,
-    aoSelecionar,
+    destacadaId,
+    aoClicarMarcador,
     aoMudarArea,
   }: {
     demandas: readonly DemandaDoMapa[];
-    aoSelecionar: (id: number) => void;
+    destacadaId: number | undefined;
+    aoClicarMarcador: (id: number) => void;
     aoMudarArea: (ids: ReadonlySet<number>) => void;
   }) => {
     useEffect(() => {
       aoMudarArea(new Set(demandas.map((d) => d.id)));
     }, [demandas, aoMudarArea]);
     return (
-      <ul aria-label="marcadores">
+      <ul aria-label="marcadores" data-destacada={destacadaId ?? ""}>
         {demandas.map((d) => (
           <li key={d.id}>
-            <button type="button" onClick={() => aoSelecionar(d.id)}>
+            <button type="button" onClick={() => aoClicarMarcador(d.id)}>
               {`marcador ${d.id}`}
             </button>
           </li>
@@ -41,6 +39,16 @@ vi.mock("./MapaLeaflet", () => ({
 }));
 
 const { PainelDoMapa } = await import("./PainelDoMapa");
+
+/** The panel with the layout's toaster, as on the page. */
+function renderizar(props: { truncado?: boolean } = {}) {
+  return render(
+    <>
+      <PainelDoMapa demandas={DEMANDAS} truncado={props.truncado ?? false} tiles={{ tipo: "osm" }} />
+      <Notificacoes />
+    </>,
+  );
+}
 
 function demanda(id: number, extra: Partial<DemandaDoMapa> = {}): DemandaDoMapa {
   return {
@@ -59,7 +67,7 @@ function demanda(id: number, extra: Partial<DemandaDoMapa> = {}): DemandaDoMapa 
 const DEMANDAS = [
   demanda(1, { relatos: 7, dias: 34 }),
   demanda(2, { categoria: { id: 2, codigo: "ESGOTO", nome: "Esgoto" }, status: "EM_ANDAMENTO", numeroProtocolo: "DMAE 1" }),
-  demanda(3),
+  demanda(3, { relatos: 4, dias: 0 }),
 ];
 
 function marcadores(): string[] {
@@ -68,28 +76,46 @@ function marcadores(): string[] {
     .map((b) => b.textContent ?? "");
 }
 
-beforeEach(() => {
-  mocks.fotosDaDemanda.mockReset();
-  mocks.fotosDaDemanda.mockResolvedValue({ ok: true, valor: { ids: ["9"], mais: 4 } });
+function linhas(): HTMLElement[] {
+  return within(screen.getByRole("list", { name: "Demandas desta área" })).getAllByRole("listitem");
+}
+
+function destacada(): string | null {
+  return screen.getByRole("list", { name: "marcadores" }).getAttribute("data-destacada");
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
 });
 
 describe("PainelDoMapa", () => {
   it("shows the total, a chip per category with its count and the visible-area counts", () => {
-    render(<PainelDoMapa demandas={DEMANDAS} truncado={false} tiles={{ tipo: "osm" }} />);
+    renderizar();
 
     expect(screen.getByRole("heading", { level: 1, name: "Mapa de demandas" })).toBeTruthy();
     expect(screen.getByText(/3 demandas não encerradas/)).toBeTruthy();
+    expect(screen.getByText(/O número no marcador é a quantidade de relatos/)).toBeTruthy();
+    // No selected-demanda card any more (owner decision 2026-12-04, proposta A).
+    expect(screen.queryByText(/demanda selecionada/i)).toBeNull();
     const chips = within(screen.getByRole("group", { name: "Filtrar por categoria" })).getAllByRole("button");
     expect(chips.map((c) => c.textContent)).toEqual(["Todas", "Buraco2", "Esgoto1"]);
     const area = screen.getByRole("region", { name: "Nesta área do mapa" });
-    expect(area.textContent).toContain("3 demandas");
-    // No address search without a MapTiler key.
-    expect(screen.queryByRole("search")).toBeNull();
+    expect(area.textContent).toContain("3 demandas · 14 relatos");
+    const porCategoria = within(area).getByRole("list", { name: "Por categoria" });
+    expect(within(porCategoria).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Buraco2", "Esgoto1"]);
+    // Two columns (owner decision 2026-12-04): the filters sit in the map's column, next to the list.
+    const filtros = screen.getByRole("group", { name: "Filtrar por categoria" });
+    const lista = screen.getByRole("complementary", { name: "Demandas nesta área" });
+    expect(lista.contains(filtros)).toBe(false);
+    expect(lista.parentElement?.contains(filtros)).toBe(true);
+    expect(filtros.parentElement?.parentElement?.contains(screen.getByRole("list", { name: "marcadores" }))).toBe(true);
+    // The address search is there without a MapTiler key too (Photon).
+    expect(screen.getByRole("combobox", { name: "Ir para endereço ou bairro" })).toBeTruthy();
   });
 
   it("filters the markers by category and by status", async () => {
     const user = userEvent.setup();
-    render(<PainelDoMapa demandas={DEMANDAS} truncado={false} tiles={{ tipo: "osm" }} />);
+    renderizar();
 
     await user.click(screen.getByRole("button", { name: /^Esgoto/ }));
     expect(marcadores()).toEqual(["marcador 2"]);
@@ -100,39 +126,107 @@ describe("PainelDoMapa", () => {
     expect(marcadores()).toEqual(["marcador 1", "marcador 3"]);
   });
 
-  it("opens the selected demanda in the side panel with its links and photos", async () => {
+  it("lists the demandas in view, by most reports or longest open, with the wait in amber past 30 days", async () => {
     const user = userEvent.setup();
-    render(<PainelDoMapa demandas={DEMANDAS} truncado={false} tiles={{ tipo: "osm" }} />);
+    renderizar();
 
-    await user.click(screen.getByRole("button", { name: "marcador 1" }));
+    expect(linhas().map((li) => li.textContent)).toEqual([
+      "BuracoDemanda 1 · em aberto há 34 dias7relatos",
+      "BuracoDemanda 3 · aberta hoje4relatos",
+      "EsgotoDemanda 2 · em aberto há 5 dias3relatos",
+    ]);
+    expect(within(linhas()[0]!).getByText("em aberto há 34 dias").className).toContain("text-warn");
+    expect(within(linhas()[2]!).getByText("em aberto há 5 dias").className).not.toContain("text-warn");
 
-    const painel = screen.getByRole("region", { name: "Demanda 1 selecionada" });
-    expect(painel.textContent).toContain("relatos independentes");
-    expect(painel.textContent).toContain("34 dias");
-    expect(painel.textContent).toContain("Não informado");
-    expect(painel.textContent).toContain("1º");
-    expect(within(painel).getByRole("link", { name: "Abrir demanda" }).getAttribute("href")).toBe("/demandas/1");
-    expect(within(painel).getByRole("link", { name: "Alterar situação" }).getAttribute("href")).toBe(
-      "/demandas/1?acao=situacao",
-    );
-    expect(mocks.fotosDaDemanda).toHaveBeenCalledWith(1);
-    const foto = await within(painel).findByRole("img");
-    expect(foto.getAttribute("src")).toBe("/api/fotos/9");
-    expect(painel.textContent).toContain("+4");
+    await user.click(screen.getByRole("button", { name: "Mais antigas" }));
+    expect(screen.getByRole("button", { name: "Mais antigas" }).getAttribute("aria-pressed")).toBe("true");
+    expect(linhas().map((li) => within(li).getByText(/^Demanda/).textContent?.split(" · ")[0])).toEqual([
+      "Demanda 1",
+      "Demanda 2",
+      "Demanda 3",
+    ]);
+    // Owner decision (2026-12-04): no "Copie o número e consulte na fila" hint above the list.
+    expect(screen.queryByText(/Copie o número/)).toBeNull();
+    // Rows are not links: nothing opens from the list.
+    expect(within(screen.getByRole("list", { name: "Demandas desta área" })).queryAllByRole("link")).toEqual([]);
+  });
 
-    await user.click(within(painel).getByRole("button", { name: "Fechar" }));
-    expect(screen.queryByRole("region", { name: "Demanda 1 selecionada" })).toBeNull();
+  it("copies the demanda number and confirms it", async () => {
+    const user = userEvent.setup();
+    renderizar();
+
+    await user.click(screen.getByRole("button", { name: "Copiar o número da demanda 2" }));
+
+    expect(await navigator.clipboard.readText()).toBe("2");
+    const notificacoes = screen.getByRole("region", { name: /Notificações/ });
+    const aviso = await within(notificacoes).findByText("Número da demanda 2 copiado");
+    expect(aviso.closest("[data-sonner-toast]")?.className).toContain("bg-brand");
+    expect(within(notificacoes).getByText("Cole na busca da fila.")).toBeTruthy();
+    // No tooltip on the button any more: the toast says it.
+    expect(within(linhas()[2]!).queryByText("Copiado")).toBeNull();
+
+    // Copying another number replaces the toast instead of stacking a second one.
+    await user.click(screen.getByRole("button", { name: "Copiar o número da demanda 1" }));
+    expect(await within(notificacoes).findByText("Número da demanda 1 copiado")).toBeTruthy();
+    expect(within(notificacoes).queryByText("Número da demanda 2 copiado")).toBeNull();
+
+    // It can be closed before its time.
+    await user.click(within(notificacoes).getByRole("button", { name: "Fechar aviso" }));
+    await waitFor(() => expect(within(notificacoes).queryByText("Número da demanda 1 copiado")).toBeNull());
+  });
+
+  it("says so, with the number, when the browser refuses to copy", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("negado"));
+    const execCommand = vi.fn(() => false);
+    Object.defineProperty(document, "execCommand", { value: execCommand, configurable: true });
+    renderizar();
+
+    await user.click(screen.getByRole("button", { name: "Copiar o número da demanda 1" }));
+
+    expect(execCommand).toHaveBeenCalledWith("copy");
+    const aviso = await screen.findByText("Não foi possível copiar");
+    expect(aviso.closest("[data-sonner-toast]")?.className).toContain("bg-erro");
+    expect(screen.getByText("O número da demanda é 1.")).toBeTruthy();
+    // The hidden textarea of the fallback is gone.
+    expect(document.querySelector("textarea")).toBeNull();
+  });
+
+  it("highlights the marker of a hovered row and the row of a clicked marker", async () => {
+    const user = userEvent.setup();
+    renderizar();
+
+    await user.hover(linhas()[1]!);
+    expect(destacada()).toBe("3");
+    await user.unhover(linhas()[1]!);
+    expect(destacada()).toBe("");
+
+    await user.click(screen.getByRole("button", { name: "marcador 2" }));
+    expect(destacada()).toBe("2");
+    expect(linhas()[2]!.className).toContain("bg-hover");
+  });
+
+  it("shows an empty state when no demanda is in view", async () => {
+    const user = userEvent.setup();
+    renderizar();
+
+    await user.selectOptions(screen.getByRole("combobox", { name: "Situação" }), "EM_ANDAMENTO");
+    await user.click(screen.getByRole("button", { name: /^Buraco/ }));
+
+    expect(screen.getByText("Nenhuma demanda nesta área. Afaste o mapa ou mude os filtros.")).toBeTruthy();
+    expect(screen.queryByRole("list", { name: "Demandas desta área" })).toBeNull();
   });
 
   it("says when the map does not show every demanda", () => {
-    render(<PainelDoMapa demandas={DEMANDAS} truncado tiles={{ tipo: "osm" }} />);
+    renderizar({ truncado: true });
 
-    expect(screen.getByRole("status").textContent).toContain("Há mais demandas do que o mapa mostra");
+    expect(screen.getByText("Há mais demandas do que o mapa mostra. Use os filtros.").getAttribute("role")).toBe("status");
   });
 
-  it("offers the address search only with a MapTiler key", () => {
+  it("offers the address search with or without a MapTiler key", () => {
+    // Its behaviour is tested in BuscaDeEndereco.test.tsx.
     render(<PainelDoMapa demandas={DEMANDAS} truncado={false} tiles={{ tipo: "maptiler", chave: "k" }} />);
 
-    expect(screen.getByRole("searchbox", { name: "Ir para endereço ou bairro" })).toBeTruthy();
+    expect(screen.getByRole("combobox", { name: "Ir para endereço ou bairro" })).toBeTruthy();
   });
 });

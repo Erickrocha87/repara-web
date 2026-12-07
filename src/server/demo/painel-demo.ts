@@ -1,10 +1,9 @@
 import "server-only";
 
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 
 import { falhou, ok, type Resultado } from "@/server/api/falhas";
 import {
-  ID_TOKEN_DEMO,
   MAX_DESLOCAMENTO_REVISOES,
   MAX_RODADA,
   STATUS_ABERTOS,
@@ -40,6 +39,7 @@ import {
 } from "@/server/painel/dominio";
 import type {
   AutenticacaoGestor,
+  PerfilGestor,
   Painel,
   PainelRepositorio,
 } from "@/server/painel/portas";
@@ -66,7 +66,6 @@ import { criarAdministracaoDemo } from "./servidores-demo";
  */
 
 const DURACAO_SESSAO_MS = 8 * 60 * 60 * 1000;
-const DURACAO_NONCE_MS = 10 * 60 * 1000;
 const MS_DIA = 24 * 60 * 60 * 1000;
 const MS_HORA = 60 * 60 * 1000;
 const MAX_PROTOCOLO = 50;
@@ -74,7 +73,6 @@ const MAX_MOTIVO = 500;
 /** Bounds of the raw text (UTF-16 units), applied before any trim or normalization. */
 const MAX_BRUTO_PROTOCOLO = 300;
 const MAX_BRUTO_MOTIVO = 4000;
-const MAX_VINCULOS_PENDENTES = 100;
 const MAX_TAMANHO_PAGINA = 100;
 const MAX_IMAGENS_CANDIDATA = 6;
 const MAX_CANDIDATAS_UNIAO = 20;
@@ -220,7 +218,6 @@ export function criarPainelDemo(opcoes: OpcoesDemo = {}): Painel {
   const papelDemo: PapelAutorizavel = opcoes.papel ?? "ADMINISTRADOR";
   const semente = criarSementeDemo();
   const sessoes = new Map<TokenSessao, number>();
-  const vinculosPendentes = new Map<string, number>();
 
   const demandas = new Map<number, DemandaEstado>();
   const ocorrencias = new Map<number, OcorrenciaEstado>();
@@ -448,36 +445,10 @@ export function criarPainelDemo(opcoes: OpcoesDemo = {}): Painel {
   // --- authentication ------------------------------------------------------
 
   const autenticacao: AutenticacaoGestor = {
-    // Equivalent of the Google flow without Google: `iniciar` issues a one-use
-    // `vinculo`, `entrar` accepts the stand-in ID token only with a live one.
-    async iniciar() {
-      const vinculo = randomBytes(32).toString("base64url");
-      const expira = agora().getTime() + DURACAO_NONCE_MS;
-      // Bounded: drop expired links, then the oldest ones beyond the cap.
-      for (const [chave, venceEm] of vinculosPendentes) {
-        if (agora().getTime() >= venceEm) vinculosPendentes.delete(chave);
-      }
-      while (vinculosPendentes.size >= MAX_VINCULOS_PENDENTES) {
-        const maisAntigo = vinculosPendentes.keys().next();
-        if (maisAntigo.done === true) break;
-        vinculosPendentes.delete(maisAntigo.value);
-      }
-      vinculosPendentes.set(vinculo, expira);
-      return ok({
-        nonce: `demo.${randomBytes(16).toString("base64url")}`,
-        vinculo,
-        expiraEm: new Date(expira).toISOString(),
-      });
-    },
-    async entrar(pedido) {
-      const expiraDoVinculo = vinculosPendentes.get(pedido.vinculo);
-      vinculosPendentes.delete(pedido.vinculo);
-      if (
-        pedido.idToken !== ID_TOKEN_DEMO ||
-        expiraDoVinculo === undefined ||
-        agora().getTime() >= expiraDoVinculo
-      ) {
-        return falhou({ tipo: "tokenGoogleInvalido" });
+    // Demo: any e-mail with an "@" and a non-empty password signs in as the fictional manager.
+    async entrarComSenha(pedido) {
+      if (!pedido.email.includes("@") || pedido.senha === "") {
+        return falhou({ tipo: "credenciaisInvalidas" });
       }
       const token = `demo-${randomUUID()}`;
       const expira = agora().getTime() + DURACAO_SESSAO_MS;
@@ -488,11 +459,15 @@ export function criarPainelDemo(opcoes: OpcoesDemo = {}): Painel {
         gestor: { nome: NOME_GESTOR_DEMO, papel: papelDemo },
       });
     },
-    // Demo: any e-mail with an "@" and a non-empty password signs in as the fictional manager.
-    async entrarComSenha(pedido) {
-      if (!pedido.email.includes("@") || pedido.senha === "") {
-        return falhou({ tipo: "credenciaisInvalidas" });
-      }
+    // Demo: the demo administration hands out a fixed fake link (`servidores-demo.ts`); any token
+    // of the right shape is a valid invitation, and accepting signs in as the fictional manager.
+    async consultarConvite(pedido) {
+      if (!/^[A-Za-z0-9_-]{43}$/.test(pedido.token)) return falhou({ tipo: "conviteInvalido" });
+      return ok({ tipo: "CONVITE", papel: "SERVIDOR_PUBLICO", emailMascarado: "se***@exemplo.test" });
+    },
+    async aceitarConvite(pedido) {
+      if (!/^[A-Za-z0-9_-]{43}$/.test(pedido.token)) return falhou({ tipo: "conviteInvalido" });
+      if (pedido.senha.length < 12) return falhou({ tipo: "requisicaoInvalida", campos: ["senha"] });
       const token = `demo-${randomUUID()}`;
       const expira = agora().getTime() + DURACAO_SESSAO_MS;
       sessoes.set(token, expira);
@@ -946,10 +921,40 @@ export function criarPainelDemo(opcoes: OpcoesDemo = {}): Painel {
     nomeGestor: NOME_GESTOR_DEMO,
   });
 
+  // Demo profile: the name lives in memory; no photo storage (production focus, ADR-021).
+  let nomeDemo = NOME_GESTOR_DEMO;
+  const perfilDemo = () => ({
+    nome: nomeDemo,
+    email: "gestora.ficticia@exemplo.test",
+    papel: papelDemo,
+  });
+  const perfilPara = (token: TokenSessao): PerfilGestor => ({
+    async perfil() {
+      return sessaoValida(token) ? ok(perfilDemo()) : falhou({ tipo: "naoAutenticado" });
+    },
+    async atualizarNome(nome) {
+      if (!sessaoValida(token)) return falhou({ tipo: "naoAutenticado" });
+      const limpo = nome.trim().replace(/\s+/g, " ");
+      if (limpo.length < 2 || limpo.length > 120) return falhou({ tipo: "requisicaoInvalida", campos: ["nome"] });
+      nomeDemo = limpo;
+      return ok(perfilDemo());
+    },
+    async trocarFoto() {
+      return falhou({ tipo: "servicoIndisponivel" });
+    },
+    async removerFoto() {
+      return sessaoValida(token) ? ok(perfilDemo()) : falhou({ tipo: "naoAutenticado" });
+    },
+    async foto() {
+      return falhou({ tipo: "naoEncontrado" });
+    },
+  });
+
   return {
     modo: "demo",
     autenticacao,
     repositorioPara,
     administracaoPara,
+    perfilPara,
   };
 }

@@ -6,10 +6,12 @@ import {
 } from "@/server/painel/dominio";
 
 import {
+  ACOES_SERVIDOR,
   MAX_EMAIL,
   MSG_EMAIL_INVALIDO,
   MSG_EMAIL_VAZIO,
   MSG_PAPEL_INVALIDO,
+  type AcaoServidor,
   type CampoAutorizacao,
 } from "./estado";
 
@@ -67,8 +69,37 @@ export function lerIdServidor(valor: unknown): number | undefined {
   return Number.isSafeInteger(id) ? id : undefined;
 }
 
-/** True when `servidor` is the only active administrator (the backend refuses to deactivate it). */
+/**
+ * True when `servidor` is the only administrator who can sign in (active and accepted): the
+ * backend refuses to deactivate it. A pending administrator does not count (V18).
+ */
 export function ehUltimoAdministrador(lista: readonly Servidor[], servidor: Servidor): boolean {
-  if (!servidor.ativo || servidor.papel !== "ADMINISTRADOR") return false;
-  return lista.filter((s) => s.ativo && s.papel === "ADMINISTRADOR").length <= 1;
+  if (!podeEntrar(servidor) || servidor.papel !== "ADMINISTRADOR") return false;
+  return lista.filter((s) => podeEntrar(s) && s.papel === "ADMINISTRADOR").length <= 1;
+}
+
+/** Accepted an invitation and not deactivated. */
+export function podeEntrar(servidor: Servidor): boolean {
+  return servidor.ativo && servidor.vinculado;
+}
+
+/** Invited and not yet accepted (and not deactivated). */
+export function convitePendente(servidor: Servidor): boolean {
+  return servidor.ativo && !servidor.vinculado;
+}
+
+/** The row actions the screen offers for `servidor` (the backend stays the authority). */
+export function acoesDisponiveis(lista: readonly Servidor[], servidor: Servidor): readonly AcaoServidor[] {
+  if (!servidor.ativo) return ["reconvidar"];
+  // A pending invitation is not an active account: "Cancelar convite" takes it off (there is
+  // nothing to deactivate), valid or expired.
+  if (convitePendente(servidor)) return ["reenviar", "cancelar"];
+  if (servidor.eu) return [];
+  const acoes: AcaoServidor[] = ["redefinir"];
+  if (!ehUltimoAdministrador(lista, servidor)) acoes.push("desativar");
+  return acoes;
+}
+
+export function lerAcao(valor: unknown): AcaoServidor | undefined {
+  return ACOES_SERVIDOR.find((acao) => acao === valor);
 }

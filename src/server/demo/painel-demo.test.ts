@@ -3,7 +3,6 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { Resultado } from "@/server/api/falhas";
 import {
-  ID_TOKEN_DEMO,
   type FiltroFila,
   type ResultadoRevisao,
   type StatusDemanda,
@@ -30,10 +29,11 @@ function tipoDaFalha<T>(r: Resultado<T>): string {
   return r.ok ? "ok" : r.falha.tipo;
 }
 
-/** The demo's equivalent of the Google flow: a fresh `vinculo` plus the stand-in ID token. */
+/** The demo sign-in: any e-mail with "@" and a non-empty password. */
 async function entrarNaDemo(painel: Painel) {
-  const inicio = valor(await painel.autenticacao.iniciar());
-  return valor(await painel.autenticacao.entrar({ idToken: ID_TOKEN_DEMO, vinculo: inicio.vinculo }));
+  return valor(
+    await painel.autenticacao.entrarComSenha({ email: "gestora@exemplo.test", senha: "demonstracao" }),
+  );
 }
 
 async function preparar(relogio: () => Date = () => AGORA) {
@@ -115,63 +115,6 @@ describe("autenticacao demo", () => {
   ])("entrarComSenha: %s e credenciaisInvalidas", async (_nome, email, senha) => {
     const painel = criarPainelDemo({ agora: () => AGORA });
     expect(tipoDaFalha(await painel.autenticacao.entrarComSenha({ email, senha }))).toBe("credenciaisInvalidas");
-  });
-
-  it("iniciar devolve nonce, vinculo de 43 caracteres base64url e expiracao futura, sem contato externo", async () => {
-    const painel = criarPainelDemo({ agora: () => AGORA });
-    const inicio = valor(await painel.autenticacao.iniciar());
-    expect(inicio.vinculo).toMatch(/^[A-Za-z0-9_-]{43}$/);
-    expect(inicio.nonce.length).toBeGreaterThan(5);
-    expect(new Date(inicio.expiraEm).getTime()).toBeGreaterThan(AGORA.getTime());
-    const outro = valor(await painel.autenticacao.iniciar());
-    expect(outro.vinculo).not.toBe(inicio.vinculo);
-  });
-
-  it("aceita so o token de demonstracao com um vinculo emitido", async () => {
-    const painel = criarPainelDemo({ agora: () => AGORA });
-    const { vinculo } = valor(await painel.autenticacao.iniciar());
-    expect(tipoDaFalha(await painel.autenticacao.entrar({ idToken: "outro", vinculo }))).toBe(
-      "tokenGoogleInvalido",
-    );
-    const desconhecido = "x".repeat(43);
-    expect(
-      tipoDaFalha(await painel.autenticacao.entrar({ idToken: ID_TOKEN_DEMO, vinculo: desconhecido })),
-    ).toBe("tokenGoogleInvalido");
-  });
-
-  it("o vinculo e de uso unico, mesmo depois de uma tentativa com token errado", async () => {
-    const painel = criarPainelDemo({ agora: () => AGORA });
-    const { vinculo } = valor(await painel.autenticacao.iniciar());
-    valor(await painel.autenticacao.entrar({ idToken: ID_TOKEN_DEMO, vinculo }));
-    expect(tipoDaFalha(await painel.autenticacao.entrar({ idToken: ID_TOKEN_DEMO, vinculo }))).toBe(
-      "tokenGoogleInvalido",
-    );
-    const outro = valor(await painel.autenticacao.iniciar());
-    await painel.autenticacao.entrar({ idToken: "errado", vinculo: outro.vinculo });
-    expect(
-      tipoDaFalha(await painel.autenticacao.entrar({ idToken: ID_TOKEN_DEMO, vinculo: outro.vinculo })),
-    ).toBe("tokenGoogleInvalido");
-  });
-
-  it("os vinculos pendentes tem teto: o mais antigo cai, os recentes seguem validos", async () => {
-    const painel = criarPainelDemo({ agora: () => AGORA });
-    const primeiro = valor(await painel.autenticacao.iniciar()).vinculo;
-    for (let i = 0; i < 100; i++) valor(await painel.autenticacao.iniciar());
-    expect(tipoDaFalha(await painel.autenticacao.entrar({ idToken: ID_TOKEN_DEMO, vinculo: primeiro }))).toBe(
-      "tokenGoogleInvalido",
-    );
-    const ultimo = valor(await painel.autenticacao.iniciar()).vinculo;
-    valor(await painel.autenticacao.entrar({ idToken: ID_TOKEN_DEMO, vinculo: ultimo }));
-  });
-
-  it("o vinculo vence em 10 minutos", async () => {
-    let agora = AGORA;
-    const painel = criarPainelDemo({ agora: () => agora });
-    const { vinculo } = valor(await painel.autenticacao.iniciar());
-    agora = new Date(AGORA.getTime() + 10 * 60 * 1000);
-    expect(tipoDaFalha(await painel.autenticacao.entrar({ idToken: ID_TOKEN_DEMO, vinculo }))).toBe(
-      "tokenGoogleInvalido",
-    );
   });
 
   it("devolve token, expiracao futura e o gestor fictício", async () => {

@@ -15,12 +15,21 @@ import {
   hrefDaFila,
   lerParametrosFila,
   paraFiltro,
-  TAMANHO_PAGINA,
+  tamanhoDaPagina,
   temCodigoNaUrl,
   temFiltros,
   type ParametrosBrutos,
+  type ParametrosFila,
 } from "./parametros";
 import { TabelaFila } from "./TabelaFila";
+
+function soBuscaAtiva(p: ParametrosFila): boolean {
+  return p.situacao === undefined && p.categoria === undefined && p.bairro === undefined;
+}
+
+/** Secondary button look (design `.btn-s`) for the links of the empty states. */
+const BOTAO_LINK =
+  "inline-flex min-h-11 items-center justify-center rounded-10 bg-white px-[18px] text-[15px] font-bold text-ink shadow-[inset_0_0_0_1px_var(--color-line-2)] hover:bg-hover hover:shadow-[inset_0_0_0_1px_var(--color-ctl)]";
 
 /**
  * Fila de demandas (RF21, spec AC-13 to AC-16). Server Component: the page mounts it
@@ -62,25 +71,28 @@ export async function FilaDemandas({ searchParams }: { searchParams: Promise<Par
   const agora = new Date();
 
   return (
-    <main className="flex flex-col gap-4 px-10 pt-7 pb-10">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="flex flex-1 flex-col gap-1">
-          <h1 className="text-[28px] font-extrabold tracking-[-0.03em] text-ink">Fila de demandas</h1>
-          <p className="text-[15px] text-ink-2">
+    <main className="flex flex-col gap-[18px] px-9 pt-7 pb-8">
+      <div className="flex flex-wrap items-end gap-4">
+        <div className="flex flex-[1_1_360px] flex-col gap-1">
+          <h1 className="text-[30px] leading-[1.15] font-extrabold tracking-[-0.03em] text-balance text-ink">
+            Fila de demandas
+          </h1>
+          <p className="text-[15.5px] leading-[1.5] text-ink-2">
             {parametros.aba === "abertas"
               ? "Mais relatos primeiro. Em empate, a mais antiga vem antes."
               : "Encerradas mais recentemente primeiro."}
           </p>
         </div>
         {/* Address search exists only where the repository has address data (B9). */}
-        <BuscaDemanda parametros={parametros} buscaPorEndereco={repositorio.suportaBairro} />
+        {/* The queue search matches the approximate address in both modes (backend since 2026-12-04). */}
+        <BuscaDemanda parametros={parametros} buscaPorEndereco />
       </div>
 
       {fila.ok ? (
         <>
-          <div className="flex flex-wrap items-center gap-3 pt-2">
+          <div className="flex flex-wrap items-center gap-2.5">
             <AbasSituacao parametros={parametros} totais={fila.valor.totaisPorAba} />
-            <span aria-hidden="true" className="mx-1 h-7 w-px bg-line-2" />
+            <span aria-hidden="true" className="mx-1 h-[26px] w-px flex-none bg-line-2" />
             <FiltrosFila
               parametros={parametros}
               categorias={listaDeCategorias}
@@ -88,7 +100,7 @@ export async function FilaDemandas({ searchParams }: { searchParams: Promise<Par
             />
           </div>
           {categorias.ok ? null : (
-            <p role="status" className="text-[13.5px] text-ink-2">
+            <p role="status" className="text-[14px] text-ink-2">
               O filtro por categoria está indisponível agora
               {bruto.categoria === undefined ? "" : " e a categoria da URL não foi aplicada"}.
             </p>
@@ -98,22 +110,49 @@ export async function FilaDemandas({ searchParams }: { searchParams: Promise<Par
               <p className="sr-only">
                 {fila.valor.total} {fila.valor.total === 1 ? "demanda" : "demandas"}
               </p>
-              <TabelaFila
-                itens={fila.valor.itens}
-                inicio={(parametros.pagina - 1) * TAMANHO_PAGINA}
-                agora={agora}
-              />
-              <Paginacao parametros={parametros} total={fila.valor.total} tamanho={TAMANHO_PAGINA} />
+              <div className="flex flex-col overflow-hidden rounded-14 bg-white shadow-[inset_0_0_0_1px_var(--color-line)]">
+                <TabelaFila
+                  itens={fila.valor.itens}
+                  inicio={(parametros.pagina - 1) * tamanhoDaPagina(parametros)}
+                  agora={agora}
+                  posicaoOrdinal={parametros.aba === "abertas" && !temFiltros(parametros)}
+                />
+                <Paginacao
+                  parametros={parametros}
+                  total={fila.valor.total}
+                  tamanho={tamanhoDaPagina(parametros)}
+                />
+              </div>
             </>
           ) : fila.valor.total > 0 ? (
             <EmptyState
               title="Esta página não tem demandas."
               action={
-                <Link
-                  href={hrefDaFila(parametros, { pagina: 1 })}
-                  className="text-[14.5px] font-bold text-brand underline"
-                >
+                <Link href={hrefDaFila(parametros, { pagina: 1 })} className={BOTAO_LINK}>
                   Voltar à primeira página
+                </Link>
+              }
+            />
+          ) : parametros.q !== undefined && soBuscaAtiva(parametros) ? (
+            // C7 (approved): only when the search is the single filter, so the heading does not blame
+            // the typed text for an empty result that a situação or categoria filter also causes.
+            <EmptyState
+              icon="search"
+              title={
+                <>
+                  Nenhuma demanda com “<span className="tabular-nums">{parametros.q}</span>”
+                </>
+              }
+              description={
+                <>
+                  A busca procura no protocolo oficial, no número da demanda e no endereço aproximado.{" "}
+                  Para achar pelo relato de um cidadão, use o código de acompanhamento, que começa com{" "}
+                  <b>RPR-</b>.
+                </>
+              }
+              action={
+                <Link href={hrefDaFila(parametros, { q: undefined, pagina: 1 })} className={BOTAO_LINK}>
+                  Limpar busca
                 </Link>
               }
             />
@@ -129,7 +168,7 @@ export async function FilaDemandas({ searchParams }: { searchParams: Promise<Par
                     q: undefined,
                     pagina: 1,
                   })}
-                  className="text-[14.5px] font-bold text-brand underline"
+                  className={BOTAO_LINK}
                 >
                   Limpar filtros
                 </Link>

@@ -60,6 +60,8 @@ type Base = {
   consulta?: Readonly<Record<string, ValorDeConsulta | readonly ValorDeConsulta[] | undefined>>;
   /** JSON body. */
   corpo?: unknown;
+  /** `multipart/form-data` body (a file upload); never together with `corpo`. */
+  formulario?: FormData;
   /** Backend bearer token, sent only from the server. */
   token?: string;
   /**
@@ -215,10 +217,13 @@ export function criarClienteBackend(opcoes: OpcoesDoCliente): ClienteBackend {
         {
           method: requisicao.metodo,
           headers: cabecalhos,
+          // A FormData body sets its own multipart Content-Type (with the boundary).
           body:
-            requisicao.corpo === undefined
-              ? undefined
-              : JSON.stringify(requisicao.corpo),
+            requisicao.formulario !== undefined
+              ? requisicao.formulario
+              : requisicao.corpo === undefined
+                ? undefined
+                : JSON.stringify(requisicao.corpo),
           cache: "no-store",
           // A redirect would forward the bearer token to another host.
           redirect: "error",

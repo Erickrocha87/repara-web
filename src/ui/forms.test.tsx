@@ -39,6 +39,12 @@ describe("TextField", () => {
     expect(ids.map((id) => document.getElementById(id)?.textContent)).toContain("Erro");
   });
 
+  it("keeps the caller's aria-invalid when the field has no error of its own", () => {
+    render(<TextField label="Campo" aria-invalid />);
+
+    expect(screen.getByLabelText("Campo").getAttribute("aria-invalid")).toBe("true");
+  });
+
   it("announces the error as an alert", () => {
     render(<TextField label="Campo" error="Obrigatório" />);
 

@@ -16,7 +16,7 @@ vi.mock("@/features/shell/sessao-ou-tela", () => ({ sessaoOuTela: mocks.sessaoOu
 vi.mock("@/server/session/dal", () => ({
   ehAdministrador: (gestor: { papel: string }) => gestor.papel === "ADMINISTRADOR",
 }));
-vi.mock("./actions", () => ({ autorizarServidor: vi.fn(), desativarServidor: vi.fn() }));
+vi.mock("./actions", () => ({ convidarServidor: vi.fn(), agirSobreServidor: vi.fn() }));
 
 const LINHA: Servidor = {
   id: 3,
@@ -56,8 +56,8 @@ describe("PaginaServidores", () => {
     await renderizar();
 
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Servidores");
-    expect(screen.getByRole("form", { name: "Autorizar servidor" })).toBeTruthy();
-    expect(screen.getByRole("table", { name: "Servidores autorizados" })).toBeTruthy();
+    expect(screen.getByRole("form", { name: "Convidar servidor" })).toBeTruthy();
+    expect(screen.getByRole("table", { name: "Servidores com acesso ou convidados" })).toBeTruthy();
     expect(screen.getByRole("rowheader", { name: "Maria Silva" })).toBeTruthy();
     expect(mocks.listar).toHaveBeenCalledTimes(1);
   });
@@ -72,7 +72,7 @@ describe("PaginaServidores", () => {
 
     await renderizar();
 
-    expect(screen.getByRole("alert").textContent).toBe("Você não tem permissão para esta ação.");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Esta área é só para administradores");
     expect(screen.queryByRole("table")).toBeNull();
     expect(screen.queryByRole("form")).toBeNull();
     expect(mocks.administracao).not.toHaveBeenCalled();
@@ -93,8 +93,8 @@ describe("PaginaServidores", () => {
 
     await renderizar();
 
-    expect(screen.getByText("Nenhum servidor autorizado.")).toBeTruthy();
-    expect(screen.getByRole("form", { name: "Autorizar servidor" })).toBeTruthy();
+    expect(screen.getByText("Nenhum servidor convidado.")).toBeTruthy();
+    expect(screen.getByRole("form", { name: "Convidar servidor" })).toBeTruthy();
   });
 
   it("falha ao carregar: erro com texto nosso, sem o texto do servidor e sem lista", async () => {

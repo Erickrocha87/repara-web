@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { lerIdDemanda, lerPaginasVisiveis } from "./parametros";
+import { hrefDasOcorrencias, lerIdDemanda, lerPaginaOcorrencias, lerTamanhoOcorrencias } from "./parametros";
 
 describe("lerIdDemanda", () => {
   it.each([
@@ -30,21 +30,46 @@ describe("lerIdDemanda", () => {
   });
 });
 
-describe("lerPaginasVisiveis", () => {
+describe("lerPaginaOcorrencias", () => {
   it("defaults to 1", () => {
-    expect(lerPaginasVisiveis(undefined)).toBe(1);
+    expect(lerPaginaOcorrencias(undefined)).toBe(1);
   });
 
-  it("reads a valid number up to the cap", () => {
-    expect(lerPaginasVisiveis("2")).toBe(2);
-    expect(lerPaginasVisiveis("10")).toBe(10);
+  it("reads a page number of up to 4 digits", () => {
+    expect(lerPaginaOcorrencias("2")).toBe(2);
+    expect(lerPaginaOcorrencias("11")).toBe(11);
+    expect(lerPaginaOcorrencias("9999")).toBe(9999);
   });
 
-  it.each(["0", "11", "-1", "1.5", "abc", "", "01", "100"])("falls back to 1 for %j", (bruto) => {
-    expect(lerPaginasVisiveis(bruto)).toBe(1);
+  it.each(["0", "10000", "-1", "1.5", "abc", "", "01", " 2"])("falls back to 1 for %j", (bruto) => {
+    expect(lerPaginaOcorrencias(bruto)).toBe(1);
   });
 
   it("falls back to 1 for a repeated parameter", () => {
-    expect(lerPaginasVisiveis(["2", "3"])).toBe(1);
+    expect(lerPaginaOcorrencias(["2", "3"])).toBe(1);
+  });
+});
+
+describe("lerTamanhoOcorrencias", () => {
+  it("reads one of the offered sizes", () => {
+    expect(lerTamanhoOcorrencias("25")).toBe(25);
+    expect(lerTamanhoOcorrencias("50")).toBe(50);
+  });
+
+  it.each([undefined, "", "7", "100", "025", "abc"])("falls back to 10 for %j", (bruto) => {
+    expect(lerTamanhoOcorrencias(bruto)).toBe(10);
+  });
+
+  it("falls back to 10 for a repeated parameter", () => {
+    expect(lerTamanhoOcorrencias(["25", "50"])).toBe(10);
+  });
+});
+
+describe("hrefDasOcorrencias", () => {
+  it("leaves out the default size and page 1, and lands on the list", () => {
+    expect(hrefDasOcorrencias(7, 1, 10)).toBe("/demandas/7#ocorrencias");
+    expect(hrefDasOcorrencias(7, 3, 10)).toBe("/demandas/7?pagina=3#ocorrencias");
+    expect(hrefDasOcorrencias(7, 1, 25)).toBe("/demandas/7?tamanho=25#ocorrencias");
+    expect(hrefDasOcorrencias(7, 2, 25)).toBe("/demandas/7?tamanho=25&pagina=2#ocorrencias");
   });
 });

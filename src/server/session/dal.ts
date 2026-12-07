@@ -16,6 +16,7 @@ import type {
   AdministracaoServidores,
   Painel,
   PainelRepositorio,
+  PerfilGestor,
 } from "@/server/painel/portas";
 import { obterPainel } from "@/server/painel/repositorio";
 
@@ -59,6 +60,8 @@ export type SessaoPainel = {
    * `executarComoAdministrador`).
    */
   administracao: () => AdministracaoServidores;
+  /** The caller's own profile bound to the session token (V19). */
+  perfil: () => PerfilGestor;
 };
 
 export type FalhaDeSessao =
@@ -165,6 +168,7 @@ async function verificar(): Promise<ResultadoSessao> {
       modo: painel.modo,
       repositorio: painel.repositorioPara(token),
       administracao: () => painel.administracaoPara(token),
+      perfil: () => painel.perfilPara(token),
     },
   };
 }

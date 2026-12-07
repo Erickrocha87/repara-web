@@ -1,34 +1,41 @@
 import type { SVGProps } from "react";
 
-// Paths copied from the <symbol> set of the design reference (Servidor.dc.html),
-// all drawn on a 24x24 grid with stroke="currentColor".
+// Paths drawn on a 24x24 grid with stroke="currentColor" (most from the <symbol> set of the
+// design reference, Servidor.dc.html).
 const PATHS = {
+  // Category set "A · Na rua" (canvas "Repara — ícones das categorias"): each problem drawn
+  // with a little street context. The app's CategoriaGlyphPainter draws the same strokes.
   buraco: (
     <>
-      <path d="M3 18.5h18" />
-      <path d="M5.6 13.6c.4-2.1 3-3.5 6.3-3.5 3.4 0 6.1 1.4 6.6 3.3.4 1.8-2 3-6.5 3s-6.8-1-6.4-2.8Z" />
-      <path d="M12 10.1 11.2 6.6M15.9 10.8l1.7-2.4M8.1 11 6.3 8.9" />
+      <path d="M4.5 21 9.2 3M19.5 21 14.8 3" />
+      <path d="M12 3v2.2M12 18.6V21" />
+      <ellipse cx="12" cy="12.4" rx="4.4" ry="2.5" />
+      <path d="M9.2 13.4c1.6.9 4 .9 5.6 0" />
     </>
   ),
   esgoto: (
     <>
-      <circle cx="12" cy="12" r="8.5" />
-      <path d="M6.2 9h11.6M4.6 12h14.8M6.2 15h11.6" />
+      <ellipse cx="12" cy="17" rx="8" ry="3.2" />
+      <path d="M8.5 17h7M10 15.4h4M10 18.6h4" />
+      <path d="M12 4c1.7 2.1 2.6 3.5 2.6 4.8a2.6 2.6 0 0 1-5.2 0C9.4 7.5 10.3 6.1 12 4Z" />
+      <path d="M6.4 9c.9 1.1 1.4 1.9 1.4 2.6a1.4 1.4 0 0 1-2.8 0c0-.7.5-1.5 1.4-2.6Z" />
+      <path d="M17.6 9c.9 1.1 1.4 1.9 1.4 2.6a1.4 1.4 0 0 1-2.8 0c0-.7.5-1.5 1.4-2.6Z" />
     </>
   ),
   poste: (
     <>
-      <path d="M3 20.5h8" />
-      <path d="M6.5 20.5 15.8 6" />
-      <path d="M15.8 6l3.7 1.7" />
-      <path d="M18.3 7.2l-1 2.5 2.4 1 1-2.5" />
+      <path d="M3 20.5h18" />
+      <path d="M6 20.5v-2L15.6 7l3 1.3" />
+      <path d="m18.2 8.1 2.6 1.1-1 2.3-2.4-1Z" />
+      <path d="M10.4 4.2a9 9 0 0 1 3.4-.4M7.4 6.7a9 9 0 0 1 1.6-1.5" />
     </>
   ),
   dejeto: (
     <>
-      <path d="M9 3.8c1 .9 2 1.4 3 1.4s2-.5 3-1.4" />
-      <path d="M10 6.4h4" />
-      <path d="M10 6.4C6.7 8.2 5 11.4 5 14.6 5 18.2 7.9 20.4 12 20.4s7-2.2 7-5.8c0-3.2-1.7-6.4-5-8.2" />
+      <path d="m9.6 3.8 2.4 2.4 2.4-2.4" />
+      <path d="M9.8 7.2h4.4" />
+      <path d="M9.8 7.2C6.6 9 5 12 5 15.1 5 18.7 7.9 20.6 12 20.6s7-1.9 7-5.5c0-3.1-1.6-6.1-4.8-7.9" />
+      <path d="M10.4 12c.7 1.6.6 3.6-.3 5.2" />
     </>
   ),
   tag: (
@@ -109,6 +116,12 @@ const PATHS = {
     </>
   ),
   check: <path d="m5.5 12.5 4.2 4.2 8.8-9.4" />,
+  copy: (
+    <>
+      <rect x="8.5" y="8.5" width="11" height="11" rx="2.2" />
+      <path d="M15.5 8.5V6.7a2.2 2.2 0 0 0-2.2-2.2H6.7a2.2 2.2 0 0 0-2.2 2.2v6.6a2.2 2.2 0 0 0 2.2 2.2h1.8" />
+    </>
+  ),
   logout: (
     <>
       <path d="M14 4.5H7a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h7" />
@@ -140,9 +153,76 @@ const PATHS = {
       <circle cx="12" cy="8" r="1" fill="currentColor" stroke="none" />
     </>
   ),
+  "eye-off": (
+    <>
+      <path d="M10.6 6.1A9.6 9.6 0 0 1 12 6c5.5 0 8.5 6 8.5 6a14.6 14.6 0 0 1-2.3 3.1M6.7 7.7C4.6 9.3 3.5 12 3.5 12s3 6 8.5 6a8.6 8.6 0 0 0 4.3-1.1" />
+      <path d="M9.9 10a2.6 2.6 0 0 0 3.9 3.5" />
+      <path d="m4 4 16 16" />
+    </>
+  ),
+  alert: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7.5v5.5" />
+      <circle cx="12" cy="16.5" r="1.1" fill="currentColor" stroke="none" />
+    </>
+  ),
+  redo: (
+    <>
+      <path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3" />
+      <path d="M19.5 4.5v4h-4" />
+    </>
+  ),
+  plus: <path d="M12 5v14M5 12h14" />,
+  minus: <path d="M5 12h14" />,
+  ext: (
+    <>
+      <path d="M14 4.5h5.5V10M19.5 4.5 11 13" />
+      <path d="M17.5 14v4a1.5 1.5 0 0 1-1.5 1.5H6A1.5 1.5 0 0 1 4.5 18V8A1.5 1.5 0 0 1 6 6.5h4" />
+    </>
+  ),
+  users: (
+    <>
+      <circle cx="9" cy="8.5" r="3.3" />
+      <path d="M3 19.5c.8-3.2 3.2-5 6-5s5.2 1.8 6 5" />
+      <circle cx="16.5" cy="9" r="2.6" />
+      <path d="M16.5 14.2c2.3 0 4 1.5 4.6 4" />
+    </>
+  ),
+  cloud: (
+    <>
+      <path d="M7 18.5h10.5a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.4 9.6 4.5 4.5 0 0 0 7 18.5Z" />
+      <path d="m3.5 3.5 17 17" />
+    </>
+  ),
+  unlink: (
+    <>
+      <rect x="3" y="5" width="7.5" height="14" rx="2" />
+      <rect x="13.5" y="5" width="7.5" height="14" rx="2" strokeDasharray="2.5 2.5" />
+    </>
+  ),
+  sort: <path d="M12 5v14M6.5 13.5 12 19l5.5-5.5" />,
 } as const;
 
-export type IconName = keyof typeof PATHS;
+// Status glyphs (design "s-open", "s-half", "s-rej"), drawn on a 16x16 grid. The shape, not the
+// color, tells the status apart: ring, half-filled circle, slashed circle (the check is "check").
+const GLYPHS = {
+  "s-open": <circle cx="8" cy="8" r="5.5" />,
+  "s-half": (
+    <>
+      <circle cx="8" cy="8" r="5.5" />
+      <path d="M8 2.5a5.5 5.5 0 0 1 0 11Z" fill="currentColor" stroke="none" />
+    </>
+  ),
+  "s-rej": (
+    <>
+      <circle cx="8" cy="8" r="5.5" />
+      <path d="M4.2 11.8 11.8 4.2" />
+    </>
+  ),
+} as const;
+
+export type IconName = keyof typeof PATHS | keyof typeof GLYPHS;
 
 export type IconProps = Omit<SVGProps<SVGSVGElement>, "children"> & {
   name: IconName;
@@ -151,21 +231,22 @@ export type IconProps = Omit<SVGProps<SVGSVGElement>, "children"> & {
 
 /** Decorative icon (hidden from assistive tech); pair it with visible text. */
 export function Icon({ name, size = 18, ...rest }: IconProps) {
+  const glifo = name in GLYPHS;
   return (
     <svg
-      viewBox="0 0 24 24"
+      viewBox={glifo ? "0 0 16 16" : "0 0 24 24"}
       width={size}
       height={size}
       fill="none"
       stroke="currentColor"
-      strokeWidth={1.9}
+      strokeWidth={glifo ? 2 : 1.9}
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
       focusable="false"
       {...rest}
     >
-      {PATHS[name]}
+      {glifo ? GLYPHS[name as keyof typeof GLYPHS] : PATHS[name as keyof typeof PATHS]}
     </svg>
   );
 }

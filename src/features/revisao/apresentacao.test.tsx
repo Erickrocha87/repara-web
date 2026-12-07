@@ -88,6 +88,17 @@ describe("CandidataCard", () => {
     expect(cartao.textContent).toContain("SMMU 2026/000001");
   });
 
+  it("puts the queue's address (street, neighbourhood) and the distance in one Local cell", () => {
+    const base = candidata();
+    render(
+      <CandidataCard candidata={{ ...base, demanda: { ...base.demanda, bairro: "Centro" } }} dias={5} />,
+    );
+
+    const local = screen.getByText("Local").parentElement as HTMLElement;
+    expect(local.textContent).toBe("LocalRua A, 10CentroA 20 m, dentro do raio de 40 m");
+    expect(screen.queryByText("Distância")).toBeNull();
+  });
+
   it("falls back for a missing address, protocol and creation date", () => {
     const sem = candidata();
     render(
@@ -111,7 +122,7 @@ describe("CandidataCard", () => {
       "Localização87%A 20 m, dentro do raio de 40 m",
       "Imagem50%",
       "DescriçãoSem dado",
-      "Combinado80%",
+      "Semelhança combinada80%",
     ]);
   });
 
@@ -153,6 +164,13 @@ describe("NovaOcorrencia", () => {
     expect(coluna.textContent).toContain("20/11/2026 12:05");
     expect(coluna.textContent).toContain("GPS ±7 m");
     expect(screen.getByRole("button", { name: /Ampliar foto 1/ })).toBeTruthy();
+  });
+
+  it("shows the occurrence's street and neighbourhood above the GPS precision", () => {
+    render(<NovaOcorrencia ocorrencia={ocorrencia({ endereco: "Rua Sepé", bairro: "Centro" })} comparacao />);
+
+    const local = screen.getByText("Local").parentElement as HTMLElement;
+    expect(local.textContent).toBe("LocalRua SepéCentroGPS ±7 m");
   });
 
   it("renders the description as text, never as HTML", () => {

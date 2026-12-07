@@ -12,12 +12,13 @@ import {
 import { MENSAGEM_RESULTADO_INCERTO } from "@/server/api/falhas";
 import type { Categoria } from "@/server/painel/dominio";
 import { Button } from "@/ui/Button";
+import { cn } from "@/ui/cn";
 import { CategoriaIcon } from "@/ui/CategoriaBadge";
 import { Icon } from "@/ui/Icon";
 import { Dialog } from "@/ui/Dialog";
 
 import { corrigirCategoriaOcorrencia, separarOcorrencia } from "./actions";
-import { useAnunciarOcorrencia } from "./AvisosOcorrencias";
+import { CLASSES_RESUMO_DE_ERRO, useAnunciarOcorrencia } from "./AvisosOcorrencias";
 import {
   ESTADO_OCORRENCIA_INICIAL,
   MSG_ENCERRADA,
@@ -81,7 +82,7 @@ function ResumoDeErro({ mensagem, complemento }: { mensagem: string; complemento
       role="group"
       aria-labelledby={complemento === undefined ? idMensagem : `${idMensagem} ${idComplemento}`}
       tabIndex={-1}
-      className="rounded-10 border border-warn bg-white p-3 text-[14px] font-semibold text-warn"
+      className={CLASSES_RESUMO_DE_ERRO}
     >
       <p id={idMensagem}>{mensagem}</p>
       {complemento === undefined ? null : (
@@ -143,28 +144,23 @@ export function AcoesOcorrencia({
 
   return (
     <div className="contents">
-      <div className="col-start-2 row-start-1 flex items-start gap-0.5 self-start">
-      <div className="flex flex-col items-end gap-1">
-        <Button
-          variant="text"
-          softDisabled={separarBloqueado}
-          aria-describedby={encerrada ? descritoPor : unica ? idUnica : undefined}
-          onClick={() => setDialogo(true)}
-        >
-          <Icon name="split" size={16} />
-          Separar em nova demanda
-        </Button>
+      {/* Quiet text buttons at the top right of the card, beside its header (the card is a grid: from
+          `sm` up this group takes row 1, column 2). The reason a button is unavailable comes first. */}
+      <div className="-mr-2 flex flex-wrap items-center justify-end gap-x-0.5 gap-y-0.5 max-sm:-ml-2 max-sm:justify-start sm:col-start-2 sm:row-start-1">
+        {semCategorias && !encerrada ? (
+          <p id={idSemCategorias} className="mr-2 text-[13.5px] text-ink-3">
+            {MSG_SEM_CATEGORIAS}
+          </p>
+        ) : null}
         {unica && !encerrada ? (
-          <p id={idUnica} className="px-2.5 text-[12.5px] text-ink-3">
+          <p id={idUnica} className="mr-2 text-[13.5px] text-ink-3">
             Única ocorrência da demanda.
           </p>
         ) : null}
-      </div>
-
-      <div className="order-first flex flex-col items-end gap-1">
         <Button
           id={idGatilhoCategoria}
           variant="text"
+          size="sm"
           softDisabled={categoriaBloqueada}
           aria-expanded={painel}
           aria-describedby={encerrada ? descritoPor : semCategorias ? idSemCategorias : undefined}
@@ -175,12 +171,16 @@ export function AcoesOcorrencia({
           <Icon name="tag" size={16} />
           Corrigir categoria
         </Button>
-        {semCategorias && !encerrada ? (
-          <p id={idSemCategorias} className="px-2.5 text-[12.5px] text-ink-3">
-            {MSG_SEM_CATEGORIAS}
-          </p>
-        ) : null}
-      </div>
+        <Button
+          variant="text"
+          size="sm"
+          softDisabled={separarBloqueado}
+          aria-describedby={encerrada ? descritoPor : unica ? idUnica : undefined}
+          onClick={() => setDialogo(true)}
+        >
+          <Icon name="split" size={16} />
+          Separar em nova demanda
+        </Button>
       </div>
 
       <Dialog open={dialogo} onClose={fecharDialogo} title="Separar em nova demanda">
@@ -297,12 +297,12 @@ function FormularioSeparar({
         />
       )}
 
-      <p className="text-[14.5px] text-ink-2">
+      <p className="text-[15.5px] leading-normal text-ink-2">
         Esta ocorrência sai da demanda {demandaId} e passa a ser uma nova demanda, aberta, na
         posição dela.
       </p>
 
-      <div className="flex justify-end gap-3 border-t border-line pt-4">
+      <div className="-mx-6 -mb-6 flex flex-wrap items-center justify-end gap-2.5 border-t border-line px-6 py-4">
         <Button variant="secondary" onClick={onCancelar}>
           Cancelar
         </Button>
@@ -404,15 +404,17 @@ function PainelCategoria({
     <section
       aria-labelledby={idTitulo}
       onKeyDown={aoTeclar}
-      className="col-span-2 -mx-5 -mb-5 flex flex-col rounded-b-14 border-t border-line bg-[#FAFBFA] px-5 pt-4 pb-5 shadow-[inset_1px_0_0_var(--color-line),inset_-1px_0_0_var(--color-line),inset_0_-1px_0_var(--color-line)]"
+      // Inside the card's 2 px brand ring (`data-corrigindo` turns it on): 18 px margins, 20 px in all.
+      data-corrigindo=""
+      className="-mx-[18px] -mb-[18px] flex flex-col rounded-b-12 border-t border-line bg-hover px-[18px] pt-[18px] pb-[18px] sm:col-span-2"
     >
-      <form action={acao} className="flex flex-col gap-3">
+      <form action={acao} className="flex flex-col gap-3.5">
         <input type="hidden" name="demandaId" value={demandaId} />
         <input type="hidden" name="ocorrenciaId" value={ocorrenciaId} />
         <input type="hidden" name="versao" value={versao} />
         <input type="hidden" name="categoriaId" value={escolhidaId} />
 
-        <h4 id={idTitulo} className="text-[14.5px] font-bold text-ink">
+        <h4 id={idTitulo} className="text-[16px] font-extrabold text-ink">
           Corrigir categoria desta ocorrência
         </h4>
 
@@ -441,16 +443,18 @@ function PainelCategoria({
                 type="button"
                 aria-pressed={pressionada}
                 onClick={() => escolher(categoria.id)}
-                className={
+                className={cn(
+                  "flex h-[38px] cursor-pointer items-center gap-2 rounded-pill pr-3.5 pl-1.5 text-[14.5px] font-semibold whitespace-nowrap",
+                  // Selection is the filled chip and `aria-pressed`, not color alone.
                   pressionada
-                    ? "flex h-10 cursor-pointer items-center gap-2 rounded-10 bg-[#F6FBF8] pr-3 pl-1.5 text-[14px] font-semibold text-ink shadow-[inset_0_0_0_2px_var(--color-brand)]"
-                    : "flex h-10 cursor-pointer items-center gap-2 rounded-10 bg-white pr-3 pl-1.5 text-[14px] font-semibold text-ink shadow-[inset_0_0_0_1px_var(--color-line-2)] hover:bg-canvas"
-                }
+                    ? "bg-ink text-white"
+                    : "bg-white text-ink shadow-[inset_0_0_0_1px_var(--color-line-2)] hover:bg-hover hover:shadow-[inset_0_0_0_1px_var(--color-ctl)]",
+                )}
               >
-                <CategoriaIcon codigo={categoria.codigo} size={28} />
+                <CategoriaIcon codigo={categoria.codigo} size={26} />
                 {categoria.nome}
                 {categoria.id === categoriaAtualId ? (
-                  <span className="text-[12px] font-semibold text-ink-3">
+                  <span className={cn("text-[13px] font-semibold", pressionada ? "text-line-2" : "text-ink-3")}>
                     <span className="sr-only"> (</span>atual<span className="sr-only">)</span>
                   </span>
                 ) : null}
@@ -459,14 +463,14 @@ function PainelCategoria({
           })}
         </div>
         {erroDoCampo === undefined ? null : (
-          <p id={idErro} className="text-[13.5px] font-semibold text-warn">
+          <p id={idErro} className="text-[14px] font-semibold text-erro">
             {erroDoCampo}
           </p>
         )}
 
         {mudou ? (
-          <p className="flex items-start gap-2 text-[13.5px] leading-[1.45] text-ink-3">
-            <Icon name="info" size={16} className="mt-px shrink-0" />
+          <p className="flex items-start gap-2 text-[14.5px] leading-[1.45] text-ink-2">
+            <Icon name="info" size={16} className="mt-0.5 shrink-0" />
             <span>{textoDeCategoria(escolhida.nome, unica)}</span>
           </p>
         ) : null}

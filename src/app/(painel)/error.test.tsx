@@ -16,12 +16,13 @@ describe("(painel)/error", () => {
     const { container } = render(<ErroDoPainel {...props} />);
 
     const alerta = screen.getByRole("alert");
-    expect(alerta.textContent).toContain("Algo deu errado.");
-    expect(alerta.textContent).toContain("Não foi possível exibir esta página.");
+    expect(alerta.textContent).toContain("Algo deu errado nesta página");
+    expect(alerta.textContent).toContain("Nada do que você salvou se perdeu.");
+    expect(screen.getByRole("link", { name: "Ir para a fila" }).getAttribute("href")).toBe("/demandas");
     expect(container.textContent).not.toContain("SEGREDO-do-servidor");
     expect(container.textContent).not.toContain("DIGEST-123");
 
-    await user.click(screen.getByRole("button", { name: "Tentar novamente" }));
+    await user.click(screen.getByRole("button", { name: "Tentar de novo" }));
 
     expect(retry).toHaveBeenCalledTimes(1);
   });

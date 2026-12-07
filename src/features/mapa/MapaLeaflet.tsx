@@ -17,6 +17,8 @@ export type ControleDoMapa = {
   afastar(): void;
   verTudo(): void;
   irPara(caixa: { oeste: number; sul: number; leste: number; norte: number } | { lat: number; lng: number }): void;
+  /** Centre of the view, for the address search to rank nearby places first. */
+  centro(): { lat: number; lng: number } | undefined;
 };
 
 /** Screen distance under which markers join one group (design "Grupo: clique para aproximar"). */
@@ -47,12 +49,12 @@ function rotuloDoMarcador(d: DemandaDoMapa): string {
 }
 
 /** Marker of one demanda (design "mk"): category disc plus the report count. Numbers only. */
-function htmlDoMarcador(d: DemandaDoMapa, selecionada: boolean): string {
+function htmlDoMarcador(d: DemandaDoMapa, destacada: boolean): string {
   const cor = corDaCategoria(d.categoria.codigo);
-  const numero = d.relatos > 1 || selecionada ? `<span class="mk-n">${d.relatos}</span>` : "";
-  return selecionada
-    ? `<span class="mk mk-sel" style="background:${cor}"><span class="mk-i">${glifoDaCategoria(d.categoria.codigo)}</span>${numero}</span>`
-    : `<span class="mk"><span class="mk-i" style="background:${cor}">${glifoDaCategoria(d.categoria.codigo)}</span>${numero}</span>`;
+  const numero = d.relatos > 1 || destacada ? `<span class="mk-n">${d.relatos}</span>` : "";
+  // The highlighted marker (its row in the side list is hovered or focused) turns ink (CSS
+  // `.mk-sel`); the category disc keeps its colour.
+  return `<span class="${destacada ? "mk mk-sel" : "mk"}"><span class="mk-i" style="background:${cor}">${glifoDaCategoria(d.categoria.codigo)}</span>${numero}</span>`;
 }
 
 /** Group marker (design "mk-mix"): a ring split by category with the number of demandas. */
@@ -67,21 +69,22 @@ function htmlDoGrupo(itens: readonly DemandaDoMapa[]): string {
 
 /**
  * The Leaflet map. Leaflet touches `window`, so it is imported inside the effect (client only).
- * Markers are rebuilt on every view change, filter or selection: the panel never has more than a
+ * Markers are rebuilt on every view change, filter or highlight: the panel never has more than a
  * few hundred demandas (`LIMITE_MAPA`), so this stays cheap. The tile requests go to MapTiler (or
  * OpenStreetMap in development) with only the page origin as referrer, never the path or query.
  */
 export function MapaLeaflet({
   demandas,
-  selecionadaId,
-  aoSelecionar,
+  destacadaId,
+  aoClicarMarcador,
   aoMudarArea,
   tiles,
   ref,
 }: {
   demandas: readonly DemandaDoMapa[];
-  selecionadaId: number | undefined;
-  aoSelecionar: (id: number) => void;
+  /** Drawn in ink, on top and never grouped, so a hovered row always finds its marker. */
+  destacadaId: number | undefined;
+  aoClicarMarcador: (id: number) => void;
   /** Ids of the demandas inside the visible area, after every move. */
   aoMudarArea: (ids: ReadonlySet<number>) => void;
   tiles: FonteDeTiles;
@@ -94,16 +97,16 @@ export function MapaLeaflet({
     camada: Leaflet.LayerGroup;
   } | null>(null);
   // Latest props for Leaflet callbacks, which outlive a render.
-  const atuais = useRef({ demandas, selecionadaId, aoSelecionar, aoMudarArea });
+  const atuais = useRef({ demandas, destacadaId, aoClicarMarcador, aoMudarArea });
   useLayoutEffect(() => {
-    atuais.current = { demandas, selecionadaId, aoSelecionar, aoMudarArea };
+    atuais.current = { demandas, destacadaId, aoClicarMarcador, aoMudarArea };
   });
 
   function desenhar() {
     const s = estado.current;
     if (s === null) return;
     const { L, mapa, camada } = s;
-    const { demandas: lista, selecionadaId: selecionada } = atuais.current;
+    const { demandas: lista, destacadaId: destacada } = atuais.current;
     camada.clearLayers();
 
     const area = mapa.getBounds();
@@ -115,7 +118,7 @@ export function MapaLeaflet({
 
     const semGrupo = mapa.getZoom() >= ZOOM_SEM_GRUPO;
     const pontos = lista
-      .filter((d) => d.id !== selecionada)
+      .filter((d) => d.id !== destacada)
       .map((d) => {
         const p = mapa.latLngToLayerPoint([d.latitude, d.longitude]);
         return { item: d, x: p.x, y: p.y };
@@ -133,7 +136,7 @@ export function MapaLeaflet({
             alt: rotuloDoMarcador(d),
             riseOnHover: true,
           });
-          marcador.on("click", () => atuais.current.aoSelecionar(d.id));
+          marcador.on("click", () => atuais.current.aoClicarMarcador(d.id));
           marcador.on("add", () => {
             marcador.getElement()?.setAttribute("aria-label", rotuloDoMarcador(d));
           });
@@ -156,9 +159,9 @@ export function MapaLeaflet({
       camada.addLayer(marcador);
     }
 
-    const sel = lista.find((d) => d.id === selecionada);
+    const sel = lista.find((d) => d.id === destacada);
     if (sel !== undefined) {
-      const rotulo = `Selecionada: ${rotuloDoMarcador(sel)}`;
+      const rotulo = `Em destaque: ${rotuloDoMarcador(sel)}`;
       const marcador = L.marker([sel.latitude, sel.longitude], {
         icon: L.divIcon({ className: "mk-wrap", html: htmlDoMarcador(sel, true), iconSize: [0, 0], iconAnchor: [0, 0] }),
         keyboard: true,
@@ -166,6 +169,7 @@ export function MapaLeaflet({
         alt: rotulo,
         zIndexOffset: 1000,
       });
+      marcador.on("click", () => atuais.current.aoClicarMarcador(sel.id));
       marcador.on("add", () => marcador.getElement()?.setAttribute("aria-label", rotulo));
       camada.addLayer(marcador);
     }
@@ -193,6 +197,9 @@ export function MapaLeaflet({
         // The page sends no referrer at all (next.config.ts); a MapTiler key restricted to the
         // panel's origin needs the origin, and only the origin is sent.
         referrerPolicy: "origin",
+        // Calmer base map so the category markers stand out (owner decision 2026-12-04, board
+        // "Mapa · proposta A"). Utility classes, not globals.css: Tailwind sees them in this file.
+        className: "saturate-[.55] brightness-[1.04] contrast-[.92]",
       }).addTo(mapa);
       mapa.attributionControl.setPrefix(false);
       const camada = L.layerGroup().addTo(mapa);
@@ -216,7 +223,7 @@ export function MapaLeaflet({
   useEffect(() => {
     // `desenhar` reads the latest props through `atuais`.
     desenhar();
-  }, [demandas, selecionadaId]);
+  }, [demandas, destacadaId]);
 
   useImperativeHandle(ref, () => ({
     aproximar: () => estado.current?.mapa.zoomIn(),
@@ -227,6 +234,10 @@ export function MapaLeaflet({
       const caixa = caixaDeTudo(s.L);
       if (caixa === undefined) s.mapa.setView(CENTRO_PADRAO, 12);
       else s.mapa.flyToBounds(caixa.pad(0.08), { maxZoom: 16, duration: 0.5 });
+    },
+    centro: () => {
+      const c = estado.current?.mapa.getCenter();
+      return c === undefined ? undefined : { lat: c.lat, lng: c.lng };
     },
     irPara: (destino) => {
       const s = estado.current;

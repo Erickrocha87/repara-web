@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { FormularioAutorizacao } from "./FormularioAutorizacao";
 import {
-  MSG_AUTORIZADO,
+  MSG_CONVITE_ENVIADO,
   MSG_EMAIL_INVALIDO,
   MSG_JA_AUTORIZADO,
   MSG_PAPEL_INVALIDO,
@@ -14,17 +14,17 @@ import {
 
 const mocks = vi.hoisted(() => ({ autorizarServidor: vi.fn() }));
 
-vi.mock("./actions", () => ({ autorizarServidor: mocks.autorizarServidor }));
+vi.mock("./actions", () => ({ convidarServidor: mocks.autorizarServidor }));
 
-const SUCESSO: EstadoAutorizacao = { tipo: "sucesso", mensagem: MSG_AUTORIZADO };
+const SUCESSO: EstadoAutorizacao = { tipo: "sucesso", mensagem: MSG_CONVITE_ENVIADO };
 
 beforeEach(() => {
   mocks.autorizarServidor.mockReset().mockResolvedValue(SUCESSO);
 });
 
-const campoEmail = () => screen.getByLabelText("E-mail da conta Google") as HTMLInputElement;
+const campoEmail = () => screen.getByLabelText("E-mail") as HTMLInputElement;
 const campoPapel = () => screen.getByLabelText("Papel") as HTMLSelectElement;
-const botao = () => screen.getByRole("button", { name: /Autorizar/ }) as HTMLButtonElement;
+const botao = () => screen.getByRole("button", { name: /Enviar convite/ }) as HTMLButtonElement;
 
 function montar(onSucesso = vi.fn()) {
   const user = userEvent.setup();
@@ -36,7 +36,7 @@ describe("FormularioAutorizacao: estado inicial", () => {
   it("e um formulario nomeado, com o papel menos privilegiado escolhido e o botao desligado", () => {
     montar();
 
-    expect(screen.getByRole("form", { name: "Autorizar servidor" })).toBeTruthy();
+    expect(screen.getByRole("form", { name: "Convidar servidor" })).toBeTruthy();
     expect(campoEmail().value).toBe("");
     expect(campoEmail().required).toBe(true);
     expect(campoPapel().value).toBe("SERVIDOR_PUBLICO");
@@ -47,13 +47,10 @@ describe("FormularioAutorizacao: estado inicial", () => {
     expect(botao().disabled).toBe(true);
   });
 
-  it("a dica explica a regra do e-mail e como reativar", () => {
+  it("o campo de e-mail nao tem texto de ajuda (o erro aparece so quando ha um)", () => {
     montar();
-    const dica = campoEmail().getAttribute("aria-describedby");
-    expect(dica).not.toBeNull();
-    const texto = document.getElementById(dica ?? "")?.textContent ?? "";
-    expect(texto).toContain("160");
-    expect(texto).toContain("reativar");
+    expect(campoEmail().getAttribute("aria-describedby")).toBeNull();
+    expect(document.body.textContent).not.toContain("160 caracteres");
   });
 });
 
@@ -84,7 +81,7 @@ describe("FormularioAutorizacao: envio", () => {
 
     await user.click(botao());
 
-    await waitFor(() => expect(onSucesso).toHaveBeenCalledWith(MSG_AUTORIZADO));
+    await waitFor(() => expect(onSucesso).toHaveBeenCalledWith(MSG_CONVITE_ENVIADO, undefined));
     const dados = mocks.autorizarServidor.mock.calls[0]?.[1] as FormData;
     expect(dados.get("email")).toBe("maria@exemplo.test");
     expect(dados.get("papel")).toBe("ADMINISTRADOR");

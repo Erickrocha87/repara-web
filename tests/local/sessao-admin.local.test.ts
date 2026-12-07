@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import type { PedidoEntrada, SessaoGestor } from "@/server/painel/dominio";
+import type { SessaoGestor } from "@/server/painel/dominio";
 
 import { estadoDoAmbiente, iniciarRodada } from "./ambiente";
 import { RELATOS, obterCenario } from "./cenario";
@@ -20,6 +20,7 @@ import {
   enviarEntrada,
   entrarComo,
   foraDaLista,
+  lembrarSenha,
   servidorDaRodada,
 } from "./login";
 import { confirmar, exigirOk, resultadoDe, tipoDe } from "./sigilo";
@@ -49,15 +50,13 @@ describe.skipIf(!ativo)("WD8 sessão, administração e cenário", () => {
 
   describe("sessão do servidor (AC-5)", () => {
     let s0: SessaoGestor | undefined;
-    let pedidoUsado: PedidoEntrada | undefined;
     let inicioLogin = 0;
 
-    it("iniciar e entrar com token do stub dão sessão de ADMINISTRADOR", async () => {
+    it("entrar com e-mail e senha dá sessão de ADMINISTRADOR", async () => {
       inicioLogin = totalDePedidos();
-      const { resultado, pedido } = await entrarComo(ADMIN);
+      const { resultado } = await entrarComo(ADMIN);
       expect(resultadoDe(resultado)).toBe("ok");
       s0 = exigirOk(resultado, "entrar (s0)");
-      pedidoUsado = pedido;
       registrarSessao({ rotulo: "s0", token: s0.token, papel: s0.gestor.papel, nome: s0.gestor.nome });
       expect(s0.gestor.papel).toBe("ADMINISTRADOR");
       confirmar(Number.isFinite(Date.parse(s0.expiraEm)), "expiraEm é um instante");
@@ -72,28 +71,23 @@ describe.skipIf(!ativo)("WD8 sessão, administração e cenário", () => {
       confirmar(atual.nome === sessao.gestor.nome, "nome de gestorAtual igual ao da sessão");
     });
 
-    it("o mesmo pedido de entrada (nonce e token) reenviado é recusado", async () => {
-      confirmar(pedidoUsado !== undefined, "pedido da primeira entrada disponível");
-      if (pedidoUsado === undefined) return;
-      const resultado = await enviarEntrada(pedidoUsado);
-      expect(resultadoDe(resultado)).toBe("tokenGoogleInvalido");
+    it("senha errada do administrador é credenciaisInvalidas", async () => {
+      const resultado = await enviarEntrada({ email: ADMIN.email, senha: `errada-${Date.now()}-x` });
+      expect(resultadoDe(resultado)).toBe("credenciaisInvalidas");
     });
 
-    it("e-mail fora da lista é gestorNaoAutorizado", async () => {
+    it("e-mail fora da lista é a mesma recusa (credenciaisInvalidas)", async () => {
       const { resultado } = await entrarComo(foraDaLista());
-      expect(resultadoDe(resultado)).toBe("gestorNaoAutorizado");
+      expect(resultadoDe(resultado)).toBe("credenciaisInvalidas");
     });
 
     it.skipIf(!comChave)("com a chave do painel, o login envia os dois cabeçalhos de IP e as outras rotas não", () => {
       const pedidos = pedidosDesde(inicioLogin);
-      const nonce = pedidos.filter((p) => p.metodo === "POST" && p.rota === "/gestor/sessao/nonce");
-      const entrada = pedidos.filter((p) => p.metodo === "POST" && p.rota === "/gestor/sessao");
+      const entrada = pedidos.filter((p) => p.metodo === "POST" && p.rota === "/gestor/sessao/senha");
       const me = pedidos.filter((p) => p.metodo === "GET" && p.rota === "/gestor/me");
       // Each kind must be present, so no `every` below holds on an empty list.
-      confirmar(nonce.length >= 1, "houve POST /gestor/sessao/nonce");
-      confirmar(entrada.length >= 1, "houve POST /gestor/sessao");
+      confirmar(entrada.length >= 1, "houve POST /gestor/sessao/senha");
       confirmar(me.length >= 1, "houve GET /gestor/me");
-      confirmar(nonce.every((p) => p.comIp && p.comChave), "nonce: X-Repara-Cliente-Ip e X-Repara-Painel-Chave presentes");
       confirmar(entrada.every((p) => p.comIp && p.comChave), "entrar: X-Repara-Cliente-Ip e X-Repara-Painel-Chave presentes");
       confirmar(me.every((p) => !p.comIp && !p.comChave), "GET /gestor/me sem cabeçalhos de IP");
     });
@@ -152,23 +146,43 @@ describe.skipIf(!ativo)("WD8 sessão, administração e cenário", () => {
       confirmar(!itens.some((item) => item.email === servidor.email), "servidor da rodada ainda não existe");
     });
 
-    it("autorizar o servidor da rodada cria a linha; de novo é conflito", async () => {
+    it("convidar o servidor da rodada cria a linha pendente; aceitar ativa; de novo é conflito", async () => {
       const servidor = servidorDaRodada();
       const administracao = painelDoTeste().administracaoPara(admin().token);
       const criado = exigirOk(
-        await administracao.autorizar({ email: servidor.email, papel: "SERVIDOR_PUBLICO" }),
-        "autorizar",
+        await administracao.convidar({ email: servidor.email, papel: "SERVIDOR_PUBLICO" }),
+        "convidar",
       );
-      expect(criado.reativado).toBe(false);
+      expect(criado.novo).toBe(true);
       expect(criado.servidor.papel).toBe("SERVIDOR_PUBLICO");
-      confirmar(criado.servidor.ativo && !criado.servidor.vinculado && !criado.servidor.eu, "nova linha ativa, não vinculada, não minha");
+      confirmar(criado.servidor.ativo && !criado.servidor.vinculado && !criado.servidor.eu, "nova linha ativa, pendente, não minha");
+      confirmar(criado.servidor.convite?.valido === true, "convite pendente e válido");
       confirmar(criado.servidor.email === servidor.email, "e-mail da linha criada é o pedido");
       servidorId = criado.servidor.id;
-      const repetido = await administracao.autorizar({ email: servidor.email, papel: "SERVIDOR_PUBLICO" });
+      // Pending: inviting again is a new link (200), the old one stops working.
+      const denovo = exigirOk(
+        await administracao.convidar({ email: servidor.email, papel: "SERVIDOR_PUBLICO" }),
+        "convidar de novo (pendente)",
+      );
+      expect(denovo.novo).toBe(false);
+      confirmar(criado.link !== undefined && denovo.link !== undefined, "sem e-mail local, os links voltam");
+      if (criado.link === undefined || denovo.link === undefined) return;
+      const tokenDe = (link: string) => link.slice(link.indexOf("#") + 1);
+      const velho = await painelDoTeste().autenticacao.consultarConvite({ token: tokenDe(criado.link) });
+      expect(resultadoDe(velho)).toBe("conviteInvalido");
+      const senha = `rodada-${crypto.randomUUID()}`;
+      lembrarSenha(servidor.email, senha);
+      const aceito = exigirOk(
+        await painelDoTeste().autenticacao.aceitarConvite({ token: tokenDe(denovo.link), senha }),
+        "aceitar convite",
+      );
+      expect(aceito.gestor.papel).toBe("SERVIDOR_PUBLICO");
+      await painelDoTeste().autenticacao.encerrar(aceito.token);
+      const repetido = await administracao.convidar({ email: servidor.email, papel: "SERVIDOR_PUBLICO" });
       expect(resultadoDe(repetido)).toBe("conflito");
     });
 
-    it("o servidor entra (sub vinculado no primeiro login) com papel SERVIDOR_PUBLICO", async () => {
+    it("o servidor entra com a senha criada no convite, com papel SERVIDOR_PUBLICO", async () => {
       servidorSessao = await abrirSessao(servidorDaRodada(), "servidor");
       expect(servidorSessao.papel).toBe("SERVIDOR_PUBLICO");
       const itens = exigirOk(await painelDoTeste().administracaoPara(admin().token).listar(), "listar após login");

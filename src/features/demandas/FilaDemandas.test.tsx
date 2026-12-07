@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { falhou, ok } from "@/server/api/falhas";
@@ -130,8 +130,32 @@ describe("FilaDemandas: success", () => {
     await renderizar({ pagina: "3" });
 
     const linha = screen.getAllByRole("row")[1]!;
-    expect(within(linha).getAllByRole("cell")[0]!.textContent).toBe(String(2 * TAMANHO_PAGINA + 1));
-    expect(screen.getByText("Página 3 de 3")).toBeTruthy();
+    // C6 (approved): the unfiltered open tab shows the queue rank as an ordinal.
+    expect(within(linha).getAllByRole("cell")[0]!.textContent).toBe(`${2 * TAMANHO_PAGINA + 1}º`);
+    expect(screen.getByRole("link", { name: "Página 3" }).getAttribute("aria-current")).toBe("page");
+  });
+
+  it("uses the page size from the URL for the request and the position count", async () => {
+    mocks.fila.mockResolvedValue(ok(pagina([demanda(7)], { total: 120 })));
+
+    await renderizar({ pagina: "3", tamanho: "25" });
+
+    expect(mocks.fila).toHaveBeenCalledWith({ aba: "abertas", pagina: 3, tamanho: 25 });
+    const linha = screen.getAllByRole("row")[1]!;
+    expect(within(linha).getAllByRole("cell")[0]!.textContent).toBe("51º");
+    expect((screen.getByLabelText("Exibir") as HTMLSelectElement).value).toBe("25");
+  });
+
+  it("keeps '#' and plain row numbers on the closed tab and when a filter is active", async () => {
+    mocks.fila.mockResolvedValue(ok(pagina([demanda(7)], { total: 1 })));
+
+    await renderizar({ aba: "encerradas" });
+    expect(screen.getAllByRole("columnheader")[0]!.textContent).toBe("#");
+    expect(within(screen.getAllByRole("row")[1]!).getAllByRole("cell")[0]!.textContent).toBe("1");
+    cleanup();
+
+    await renderizar({ q: "OBRAS" });
+    expect(screen.getAllByRole("columnheader")[0]!.textContent).toBe("#");
   });
 
   it("asks the repository with the validated state and the fixed page size", async () => {
@@ -181,18 +205,18 @@ describe("FilaDemandas: success", () => {
     expect(screen.getByLabelText("Bairro")).toBeTruthy();
   });
 
-  it.each([
-    [true, "Buscar por código, protocolo ou endereço", "Código, protocolo ou endereço"],
-    [false, "Buscar por código, protocolo ou número da demanda", "Código, protocolo ou número"],
-  ])("labels the search from suportaBairro=%s", async (suportaBairro, rotulo, dica) => {
-    mocks.sessaoOuTela.mockResolvedValue(sessao(suportaBairro));
+  it.each([true, false])(
+    "labels the search with the address in both modes (suportaBairro=%s): the backend searches it too",
+    async (suportaBairro) => {
+      mocks.sessaoOuTela.mockResolvedValue(sessao(suportaBairro));
 
-    await renderizar();
+      await renderizar();
 
-    const campo = screen.getByRole("searchbox") as HTMLInputElement;
-    expect(campo.getAttribute("aria-label")).toBe(rotulo);
-    expect(campo.placeholder).toBe(dica);
-  });
+      const campo = screen.getByRole("searchbox") as HTMLInputElement;
+      expect(campo.getAttribute("aria-label")).toBe("Buscar por código, protocolo, número da demanda ou endereço");
+      expect(campo.placeholder).toBe("Código, protocolo ou endereço");
+    },
+  );
 
   it("keeps working without the category list: no categoria filter, the queue still loads", async () => {
     mocks.categorias.mockResolvedValue(falhou({ tipo: "servidor" }));
@@ -322,6 +346,28 @@ describe("FilaDemandas: empty states", () => {
       "/demandas?aba=encerradas",
     );
   });
+
+  it("with only a search text, names it and explains what the search covers (C7)", async () => {
+    await renderizar({ q: "OBRAS 2026/9999" });
+
+    expect(screen.getByText(/^Nenhuma demanda com “/).textContent).toBe("Nenhuma demanda com “OBRAS 2026/9999”");
+    expect(screen.getByText(/protocolo oficial, no número da demanda/)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Limpar busca" }).getAttribute("href")).toBe("/demandas");
+    expect(screen.queryByText("Nenhuma demanda com estes filtros.")).toBeNull();
+  });
+
+  it.each([true, false])(
+    "the help text mentions the approximate address in both modes (suportaBairro=%s, C7)",
+    async (suportaBairro) => {
+      mocks.sessaoOuTela.mockResolvedValue(sessao(suportaBairro));
+      await renderizar({ q: "OBRAS 2026/9999" });
+
+      expect(
+        screen.getByText(/A busca procura no protocolo oficial, no número da demanda e no endereço aproximado\./),
+      ).toBeTruthy();
+    },
+  );
+
 
   it("past the last page, offers a way back to page 1 instead of claiming there is nothing", async () => {
     mocks.fila.mockResolvedValue(ok(pagina([], { total: 10 })));

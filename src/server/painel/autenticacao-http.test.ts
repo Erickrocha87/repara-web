@@ -9,8 +9,6 @@ import { criarAutenticacaoHttp } from "./autenticacao-http";
 const BASE = "https://api.exemplo.test";
 const CHAVE_PAINEL = "CHAVE-SENTINELA-0123456789-abcdefghijkl";
 const TOKEN = "TOKEN-SENTINELA-123";
-const VINCULO = "v".repeat(43);
-const NONCE = "bm9uY2U.YXNzaW5hdHVyYQ";
 const MENSAGEM_SERVIDOR = "MENSAGEM-SENTINELA-DO-SERVIDOR";
 const EXPIRA = "2026-11-23T20:00:00Z";
 
@@ -58,137 +56,84 @@ const SESSAO_OK = {
   gestor: { nome: "Gestora Fictícia", papel: "SERVIDOR_PUBLICO" },
 };
 
-describe("iniciar (POST /gestor/sessao/nonce)", () => {
-  it("chama a rota sem corpo, sem bearer, com redirect: error e le nonce, vinculo e expiracao", async () => {
-    const { auth, chamadas } = montar(json({ nonce: NONCE, vinculo: VINCULO, expiraEm: EXPIRA }));
+const TOKEN_CONVITE = "Ab_-".repeat(10) + "xyz";
 
-    const r = await auth.iniciar();
+describe("consultarConvite (POST /gestor/convite/consultar)", () => {
+  const CONSULTA = { tipo: "CONVITE", papel: "SERVIDOR_PUBLICO", emailMascarado: "ma***@exemplo.test" };
 
-    expect(r).toEqual({ ok: true, valor: { nonce: NONCE, vinculo: VINCULO, expiraEm: EXPIRA } });
-    expect(chamadas).toHaveLength(1);
-    expect(chamadas[0]?.url).toBe(`${BASE}/gestor/sessao/nonce`);
+  it("envia so o token no corpo, sem bearer, e le tipo, papel e e-mail mascarado", async () => {
+    const { auth, chamadas } = montar(json(CONSULTA));
+
+    expect(await auth.consultarConvite({ token: TOKEN_CONVITE })).toEqual({ ok: true, valor: CONSULTA });
+    expect(chamadas[0]?.url).toBe(`${BASE}/gestor/convite/consultar`);
     expect(chamadas[0]?.init.method).toBe("POST");
-    expect(chamadas[0]?.init.body).toBeUndefined();
-    expect(chamadas[0]?.init.redirect).toBe("error");
-    expect(cabecalhos(chamadas[0])).not.toHaveProperty("Authorization");
-    expect(cabecalhos(chamadas[0])).not.toHaveProperty("Content-Type");
+    expect(JSON.parse(String(chamadas[0]?.init.body))).toEqual({ token: TOKEN_CONVITE });
+    expect(cabecalhos(chamadas[0]).Authorization).toBeUndefined();
+    expect(chamadas[0]?.url).not.toContain(TOKEN_CONVITE);
   });
 
-  it("repassa o IP e a chave do painel so quando ha IP", async () => {
-    const { auth, chamadas } = montar(json({ nonce: NONCE, vinculo: VINCULO, expiraEm: EXPIRA }));
-
-    await auth.iniciar("203.0.113.9");
-    await auth.iniciar();
-
-    expect(cabecalhos(chamadas[0])).toMatchObject({
-      "X-Repara-Cliente-Ip": "203.0.113.9",
-      "X-Repara-Painel-Chave": CHAVE_PAINEL,
+  it("le a validade quando vem, e recusa uma validade ilegivel", async () => {
+    const comPrazo = { ...CONSULTA, expiraEm: "2026-12-06T04:14:00Z" };
+    expect(await montar(json(comPrazo)).auth.consultarConvite({ token: TOKEN_CONVITE })).toEqual({
+      ok: true,
+      valor: comPrazo,
     });
-    expect(cabecalhos(chamadas[1])).not.toHaveProperty("X-Repara-Cliente-Ip");
-    expect(cabecalhos(chamadas[1])).not.toHaveProperty("X-Repara-Painel-Chave");
+    expect(
+      tipo(await montar(json({ ...CONSULTA, expiraEm: "ontem" })).auth.consultarConvite({ token: TOKEN_CONVITE })),
+    ).toBe("respostaInvalida");
+  });
+
+  it("um token malformado nao sai do painel", async () => {
+    const { auth, chamadas } = montar(json(CONSULTA));
+    for (const token of ["", "curto", `${TOKEN_CONVITE}x`, "a".repeat(42) + "/"]) {
+      expect(tipo(await auth.consultarConvite({ token }))).toBe("conviteInvalido");
+    }
+    expect(chamadas).toHaveLength(0);
   });
 
   it.each([
-    ["nonce ausente", { vinculo: VINCULO, expiraEm: EXPIRA }],
-    ["nonce com caractere invalido", { nonce: "a b", vinculo: VINCULO, expiraEm: EXPIRA }],
-    ["vinculo curto", { nonce: NONCE, vinculo: "curto", expiraEm: EXPIRA }],
-    ["vinculo com caractere invalido", { nonce: NONCE, vinculo: `${"v".repeat(42)}+`, expiraEm: EXPIRA }],
-    ["expiracao invalida", { nonce: NONCE, vinculo: VINCULO, expiraEm: "amanha" }],
-    ["tipos errados", { nonce: 1, vinculo: 2, expiraEm: 3 }],
-  ])("resposta com %s e respostaInvalida", async (_nome, corpo) => {
-    const { auth } = montar(json(corpo));
-    expect(tipo(await auth.iniciar())).toBe("respostaInvalida");
+    ["tipo desconhecido", { ...CONSULTA, tipo: "OUTRO" }],
+    ["papel USUARIO", { ...CONSULTA, papel: "USUARIO" }],
+    ["e-mail sem mascara", { ...CONSULTA, emailMascarado: "maria@exemplo.test" }],
+  ])("%s e respostaInvalida", async (_nome, corpo) => {
+    expect(tipo(await montar(json(corpo)).auth.consultarConvite({ token: TOKEN_CONVITE }))).toBe(
+      "respostaInvalida",
+    );
   });
 
-  it.each([
-    [429, "LIMITE_EXCEDIDO", "limiteExcedido"],
-    [503, "LOGIN_GOOGLE_INDISPONIVEL", "servicoIndisponivel"],
-    [503, "SERVICO_INDISPONIVEL", "servicoIndisponivel"],
-    [413, "CORPO_MUITO_GRANDE", "requisicaoInvalida"],
-    [500, "ERRO_INTERNO", "servidor"],
-  ])("%i %s vira %s", async (status, codigo, esperado) => {
-    const { auth } = montar(erro(status, codigo));
-    const r = await auth.iniciar();
-    expect(tipo(r)).toBe(esperado);
-    expect(JSON.stringify(r)).not.toContain(MENSAGEM_SERVIDOR);
-  });
-
-  it("429 guarda o Retry-After", async () => {
-    const { auth } = montar(erro(429, "LIMITE_EXCEDIDO", { "Retry-After": "90" }));
-    expect(await auth.iniciar()).toEqual({ ok: false, falha: { tipo: "limiteExcedido", segundos: 90 } });
-  });
-
-  it("falha de rede vira semConexao", async () => {
-    const { auth } = montar(() => Promise.reject(new TypeError("fetch failed")));
-    expect(tipo(await auth.iniciar())).toBe("semConexao");
+  it("410 CONVITE_INVALIDO vira conviteInvalido, sem texto do servidor", async () => {
+    const r = await montar(erro(410, "CONVITE_INVALIDO")).auth.consultarConvite({ token: TOKEN_CONVITE });
+    expect(r).toEqual({ ok: false, falha: { tipo: "conviteInvalido" } });
   });
 });
 
-describe("entrar (POST /gestor/sessao)", () => {
-  const PEDIDO = { idToken: "ID-TOKEN-SENTINELA", vinculo: VINCULO };
-
-  it("envia so idToken e vinculo como JSON e devolve a sessao", async () => {
+describe("aceitarConvite (POST /gestor/convite/aceitar)", () => {
+  it("envia token e senha no corpo e le a sessao, como um login", async () => {
     const { auth, chamadas } = montar(json(SESSAO_OK));
 
-    const r = await auth.entrar(PEDIDO, "2001:db8::1");
+    const r = await auth.aceitarConvite({ token: TOKEN_CONVITE, senha: "uma frase longa" });
 
     expect(r).toEqual({
       ok: true,
       valor: { token: TOKEN, expiraEm: EXPIRA, gestor: { nome: "Gestora Fictícia", papel: "SERVIDOR_PUBLICO" } },
     });
-    expect(chamadas[0]?.url).toBe(`${BASE}/gestor/sessao`);
-    expect(chamadas[0]?.init.method).toBe("POST");
-    expect(JSON.parse(String(chamadas[0]?.init.body))).toEqual({
-      idToken: "ID-TOKEN-SENTINELA",
-      vinculo: VINCULO,
-    });
-    expect(cabecalhos(chamadas[0])).toMatchObject({
-      "Content-Type": "application/json",
-      "X-Repara-Cliente-Ip": "2001:db8::1",
-    });
-    expect(cabecalhos(chamadas[0])).not.toHaveProperty("Authorization");
-    expect(chamadas[0]?.init.redirect).toBe("error");
+    expect(chamadas[0]?.url).toBe(`${BASE}/gestor/convite/aceitar`);
+    expect(JSON.parse(String(chamadas[0]?.init.body))).toEqual({ token: TOKEN_CONVITE, senha: "uma frase longa" });
   });
 
-  it("aceita o papel ADMINISTRADOR", async () => {
-    const { auth } = montar(json({ ...SESSAO_OK, gestor: { nome: "Admin", papel: "ADMINISTRADOR" } }));
-    const r = await auth.entrar(PEDIDO);
-    expect(r.ok && r.valor.gestor.papel).toBe("ADMINISTRADOR");
+  it("nao repete o envio: um link usado nao serve de novo", async () => {
+    const { auth, chamadas } = montar(erro(503, "SERVICO_INDISPONIVEL"));
+    await auth.aceitarConvite({ token: TOKEN_CONVITE, senha: "uma frase longa" });
+    expect(chamadas).toHaveLength(1);
   });
 
-  it.each([
-    ["papel USUARIO", { ...SESSAO_OK, gestor: { nome: "X", papel: "USUARIO" } }],
-    ["papel desconhecido", { ...SESSAO_OK, gestor: { nome: "X", papel: "ROOT" } }],
-    ["gestor ausente", { accessToken: TOKEN, accessTokenExpiraEm: EXPIRA }],
-    ["nome vazio", { ...SESSAO_OK, gestor: { nome: "", papel: "SERVIDOR_PUBLICO" } }],
-    ["token vazio", { ...SESSAO_OK, accessToken: "" }],
-    ["token enorme", { ...SESSAO_OK, accessToken: "t".repeat(5000) }],
-    ["expiracao invalida", { ...SESSAO_OK, accessTokenExpiraEm: "nunca" }],
-    ["corpo e lista", []],
-  ])("resposta com %s e respostaInvalida", async (_nome, corpo) => {
-    const { auth } = montar(json(corpo));
-    expect(tipo(await auth.entrar(PEDIDO))).toBe("respostaInvalida");
-  });
-
-  it.each([
-    [401, "TOKEN_GOOGLE_INVALIDO", "tokenGoogleInvalido"],
-    [403, "GESTOR_NAO_AUTORIZADO", "gestorNaoAutorizado"],
-    [429, "LIMITE_EXCEDIDO", "limiteExcedido"],
-    [503, "LOGIN_GOOGLE_INDISPONIVEL", "servicoIndisponivel"],
-    [503, "SERVICO_INDISPONIVEL", "servicoIndisponivel"],
-    [400, "VALIDACAO_FALHOU", "requisicaoInvalida"],
-    [413, "CORPO_MUITO_GRANDE", "requisicaoInvalida"],
-    [409, "CONFLITO", "conflito"],
-  ])("%i %s vira %s e nunca carrega o texto do servidor", async (status, codigo, esperado) => {
-    const { auth } = montar(erro(status, codigo));
-    const r = await auth.entrar(PEDIDO);
-    expect(tipo(r)).toBe(esperado);
-    expect(JSON.stringify(r)).not.toContain(MENSAGEM_SERVIDOR);
-  });
-
-  it("403 sem envelope ainda e acessoNegado, nao gestorNaoAutorizado", async () => {
-    const { auth } = montar(new Response("", { status: 403 }));
-    expect(tipo(await auth.entrar(PEDIDO))).toBe("acessoNegado");
+  it("410 e conviteInvalido; token malformado nao sai do painel", async () => {
+    expect(
+      tipo(await montar(erro(410, "CONVITE_INVALIDO")).auth.aceitarConvite({ token: TOKEN_CONVITE, senha: "x".repeat(12) })),
+    ).toBe("conviteInvalido");
+    const { auth, chamadas } = montar(json(SESSAO_OK));
+    expect(tipo(await auth.aceitarConvite({ token: "x", senha: "x".repeat(12) }))).toBe("conviteInvalido");
+    expect(chamadas).toHaveLength(0);
   });
 });
 

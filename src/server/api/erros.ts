@@ -66,6 +66,7 @@ function pelaStatus(
   if (status === 403) return { tipo: "acessoNegado" };
   if (status === 404) return { tipo: "naoEncontrado" };
   if (status === 409) return { tipo: "conflito" };
+  if (status === 410) return { tipo: "conviteInvalido" };
   if (status === 429) {
     return segundos === undefined
       ? { tipo: "limiteExcedido" }
@@ -93,6 +94,8 @@ export function mapearErro(
       return { tipo: "acessoNegado" };
     case "CREDENCIAIS_INVALIDAS":
       return { tipo: "credenciaisInvalidas" };
+    case "CONVITE_INVALIDO":
+      return { tipo: "conviteInvalido" };
     case "TOKEN_GOOGLE_INVALIDO":
       return { tipo: "tokenGoogleInvalido" };
     case "GESTOR_NAO_AUTORIZADO":

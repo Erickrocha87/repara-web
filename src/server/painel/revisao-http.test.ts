@@ -285,6 +285,23 @@ describe("revisao: request", () => {
 describe("revisao: success body", () => {
   const ler = (corpo: unknown) => montar(json(corpo)).adaptador.revisao(ID);
 
+  it("maps the occurrence's approximate address (V17) and drops a bad or orphan one", async () => {
+    const comEndereco = await ler({
+      ...DETALHE,
+      ocorrencia: { ...OCORRENCIA, endereco: " Rua Sepé ", bairro: "Centro" },
+    });
+    expect(comEndereco.ok && comEndereco.valor.ocorrencia.endereco).toBe("Rua Sepé");
+    expect(comEndereco.ok && comEndereco.valor.ocorrencia.bairro).toBe("Centro");
+
+    const soBairro = await ler({ ...DETALHE, ocorrencia: { ...OCORRENCIA, bairro: "Centro" } });
+    expect(soBairro.ok).toBe(true);
+    expect(soBairro.ok && soBairro.valor.ocorrencia).not.toHaveProperty("bairro");
+
+    const ruim = await ler({ ...DETALHE, ocorrencia: { ...OCORRENCIA, endereco: "x".repeat(161) } });
+    expect(ruim.ok).toBe(true);
+    expect(ruim.ok && ruim.valor.ocorrencia).not.toHaveProperty("endereco");
+  });
+
   it("maps the occurrence and candidates, dropping versao and unknown fields", async () => {
     const r = await ler({
       ...DETALHE,
@@ -293,7 +310,6 @@ describe("revisao: success body", () => {
         distanciaMetros: 3,
         origem: "MANUAL",
         revisadaPor: "x",
-        endereco: "x",
       },
     });
 

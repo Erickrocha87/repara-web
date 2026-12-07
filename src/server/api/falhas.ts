@@ -26,6 +26,8 @@ export type PainelFailure =
   | { tipo: "gestorNaoAutorizado" }
   /** `401 CREDENCIAIS_INVALIDAS`: e-mail and password refused (one answer for every cause). */
   | { tipo: "credenciaisInvalidas" }
+  /** `410 CONVITE_INVALIDO`: a staff link that cannot be used (one answer for every cause). */
+  | { tipo: "conviteInvalido" }
   | { tipo: "acessoNegado" }
   | { tipo: "naoEncontrado" }
   /** `causa` is absent for a plain conflict (stale data, already decided, ...). */
@@ -97,6 +99,8 @@ export function mensagemDaFalha(falha: PainelFailure): string {
       return "Sua conta Google não tem acesso ao painel. Peça a um administrador.";
     case "credenciaisInvalidas":
       return "E-mail ou senha incorretos.";
+    case "conviteInvalido":
+      return "Este link não pode mais ser usado. Peça um novo ao administrador do painel.";
     case "acessoNegado":
       return "Você não tem permissão para esta ação.";
     case "naoEncontrado":

@@ -14,6 +14,7 @@ import {
 } from "react";
 
 import { cn } from "@/ui/cn";
+import { Icon } from "@/ui/Icon";
 
 /**
  * Notice of the review decisions (spec AC-27). After a decision the screen moves to the next
@@ -30,7 +31,7 @@ import { cn } from "@/ui/cn";
  * to (`destino`): the first different path it is shown on, or `origem` itself when the move stays
  * on the same path (the only item at `/revisao`).
  *
- * An unknown outcome of a decision (WD7) is an `alerta` (warning style, same announcement). It
+ * The notice follows the design `.note-info` (info tint, icon); an unknown outcome of a decision (WD7) is an `alerta` (error-tinted like `AvisosOcorrencias`, same announcement). It
  * announces no move: it belongs to the path the user is on when it arrives, and is dropped on the
  * first other path.
  */
@@ -39,7 +40,7 @@ export type AvisoRevisao = {
   mensagem: string;
   /** The demanda the occurrence ended up in; absent when someone else had decided. */
   demandaId?: number;
-  /** Not a decision: shown in the warning style, on the current path only. */
+  /** Not a decision: shown in the error tint, on the current path only. */
   alerta?: true;
 };
 
@@ -96,7 +97,7 @@ export function AvisosRevisao({ children }: { children: ReactNode }) {
   return (
     <ContextoAviso.Provider value={anunciar}>
       {aviso === undefined ? null : (
-        <div className="px-8 pt-8">
+        <div className="px-10 pt-7">
           <div
             // A new notice is a new element, so the focus effect runs again.
             key={`${aviso.mensagem}-${aviso.demandaId ?? ""}`}
@@ -105,16 +106,19 @@ export function AvisosRevisao({ children }: { children: ReactNode }) {
             aria-labelledby={idMensagem}
             tabIndex={-1}
             className={cn(
-              "flex flex-wrap items-center gap-x-4 gap-y-1 rounded-12 border p-4 text-[14.5px] font-bold",
-              aviso.alerta ? "border-warn bg-white text-warn" : "border-line bg-canvas text-brand",
+              "flex items-start gap-3 rounded-14 px-4 py-3.5 text-[15.5px] leading-[1.45] font-bold",
+              aviso.alerta ? "bg-erro-bg text-erro-ink" : "bg-info-bg text-info-ink",
             )}
           >
-            <p id={idMensagem}>{aviso.mensagem}</p>
-            {aviso.demandaId === undefined ? null : (
-              <Link href={`/demandas/${aviso.demandaId}`} prefetch={false} className="underline">
-                Ver demanda {aviso.demandaId}
-              </Link>
-            )}
+            <Icon name={aviso.alerta ? "alert" : "info"} size={20} className="mt-px shrink-0" />
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1">
+              <p id={idMensagem}>{aviso.mensagem}</p>
+              {aviso.demandaId === undefined ? null : (
+                <Link href={`/demandas/${aviso.demandaId}`} prefetch={false} className="underline">
+                  Ver demanda {aviso.demandaId}
+                </Link>
+              )}
+            </div>
           </div>
         </div>
       )}

@@ -13,15 +13,6 @@ import "server-only";
 
 export const NOME_COOKIE = "__Host-repara_painel";
 
-/**
- * Short-lived sealed cookie of a Google sign-in in progress (`state`, PKCE
- * verifier, `vinculo`; spec AC-18). Same attributes as the session cookie
- * (`SameSite=Lax` so it comes back with Google's top-level redirect) and never
- * longer than 10 minutes, the life of the backend nonce.
- */
-export const NOME_COOKIE_LOGIN = "__Host-repara_login";
-export const MAX_AGE_LOGIN_SEG = 600;
-
 export type OpcoesCookie = {
   httpOnly: true;
   secure: true;

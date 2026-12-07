@@ -8,11 +8,11 @@ import { PainelDoMapa } from "./PainelDoMapa";
 import type { DemandaDoMapa } from "./tipos";
 
 /**
- * Mapa de demandas (design board "Mapa"): the open demandas on a map, with the queue's category and
- * status filters; a marker opens the demanda in the side panel. Server Component behind Suspense
- * (`cacheComponents`). It calls the DAL itself (`sessaoOuTela`). Positions are the backend's
- * privacy-grid nodes (about 55 m), never a citizen's point. The MapTiler key (optional) is public
- * by nature: the browser requests the tiles with it.
+ * Mapa de demandas (design board "Mapa", proposta A): the open demandas on a map, with the queue's
+ * category and status filters and a side list of the demandas in view, each with its number to
+ * copy. Server Component behind Suspense (`cacheComponents`). It calls the DAL itself
+ * (`sessaoOuTela`). Positions are the backend's privacy-grid nodes (about 55 m), never a citizen's
+ * point. The MapTiler key (optional) is public by nature: the browser requests the tiles with it.
  */
 export async function MapaDemandas() {
   const resultado = await sessaoOuTela();
@@ -24,7 +24,7 @@ export async function MapaDemandas() {
   const agora = new Date();
 
   return (
-    <main className="flex h-screen min-h-[640px] flex-col">
+    <main className="flex h-[calc(100dvh-var(--altura-banner,0px)-4rem)] min-h-[640px] flex-col">
       {mapa.ok ? (
         <PainelDoMapa
           demandas={mapa.valor.itens.map(
@@ -45,7 +45,7 @@ export async function MapaDemandas() {
         />
       ) : (
         <div className="flex flex-col gap-6 p-10">
-          <h1 className="text-[28px] font-extrabold tracking-[-0.03em] text-ink">Mapa de demandas</h1>
+          <h1 className="text-[30px] leading-[1.15] font-extrabold tracking-[-0.03em] text-ink">Mapa de demandas</h1>
           <ErroDaFila
             mensagem={mensagemDaFalha(mapa.falha)}
             reentrar={mapa.falha.tipo === "naoAutenticado"}

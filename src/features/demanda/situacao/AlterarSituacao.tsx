@@ -4,10 +4,14 @@ import { useActionState, useEffect, useRef, useState } from "react";
 
 import { STATUS_ENCERRADOS, type StatusDemanda } from "@/server/painel/dominio";
 import { Button } from "@/ui/Button";
+import { cn } from "@/ui/cn";
 import { Dialog } from "@/ui/Dialog";
+import { Icon } from "@/ui/Icon";
 import { TextField } from "@/ui/Field";
 import { RadioCard } from "@/ui/RadioCard";
-import { rotuloSituacao, StatusPill } from "@/ui/StatusPill";
+import { glifoSituacao, rotuloSituacao, StatusPill } from "@/ui/StatusPill";
+import { avisarSucesso } from "@/ui/Notificacoes";
+import { CLASSES_RESUMO_DE_ERRO } from "../ocorrencia/AvisosOcorrencias";
 
 import { alterarSituacao } from "./actions";
 import {
@@ -27,6 +31,8 @@ import { motivoValido, protocoloValido, reabre } from "./validacao";
  * hidden field and the server compares it with the repository's, so a forged value gains
  * nothing.
  *
+ * - Closed demanda with transitions (C8): the button, the dialog title and the submit read
+ *   "Reabrir demanda"; the targets sit in two columns.
  * - No allowed transition: the button is disabled and described by the "no change available"
  *   sentence (for a closed demanda also by `descritoPor`, the header's "Demanda
  *   encerrada."). A closed demanda with transitions can be reopened.
@@ -35,9 +41,9 @@ import { motivoValido, protocoloValido, reabre } from "./validacao";
  *   for "Em andamento". Leaving a closed status for an open one requires "Motivo da
  *   reabertura". "Salvar situação" is disabled while the form is invalid and blocks a second
  *   submit while sending.
- * - Success closes the dialog; the page data is refreshed by the action; this component
- *   keeps a live region (`role="status"`, mounted from the start so the text is announced)
- *   with "Situação alterada para X.". Focus goes back to the button (the `Dialog` does it).
+ * - Success closes the dialog; the page data is refreshed by the action; a green toast says
+ *   "Situação alterada para X" (the toaster owns the live region). Focus goes back to the button
+ *   (the `Dialog` does it).
  * - Failure stays in the dialog: field errors on the field (focus moves to it), others in
  *   a summary that takes focus. A 409 says the demanda changed; the refreshed props reset
  *   the choice if it is no longer allowed.
@@ -73,11 +79,13 @@ export function AlterarSituacao({
 }: AlterarSituacaoProps) {
   // The map's "Alterar situação" link lands here with the dialog open (`?acao=situacao`).
   const [aberto, setAberto] = useState(abrirAoCarregar && transicoes.length > 0);
-  const [aviso, setAviso] = useState("");
   // True while the action runs: the dialog must not unmount (and lose the answer) meanwhile.
   const ocupado = useRef(false);
 
   const desabilitado = transicoes.length === 0;
+  // C8: leaving a closed status is a reopening (the same rule that asks for the reason); the wording
+  // says so. An open demanda keeps "Alterar situação".
+  const reabrir = STATUS_ENCERRADOS.includes(status) && !desabilitado;
   const idSemOpcoes = "alterar-situacao-sem-opcoes";
   const descricao = [encerrada ? descritoPor : undefined, idSemOpcoes]
     .filter((id) => id !== undefined)
@@ -94,26 +102,22 @@ export function AlterarSituacao({
         // focus; a `disabled` button would drop focus to the body.
         softDisabled={desabilitado}
         aria-describedby={desabilitado ? descricao : undefined}
-        onClick={() => {
-          setAviso("");
-          setAberto(true);
-        }}
+        onClick={() => setAberto(true)}
       >
-        Alterar situação
+        {reabrir ? <Icon name="redo" size={16} /> : null}
+        {reabrir ? "Reabrir demanda" : "Alterar situação"}
       </Button>
       {desabilitado ? (
         <p id={idSemOpcoes} className="text-[13.5px] text-ink-3">
           {MSG_SEM_OPCOES}
         </p>
       ) : null}
-      <p role="status" className={aviso === "" ? "sr-only" : "text-[13.5px] font-bold text-brand"}>
-        {aviso}
-      </p>
 
       <Dialog
         open={aberto && !desabilitado}
         onClose={fechar}
-        title="Alterar situação"
+        title={reabrir ? "Reabrir demanda" : "Alterar situação"}
+        largura={600}
       >
         <FormularioSituacao
           demandaId={demandaId}
@@ -121,11 +125,13 @@ export function AlterarSituacao({
           numeroProtocolo={numeroProtocolo}
           versao={versao}
           transicoes={transicoes}
+          reabrir={reabrir}
           onOcupado={(valor) => {
             ocupado.current = valor;
           }}
           onSucesso={(mensagem) => {
-            setAviso(mensagem);
+            // A toast, not a line under the button (owner decision 2026-12-04: it broke the header).
+            avisarSucesso(mensagem, { id: "acao-demanda" });
             setAberto(false);
           }}
           onCancelar={fechar}
@@ -134,6 +140,14 @@ export function AlterarSituacao({
     </div>
   );
 }
+
+/** Glyph color of each target (text carries the meaning; the glyph shape tells the status apart). */
+const COR_DA_OPCAO: Readonly<Record<StatusDemanda, string>> = {
+  ABERTA: "text-situacao-aberta-fg",
+  EM_ANDAMENTO: "text-situacao-em-andamento-fg",
+  RESOLVIDA: "text-situacao-resolvida-fg",
+  REJEITADA: "text-situacao-rejeitada-fg",
+};
 
 /** What each target means (design copy). */
 const DESCRICAO_DA_OPCAO: Readonly<Record<StatusDemanda, string>> = {
@@ -149,6 +163,7 @@ function FormularioSituacao({
   numeroProtocolo,
   versao,
   transicoes,
+  reabrir,
   onOcupado,
   onSucesso,
   onCancelar,
@@ -156,6 +171,8 @@ function FormularioSituacao({
   AlterarSituacaoProps,
   "demandaId" | "status" | "numeroProtocolo" | "versao" | "transicoes"
 > & {
+  /** C8: the demanda is closed, so the dialog reopens it. */
+  reabrir: boolean;
   onOcupado: (ocupado: boolean) => void;
   onSucesso: (mensagem: string) => void;
   onCancelar: () => void;
@@ -240,7 +257,7 @@ function FormularioSituacao({
           ref={resumo}
           role="alert"
           tabIndex={-1}
-          className="rounded-10 border border-warn bg-white p-3 text-[14px] font-semibold text-warn"
+          className={CLASSES_RESUMO_DE_ERRO}
         >
           <p>{erro.mensagem}</p>
           {erro.causa === "conflito" ? (
@@ -249,12 +266,12 @@ function FormularioSituacao({
         </div>
       ) : null}
 
-      <p className="-mt-3 flex items-center gap-2 text-[14px] text-ink-3">
+      <p className="-mt-3 flex flex-wrap items-center gap-2.5 text-[15px] text-ink-2">
         Demanda {demandaId}. Hoje está <StatusPill status={status} />
       </p>
 
-      <fieldset className="flex flex-col gap-2.5">
-        <legend className="mb-2 text-[14px] font-bold">Nova situação</legend>
+      <fieldset className={cn("grid gap-2.5", reabrir ? "grid-cols-2" : "grid-cols-1")}>
+        <legend className="mb-2 text-[14.5px] font-bold">Nova situação</legend>
         {transicoes.map((opcao) => (
           <RadioCard
             key={opcao}
@@ -262,6 +279,14 @@ function FormularioSituacao({
             value={opcao}
             title={rotuloSituacao(opcao)}
             description={DESCRICAO_DA_OPCAO[opcao]}
+            glyph={
+              <Icon
+                name={glifoSituacao(opcao) ?? "s-open"}
+                size={18}
+                strokeWidth={opcao === "RESOLVIDA" ? 2.4 : undefined}
+                className={COR_DA_OPCAO[opcao]}
+              />
+            }
             checked={atual === opcao}
             onChange={() => setEscolhida(opcao)}
             required
@@ -270,15 +295,18 @@ function FormularioSituacao({
           />
         ))}
         {erroDoCampo?.status === undefined ? null : (
-          <p id="erro-status" className="text-[13.5px] font-semibold text-warn">
+          <p id="erro-status" className="col-span-full text-[14px] font-semibold text-erro">
             {erroDoCampo.status}
           </p>
         )}
       </fieldset>
 
       {numeroProtocolo === undefined ? null : (
-        <p className="text-[14.5px] break-words text-ink-2">
-          Protocolo oficial: <span className="font-bold text-ink">{numeroProtocolo}</span>
+        <p className="flex items-center gap-2 text-[14.5px] break-words text-ink-2">
+          <Icon name="lock" size={16} className="shrink-0 text-ink-3" />
+          <span>
+            Protocolo oficial: <span className="font-bold text-ink tabular-nums">{numeroProtocolo}</span>
+          </span>
         </p>
       )}
 
@@ -310,15 +338,16 @@ function FormularioSituacao({
         />
       ) : null}
 
-      <div className="-mx-6 -mb-6 flex items-center gap-2.5 border-t border-line px-6 py-4">
-        <p className="flex-1 text-[13.5px] text-ink-3">
+      <div className="-mx-6 -mb-6 flex flex-wrap items-center gap-2.5 border-t border-line px-6 py-4">
+        <p className="flex-[1_1_200px] text-[14px] leading-[1.45] text-ink-3">
           Quem acompanha esta demanda passa a ver a nova situação.
         </p>
         <Button variant="secondary" onClick={onCancelar}>
           Cancelar
         </Button>
         <Button type="submit" variant="primary" disabled={!valido} pending={pendente}>
-          Salvar situação
+          {reabrir ? <Icon name="redo" size={16} /> : null}
+          {reabrir ? "Reabrir demanda" : "Salvar situação"}
         </Button>
       </div>
     </form>

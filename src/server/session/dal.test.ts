@@ -182,7 +182,7 @@ describe("sessao valida", () => {
     expect(sessao.modo).toBe("demo");
     expect(painel.repositorioPara).toHaveBeenCalledWith(TOKEN);
     // `administracao` (PW5) is a function bound to the token, like `repositorio`: no token key.
-    expect(Object.keys(sessao).sort()).toEqual(["administracao", "gestor", "modo", "repositorio"]);
+    expect(Object.keys(sessao).sort()).toEqual(["administracao", "gestor", "modo", "perfil", "repositorio"]);
     expect(JSON.stringify(sessao.gestor)).not.toContain(TOKEN);
   });
 

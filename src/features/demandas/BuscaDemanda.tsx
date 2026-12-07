@@ -50,44 +50,46 @@ function FormularioDeBusca({
   const mensagem = estado.tipo === "erro" && !pendente ? estado.mensagem : undefined;
 
   return (
-    <form action={acao} role="search" aria-label="Buscar demanda" className="flex flex-col gap-1.5">
+    <form action={acao} role="search" aria-label="Buscar demanda" className="flex flex-[0_1_380px] flex-col gap-1.5">
       {parametros.aba === "encerradas" ? <input type="hidden" name="aba" value="encerradas" /> : null}
       {parametros.situacao ? <input type="hidden" name="situacao" value={parametros.situacao} /> : null}
       {parametros.categoria !== undefined ? (
         <input type="hidden" name="categoria" value={parametros.categoria} />
       ) : null}
       {parametros.bairro ? <input type="hidden" name="bairro" value={parametros.bairro} /> : null}
+      {parametros.tamanho === undefined ? null : (
+        <input type="hidden" name="tamanho" value={parametros.tamanho} />
+      )}
 
-      <div className="flex gap-2">
-        <div className="relative">
-          <span className="pointer-events-none absolute inset-y-0 left-3.5 flex items-center text-ink-3">
-            <Icon name="search" size={16} />
-          </span>
-          <input
-            key={valor}
-            type="search"
-            name="q"
-            aria-label={
-              buscaPorEndereco
-                ? "Buscar por código, protocolo ou endereço"
-                : "Buscar por código, protocolo ou número da demanda"
-            }
-            placeholder={
-              buscaPorEndereco ? "Código, protocolo ou endereço" : "Código, protocolo ou número"
-            }
-            defaultValue={valor}
-            maxLength={100}
-            aria-invalid={mensagem ? true : undefined}
-            aria-describedby={mensagem ? "busca-erro" : undefined}
-            className="h-11 w-[340px] rounded-11 bg-white pr-3 pl-10 text-[14.5px] text-ink shadow-[inset_0_0_0_1px_var(--color-line-2)] outline-none focus:shadow-[inset_0_0_0_2px_var(--color-brand)]"
-          />
-        </div>
-        <Button type="submit" variant="secondary" pending={pendente}>
+      {/* Design ".search": 46 px box with the icon inside; the ring follows the focus of the input. */}
+      <div className="flex h-[46px] items-center gap-2.5 rounded-10 bg-white pr-1.5 pl-3.5 text-ink-3 shadow-[inset_0_0_0_1px_var(--color-line-2)] hover:shadow-[inset_0_0_0_1px_var(--color-ctl)] focus-within:shadow-[inset_0_0_0_2px_var(--color-foco)]!">
+        <Icon name="search" size={16} className="shrink-0" />
+        <input
+          key={valor}
+          type="search"
+          name="q"
+          aria-label={
+            buscaPorEndereco
+              ? "Buscar por código, protocolo, número da demanda ou endereço"
+              : "Buscar por código, protocolo ou número da demanda"
+          }
+          placeholder={
+            // Owner decision (2026-12-04): the visible hint names only código and protocolo; the number of the
+            // demanda still works and stays in the accessible name above.
+            buscaPorEndereco ? "Código, protocolo ou endereço" : "Código ou protocolo"
+          }
+          defaultValue={valor}
+          maxLength={100}
+          aria-invalid={mensagem ? true : undefined}
+          aria-describedby={mensagem ? "busca-erro" : undefined}
+          className="h-full min-w-0 flex-1 bg-transparent text-[15.5px] text-ink outline-none placeholder:text-ink-3"
+        />
+        <Button type="submit" variant="secondary" size="sm" pending={pendente}>
           Buscar
         </Button>
       </div>
       {mensagem ? (
-        <p id="busca-erro" role="alert" className="text-[13.5px] font-semibold text-warn">
+        <p id="busca-erro" role="alert" className="text-[14px] font-semibold text-erro">
           {mensagem}
         </p>
       ) : null}

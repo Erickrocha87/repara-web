@@ -7,25 +7,54 @@
  */
 @theme {
   --color-ink: #16201d;
-  --color-ink-2: #4e5a56;
-  --color-ink-3: #66716d;
+  --color-ink-2: #44504c;
+  --color-ink-3: #5f6b67;
   --color-line: #e3e8e6;
-  --color-line-2: #d2d9d6;
+  --color-line-2: #c9d1ce;
   --color-canvas: #f4f6f5;
   --color-white: #ffffff;
   --color-brand: #0b7a58;
   --color-brand-ink: #075c42;
   --color-brand-tint: #e2f1ea;
-  --color-warn: #a3470a;
+  --color-brand-hover: #086648;
+  --color-brand-deep: #073f2e;
+  /* Atencao (espera longa, aviso nao erro): o ambar de "Aberta". Erro usa os tokens erro. */
+  --color-warn: #8a4b00;
+  --color-erro: #b42318;
+  --color-erro-bg: #fdecea;
+  --color-erro-ink: #7a1a12;
+  --color-info-bg: #e3ecfb;
+  --color-info-ink: #173f86;
+  /* Aros de controles, fundos de apoio e cabecalho de tabela. */
+  --color-ctl: #7d8884;
+  --color-soft: #ebefed;
+  --color-hover: #f5f8f6;
+  --color-head: #f9fbfa;
+  /* Foco de teclado: cinza neutro (decisao do dono 2026-12-04; antes era o verde brand). 5.3:1 no branco. */
+  --color-foco: #5f6b67;
+  /* O sol so aparece na barra do logo. */
+  --color-sun: #f2a516;
+  /* Comparacao de fotos (tela cheia escura): fundo, divisor, texto de apoio, miniatura e palco. */
+  --color-tela: #0f1714;
+  --color-tela-linha: #26332e;
+  --color-tela-texto: #a9bdb5;
+  --color-tela-miniatura: #2b3531;
+  --color-tela-palco: #1c2622;
+  /* Mapa ilustrado da tela Entrar (o mesmo da entrada do app: mapCanvas, quadra, parque, avenida). */
+  --color-mapa-fundo: #e8ede9;
+  --color-mapa-quadra: #dce2de;
+  --color-mapa-parque: #bcd6cc;
+  --color-mapa-avenida: #f2e3c2;
+  --color-mapa-avenida-borda: #ecd095;
 
   /* Situacao da demanda: texto (fg) e fundo (bg). */
   --color-situacao-aberta-fg: #8a4b00;
   --color-situacao-aberta-bg: #fcefd6;
   --color-situacao-em-andamento-fg: #1c4fa6;
   --color-situacao-em-andamento-bg: #e3ecfb;
-  --color-situacao-resolvida-fg: #075c42;
-  --color-situacao-resolvida-bg: #dff1e8;
-  --color-situacao-rejeitada-fg: #4e5a56;
+  --color-situacao-resolvida-fg: #0b6b4d;
+  --color-situacao-resolvida-bg: #ddf1e7;
+  --color-situacao-rejeitada-fg: #4f5a56;
   --color-situacao-rejeitada-bg: #ecefee;
 
   /* Categoria (por codigo): texto (fg) e fundo (bg). */
@@ -46,11 +75,12 @@
   --radius-11: 11px;
   --radius-12: 12px;
   --radius-14: 14px;
+  --radius-16: 16px;
   --radius-18: 18px;
   --radius-pill: 999px;
 
-  /* Barra lateral: 268 px no desktop (>= 1280 px). */
-  --width-sidebar: 268px;
+  /* Barra lateral: 248 px no desktop (Fila.dc.html). */
+  --width-sidebar: 248px;
 }
 
 :root {
@@ -61,19 +91,31 @@ body {
   background: var(--color-canvas);
   color: var(--color-ink);
   font-family: var(--font-sans);
-  font-size: 15px;
-  line-height: 1.5;
+  font-size: 16px;
+  line-height: 1.4;
 }
 
-/* Foco visivel (AC-29): anel de 2 px na cor brand. */
-:focus-visible {
-  outline: 2px solid var(--color-brand);
-  outline-offset: 2px;
+::selection {
+  background: var(--color-brand-tint);
+  color: var(--color-brand-ink);
 }
 
 /*
- * Map markers (design "mk", "mk-sel", "mk-mix" of Servidor.dc.html). Leaflet places a zero-size
- * element at the point; the visible marker is positioned from it.
+ * Foco visivel (AC-29): anel de 2 px cinza neutro em todo o painel (nunca verde). Fica na camada base para que um `outline-none`
+ * de componente vença: campos que desenham o proprio anel (Field, caixas de busca) nao ficam com
+ * dois aneis. Fora de camada, esta regra ganhava de qualquer utilitario.
+ */
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--color-foco);
+    outline-offset: 2px;
+  }
+}
+
+/*
+ * Map markers (design "mk", "mk-sel", "mk-mix" of Mapa.dc.html; the cluster ring is today's, owner
+ * answer Q12). Leaflet places a zero-size element at the point; the visible marker is positioned
+ * from it.
  */
 .mk-wrap {
   background: none;
@@ -81,7 +123,7 @@ body {
 }
 .mk-wrap:focus-visible .mk,
 .mk-wrap:focus-visible .mk-mix {
-  outline: 2px solid var(--color-brand);
+  outline: 2px solid var(--color-foco);
   outline-offset: 2px;
 }
 .mk {
@@ -91,15 +133,16 @@ body {
   display: flex;
   align-items: center;
   gap: 5px;
+  min-height: 34px;
   padding: 3px;
   border-radius: 999px;
-  background: #fff;
+  background: var(--color-white);
   color: var(--color-ink);
-  box-shadow: 0 1px 2px rgba(22, 32, 29, 0.2), 0 6px 14px -4px rgba(22, 32, 29, 0.22);
+  box-shadow: 0 1px 2px rgba(22, 32, 29, 0.2), 0 6px 14px -4px rgba(22, 32, 29, 0.32);
   transform: translate(-50%, calc(-100% - 6px));
   white-space: nowrap;
   cursor: pointer;
-  transition: transform 0.12s;
+  transition: transform 0.12s, background-color 0.12s;
 }
 .mk::after {
   content: "";
@@ -113,7 +156,7 @@ body {
   border-radius: 0 0 3px 0;
 }
 .mk:hover {
-  transform: translate(-50%, calc(-100% - 6px)) scale(1.06);
+  background: var(--color-hover);
 }
 .mk-i {
   position: relative;
@@ -124,29 +167,21 @@ body {
   align-items: center;
   justify-content: center;
   border-radius: 50%;
-  color: #fff;
+  color: var(--color-white);
 }
 .mk-n {
   position: relative;
   z-index: 1;
-  padding-right: 7px;
-  font-size: 14px;
+  padding-right: 8px;
+  font-size: 15px;
   font-weight: 800;
   font-variant-numeric: tabular-nums;
 }
-.mk-sel {
-  padding: 4px;
-  transform: translate(-50%, calc(-100% - 6px)) scale(1.18);
-  box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.9), 0 10px 22px -6px rgba(22, 32, 29, 0.45);
-}
+.mk-sel,
 .mk-sel:hover {
-  transform: translate(-50%, calc(-100% - 6px)) scale(1.18);
-}
-.mk-sel .mk-n {
-  color: #fff;
-}
-.mk-sel .mk-i {
-  background: rgba(255, 255, 255, 0.18);
+  background: var(--color-ink);
+  color: var(--color-white);
+  box-shadow: 0 0 0 3px var(--color-white), 0 12px 24px -6px rgba(22, 32, 29, 0.55);
 }
 .mk-mix {
   position: absolute;
@@ -155,7 +190,7 @@ body {
   display: block;
   padding: 5px;
   border-radius: 50%;
-  box-shadow: 0 0 0 2px #fff, 0 6px 14px -4px rgba(22, 32, 29, 0.4);
+  box-shadow: 0 0 0 2px var(--color-white), 0 6px 14px -4px rgba(22, 32, 29, 0.4);
   transform: translate(-50%, -50%);
   cursor: pointer;
   transition: transform 0.12s;
@@ -170,7 +205,7 @@ body {
   align-items: center;
   justify-content: center;
   border-radius: 50%;
-  background: #fff;
+  background: var(--color-white);
   color: var(--color-ink);
   font-size: 15px;
   font-weight: 800;
@@ -178,7 +213,7 @@ body {
 }
 .leaflet-container {
   font-family: var(--font-sans);
-  background: #eceeec;
+  background: var(--color-soft);
 }
 .leaflet-control-attribution {
   font-size: 11px;

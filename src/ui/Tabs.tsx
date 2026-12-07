@@ -80,13 +80,13 @@ export function Tabs({ items, value, onChange, label, children }: TabsProps) {
               onClick={() => onChange(item.id)}
               onKeyDown={(event) => onKeyDown(event, index)}
               className={cn(
-                "-mb-px cursor-pointer border-b-2 px-1 py-3 text-[15px] font-bold",
+                "-mb-px min-h-11 cursor-pointer border-b-2 px-1 py-3 text-[15px] font-bold",
                 selected ? "border-brand text-brand-ink" : "border-transparent text-ink-2",
               )}
             >
               {item.label}
               {item.count !== undefined ? (
-                <span className="ml-2 rounded-pill bg-canvas px-2 py-0.5 text-[13px] tabular-nums">
+                <span className="ml-2 rounded-pill bg-soft px-2 py-0.5 text-[13px] tabular-nums">
                   {item.count}
                 </span>
               ) : null}

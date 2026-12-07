@@ -1,5 +1,5 @@
 import { ErroDaDemanda } from "@/features/demanda/ErroDaDemanda";
-import { TelaAcessoNegado } from "@/features/shell/TelasDeFalhaDeSessao";
+import { TelaSoAdministradores } from "@/features/shell/TelasDeFalhaDeSessao";
 import { sessaoOuTela } from "@/features/shell/sessao-ou-tela";
 import { mensagemDaFalha } from "@/server/api/falhas";
 import { ehAdministrador } from "@/server/session/dal";
@@ -21,12 +21,12 @@ export async function PaginaServidores() {
   const resultado = await sessaoOuTela();
   if (!resultado.ok) return resultado.tela;
   const { gestor, administracao } = resultado.sessao;
-  if (!ehAdministrador(gestor)) return <TelaAcessoNegado />;
+  if (!ehAdministrador(gestor)) return <TelaSoAdministradores />;
 
   const lista = await administracao().listar();
   return (
-    <main className="flex flex-col gap-6 p-8">
-      <h1 className="text-[28px] font-extrabold tracking-[-0.03em] text-ink">Servidores</h1>
+    <main className="flex flex-col gap-6 px-10 pt-7 pb-10">
+      <h1 className="text-[30px] leading-[1.15] font-extrabold tracking-[-0.03em] text-ink">Servidores</h1>
       {lista.ok ? (
         <AreaServidores servidores={lista.valor} />
       ) : (

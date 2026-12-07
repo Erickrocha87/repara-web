@@ -16,7 +16,7 @@ type ItemDoMenu = {
   contador?: { chave: keyof Contadores; descricao: string };
   /** Shown only to an administrator (the page checks the role again; this is navigation only). */
   somenteAdministrador?: boolean;
-  /** The counter is a call to action (design "nav-c-hot"): a pill in the "Aberta" colours. */
+  /** The counter is a call to action (design "nav-badge"): a brand pill with white text when above zero. */
   destaque?: boolean;
 };
 
@@ -26,7 +26,7 @@ export const ITENS_DO_MENU: readonly ItemDoMenu[] = [
     href: "/demandas",
     rotulo: "Fila de demandas",
     icone: "queue",
-    contador: { chave: "demandasNaoEncerradas", descricao: "não encerradas" },
+    // No counter (owner, 2026-12-04): the queue itself shows its totals.
   },
   {
     href: "/revisao",
@@ -81,8 +81,10 @@ export function MenuPrincipal({
                 href={item.href}
                 aria-current={atual ? "page" : undefined}
                 className={cn(
-                  "flex h-[42px] items-center gap-3 rounded-10 px-3 text-[15px] font-semibold",
-                  atual ? "bg-brand-tint text-brand-ink" : "text-ink-2 hover:bg-canvas hover:text-ink",
+                  "flex min-h-11 items-center gap-3 rounded-10 px-3 text-[15px]",
+                  atual
+                    ? "bg-brand-tint font-bold text-brand-ink"
+                    : "font-semibold text-ink-2 hover:bg-hover hover:text-ink",
                 )}
               >
                 <Icon name={item.icone} size={20} />
@@ -92,10 +94,10 @@ export function MenuPrincipal({
                   <>
                     <span
                       className={cn(
-                        "text-[13px] font-bold tabular-nums",
+                        "tabular-nums",
                         item.destaque && quantidade > 0
-                          ? "flex h-[22px] min-w-[22px] items-center justify-center rounded-pill bg-situacao-aberta-bg px-[7px] text-situacao-aberta-fg"
-                          : "text-ink-3",
+                          ? "flex h-[22px] min-w-6 items-center justify-center rounded-pill bg-brand px-[7px] text-[12.5px] font-extrabold text-white"
+                          : cn("text-[13.5px] font-bold", atual ? "text-brand-ink" : "text-ink-3"),
                       )}
                     >
                       {quantidade}

@@ -25,8 +25,11 @@ import {
   lerImagem,
   lerResumo,
   lista,
+  MAX_BAIRRO,
+  MAX_ENDERECO,
   medida,
   textoNaoVazio,
+  textoOpcional,
 } from "./leitura-http";
 import type { PainelRepositorio } from "./portas";
 
@@ -106,6 +109,9 @@ function lerOcorrenciaEmRevisao(json: unknown): OcorrenciaEmRevisao | undefined 
   // Optional fields are omitted when null; a present but bad value is invalid.
   if (precisaoGps !== undefined && !medida(precisaoGps)) return undefined;
   if (typeof identificada !== "boolean") return undefined;
+  // Approximate address of the snapped point (backend V17), absent until filled; a bad one is dropped, not fatal.
+  const endereco = textoOpcional(json.endereco, MAX_ENDERECO);
+  const bairro = endereco === undefined ? undefined : textoOpcional(json.bairro, MAX_BAIRRO);
   return {
     id,
     codigoRastreio,
@@ -115,6 +121,8 @@ function lerOcorrenciaEmRevisao(json: unknown): OcorrenciaEmRevisao | undefined 
     ...(precisaoGps === undefined ? {} : { precisaoGps }),
     identificada,
     imagens,
+    ...(endereco === undefined ? {} : { endereco }),
+    ...(bairro === undefined ? {} : { bairro }),
   };
 }
 

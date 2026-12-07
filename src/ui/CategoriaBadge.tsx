@@ -15,12 +15,12 @@ const CATEGORIAS: ReadonlyMap<string, Visual> = new Map<string, Visual>(Object.e
 }));
 
 // Unknown codigo (the backend may add categories): ink-2 on canvas, generic icon.
-const GENERICA: Visual = { icon: "tag", classes: "bg-canvas text-ink-2" };
+const GENERICA: Visual = { icon: "tag", classes: "bg-soft text-ink-2" };
 
 /** Round icon tile for a categoria, selected by its stable `codigo`. */
 export function CategoriaIcon({
   codigo,
-  size = 36,
+  size = 34,
   className,
   titulo,
 }: {
@@ -36,7 +36,9 @@ export function CategoriaIcon({
       role={titulo ? "img" : undefined}
       aria-label={titulo}
       className={cn(
-        "inline-flex shrink-0 items-center justify-center rounded-10",
+        "inline-flex shrink-0 items-center justify-center",
+        // Design ".cat": radius 9 / 10 / 14 for 30 / 34 / 56 px tiles.
+        size <= 30 ? "rounded-9" : size >= 52 ? "rounded-14" : "rounded-10",
         visual.classes,
         className,
       )}

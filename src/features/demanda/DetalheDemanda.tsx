@@ -12,11 +12,7 @@ import { CicloDeVida, HistoricoSituacao, RaioAgrupamento, UnioesDemanda } from "
 import { ErroDaDemanda } from "./ErroDaDemanda";
 import { MiniMapa } from "./MiniMapa";
 import { ListaOcorrencias } from "./ListaOcorrencias";
-import {
-  lerIdDemanda,
-  lerPaginasVisiveis,
-  TAMANHO_PAGINA_OCORRENCIAS,
-} from "./parametros";
+import { lerIdDemanda, lerPaginaOcorrencias, lerTamanhoOcorrencias } from "./parametros";
 import { AlterarSituacao } from "./situacao/AlterarSituacao";
 import { UnirDemandas } from "./unir/UnirDemandas";
 
@@ -54,8 +50,9 @@ export async function DetalheDemanda({
   const id = lerIdDemanda(idBruto);
   if (id === undefined) notFound();
 
-  const { mais, acao } = await searchParams;
-  const paginasVisiveis = lerPaginasVisiveis(mais);
+  const { pagina: paginaBruta, tamanho: tamanhoBruto, acao } = await searchParams;
+  const paginaPedida = lerPaginaOcorrencias(paginaBruta);
+  const tamanho = lerTamanhoOcorrencias(tamanhoBruto);
 
   const demanda = await repositorio.demanda(id);
   if (!demanda.ok) {
@@ -73,18 +70,28 @@ export async function DetalheDemanda({
     );
   }
 
-  const ocorrencias = await repositorio.ocorrencias(id, {
-    pagina: 1,
-    tamanho: TAMANHO_PAGINA_OCORRENCIAS * paginasVisiveis,
+  let paginaOcorrencias = paginaPedida;
+  let ocorrencias = await repositorio.ocorrencias(id, {
+    pagina: paginaOcorrencias,
+    tamanho,
   });
+  // A page past the end (an old link, or a split emptied the last page): the last page instead.
+  if (ocorrencias.ok && ocorrencias.valor.itens.length === 0 && ocorrencias.valor.total > 0 && paginaPedida > 1) {
+    paginaOcorrencias = Math.ceil(ocorrencias.valor.total / tamanho);
+    ocorrencias = await repositorio.ocorrencias(id, {
+      pagina: paginaOcorrencias,
+      tamanho,
+    });
+  }
   // The category list serves "Corrigir categoria" only. A failure does not break the page: the
   // list is empty and that action says it is unavailable (the server re-validates the category).
   const categorias = await repositorio.categorias();
   // Read after the awaits above (request-time work), so it is allowed under `cacheComponents`.
   const agora = new Date();
+  const tiles = fonteDeTiles();
 
   return (
-    <main className="flex flex-col gap-7 px-10 pt-[22px] pb-10">
+    <main className="flex flex-col gap-5 px-9 pt-7 pb-8">
       <CabecalhoDemanda
         demanda={demanda.valor}
         agora={agora}
@@ -100,6 +107,7 @@ export async function DetalheDemanda({
                 encerrada={estaEncerrada(demanda.valor)}
                 descritoPor={ID_AVISO_ENCERRADA}
                 buscaPorEndereco={repositorio.suportaBairro}
+                categoriaCodigo={demanda.valor.categoria.codigo}
               />
             ) : null}
             <AlterarSituacao
@@ -121,7 +129,8 @@ export async function DetalheDemanda({
           <ListaOcorrencias
             demandaId={id}
             pagina={ocorrencias.valor}
-            paginasVisiveis={paginasVisiveis}
+            numeroPagina={paginaOcorrencias}
+            tamanho={tamanho}
             acoes={{
               versao: demanda.valor.versao,
               encerrada: estaEncerrada(demanda.valor),
@@ -139,9 +148,13 @@ export async function DetalheDemanda({
           />
         )}
 
-        <aside aria-label="Resumo da demanda" className="flex flex-col gap-3">
+        <aside aria-label="Resumo da demanda" className="flex flex-col gap-3.5">
           <RaioAgrupamento
             metros={demanda.valor.raioAgrupamentoMetros}
+            coordenadas={demanda.valor.posicao}
+            endereco={demanda.valor.endereco}
+            bairro={demanda.valor.bairro}
+            tiles={tiles}
             mapa={
               demanda.valor.posicao === undefined ? undefined : (
                 <MiniMapa
@@ -149,7 +162,7 @@ export async function DetalheDemanda({
                   longitude={demanda.valor.posicao.longitude}
                   raioMetros={demanda.valor.raioAgrupamentoMetros}
                   categoriaCodigo={demanda.valor.categoria.codigo}
-                  tiles={fonteDeTiles()}
+                  tiles={tiles}
                 />
               )
             }

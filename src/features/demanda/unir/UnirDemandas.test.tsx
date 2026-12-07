@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   unirDemandas: vi.fn(),
   buscarCandidatasUniao: vi.fn(),
   irParaEntrar: vi.fn(),
+  avisarSucesso: vi.fn(),
 }));
 
 vi.mock("./actions", () => ({
@@ -16,6 +17,7 @@ vi.mock("./actions", () => ({
   buscarCandidatasUniao: mocks.buscarCandidatasUniao,
 }));
 vi.mock("./navegar", () => ({ irParaEntrar: mocks.irParaEntrar }));
+vi.mock("@/ui/Notificacoes", () => ({ avisarSucesso: mocks.avisarSucesso }));
 
 // The summary group is named by its message (`aria-labelledby`), so the name is the text.
 const aviso = (nome: string | RegExp) => screen.getByRole("group", { name: nome });
@@ -59,6 +61,7 @@ beforeEach(() => {
   mocks.buscarCandidatasUniao.mockReset().mockResolvedValue(lista(A, B));
   mocks.unirDemandas.mockReset().mockResolvedValue(SUCESSO);
   mocks.irParaEntrar.mockReset();
+  mocks.avisarSucesso.mockReset();
 });
 
 async function abrir(props: Partial<UnirDemandasProps> = {}) {
@@ -106,11 +109,6 @@ describe("UnirDemandas: trigger", () => {
     expect(mocks.buscarCandidatasUniao).not.toHaveBeenCalled();
   });
 
-  it("the live region exists before any merge, so the text is announced when it appears", () => {
-    render(<UnirDemandas {...PROPS} />);
-
-    expect(screen.getByRole("status").textContent).toBe("");
-  });
 
   it("closes with Escape and returns focus to the trigger", async () => {
     const { user, gatilho } = await abrir();
@@ -686,15 +684,18 @@ describe("UnirDemandas: submit", () => {
     expect((mocks.unirDemandas.mock.calls[1][1] as FormData).get("versaoOrigem")).toBe("o8");
   });
 
-  it("success closes the dialog, announces it in a live region and refocuses the trigger", async () => {
+  it("success closes the dialog, says it in a toast and refocuses the trigger", async () => {
     const { user, gatilho } = await abrir();
     await escolherEConfirmar(user, /Rua B, 5/);
 
     await user.click(unir());
 
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(screen.getByRole("status").textContent).toBe(SUCESSO.tipo === "sucesso" ? SUCESSO.mensagem : "");
+    expect(mocks.avisarSucesso).toHaveBeenCalledWith(SUCESSO.tipo === "sucesso" ? SUCESSO.mensagem : "", {
+      id: "acao-demanda",
+    });
     expect(document.activeElement).toBe(gatilho);
+    expect(screen.queryByText(/Demandas unidas/)).toBeNull();
   });
 
   it("a conflict stays in the dialog, focused in the summary, and reloads the candidates", async () => {

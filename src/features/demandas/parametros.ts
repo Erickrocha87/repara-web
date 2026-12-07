@@ -7,8 +7,11 @@ import {
   STATUS_ENCERRADOS,
 } from "@/server/painel/dominio";
 
-/** Items per page of the queue (spec A8). */
-export const TAMANHO_PAGINA = 50;
+/** Default items per page of the queue (owner decision 2026-12-04; was 50, spec A8). */
+export const TAMANHO_PAGINA = 10;
+
+/** Page sizes the queue offers. All within the backend's `MAX_TAMANHO_PAGINA` (100). */
+export const OPCOES_TAMANHO_PAGINA = [10, 25, 50, 100] as const;
 
 /** Last page whose offset the backend still accepts. */
 export function ultimaPaginaPermitida(tamanho: number): number {
@@ -28,7 +31,14 @@ export type ParametrosFila = {
   q?: string;
   /** 1-based. */
   pagina: number;
+  /** Items per page, one of `OPCOES_TAMANHO_PAGINA`; absent means `TAMANHO_PAGINA`. */
+  tamanho?: number;
 };
+
+/** Items per page of a queue state (the default when the URL has none). */
+export function tamanhoDaPagina(p: ParametrosFila): number {
+  return p.tamanho ?? TAMANHO_PAGINA;
+}
 
 /** Shape of Next's `searchParams` (and of a `FormData` flattened to strings). */
 export type ParametrosBrutos = Readonly<Record<string, string | string[] | undefined>>;
@@ -133,12 +143,17 @@ export function lerParametrosFila(
     q = undefined;
   }
 
+  // Only the offered sizes; anything else (and the default itself) leaves the field out.
+  const tamanhoBruto = texto(bruto.tamanho);
+  const tamanho = OPCOES_TAMANHO_PAGINA.find((opcao) => String(opcao) === tamanhoBruto);
+
   const paginaBruta = texto(bruto.pagina);
   const paginaPedida =
     paginaBruta !== undefined && /^[1-9]\d{0,5}$/.test(paginaBruta) ? Number(paginaBruta) : 1;
-  const pagina = paginaPedida <= ultimaPaginaPermitida(TAMANHO_PAGINA) ? paginaPedida : 1;
+  const pagina = paginaPedida <= ultimaPaginaPermitida(tamanho ?? TAMANHO_PAGINA) ? paginaPedida : 1;
 
   const resultado: ParametrosFila = { aba, pagina };
+  if (tamanho !== undefined && tamanho !== TAMANHO_PAGINA) resultado.tamanho = tamanho;
   if (situacao !== undefined) resultado.situacao = situacao;
   if (categoria !== undefined) resultado.categoria = categoria;
   if (bairro !== undefined) resultado.bairro = bairro;
@@ -169,11 +184,12 @@ export function hrefDaFila(
   if (p.bairro !== undefined) busca.set("bairro", p.bairro);
   if (p.q !== undefined) busca.set("q", p.q);
   if (p.pagina !== undefined && p.pagina > 1) busca.set("pagina", String(p.pagina));
+  if (p.tamanho !== undefined && p.tamanho !== TAMANHO_PAGINA) busca.set("tamanho", String(p.tamanho));
   const consulta = busca.toString();
   return consulta === "" ? ROTA_FILA : `${ROTA_FILA}?${consulta}`;
 }
 
-/** Whether any filter (not the tab or the page) is active. */
+/** Whether any filter (not the tab, the page or its size) is active. */
 export function temFiltros(p: ParametrosFila): boolean {
   return (
     p.situacao !== undefined ||
@@ -184,7 +200,7 @@ export function temFiltros(p: ParametrosFila): boolean {
 }
 
 export function paraFiltro(p: ParametrosFila): FiltroFila {
-  const filtro: FiltroFila = { aba: p.aba, pagina: p.pagina, tamanho: TAMANHO_PAGINA };
+  const filtro: FiltroFila = { aba: p.aba, pagina: p.pagina, tamanho: tamanhoDaPagina(p) };
   if (p.situacao !== undefined) filtro.status = p.situacao;
   if (p.categoria !== undefined) filtro.categoriaId = p.categoria;
   if (p.bairro !== undefined) filtro.bairro = p.bairro;

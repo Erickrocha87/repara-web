@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 
 import { cn } from "./cn";
 import { Icon } from "./Icon";
@@ -25,6 +25,17 @@ export type DialogProps = {
   title: ReactNode;
   children: ReactNode;
   footer?: ReactNode;
+  /** Width in px, capped at the viewport (default 560). Goes through one CSS variable, so callers never add a second width class. */
+  largura?: number;
+  /**
+   * "tela": full viewport on a dark surface with its own header (title, optional `subtitulo`,
+   * close button named `rotuloFechar`); the children fill the rest. Same focus trap, Esc and
+   * focus return as the default modal. `largura`, `footer` and `className` do not apply.
+   */
+  variante?: "padrao" | "tela";
+  subtitulo?: ReactNode;
+  /** Accessible name of the close button (default "Fechar"). */
+  rotuloFechar?: string;
   className?: string;
 };
 
@@ -41,9 +52,20 @@ export function Dialog({ open, ...rest }: DialogProps) {
   return open ? <OpenDialog {...rest} /> : null;
 }
 
-function OpenDialog({ onClose, title, children, footer, className }: Omit<DialogProps, "open">) {
+function OpenDialog({
+  onClose,
+  title,
+  children,
+  footer,
+  largura = 560,
+  variante = "padrao",
+  subtitulo,
+  rotuloFechar = "Fechar",
+  className,
+}: Omit<DialogProps, "open">) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
+  const tela = variante === "tela";
   // A backdrop click only closes when the press also started on the backdrop,
   // so dragging a text selection out of the dialog does not dismiss it.
   const pressStartedOnBackdrop = useRef(false);
@@ -104,28 +126,55 @@ function OpenDialog({ onClose, title, children, footer, className }: Omit<Dialog
         pressStartedOnBackdrop.current = false;
         if (startedOnBackdrop && event.target === event.currentTarget) onClose();
       }}
-      className={cn(
-        "m-auto w-[min(560px,92vw)] rounded-18 bg-white p-0 text-ink shadow-[0_30px_80px_-20px_rgba(0,0,0,0.45)] backdrop:bg-[rgba(22,32,29,0.42)]",
-        className,
-      )}
+      style={tela ? undefined : ({ "--largura-dialogo": `${largura}px` } as CSSProperties)}
+      className={
+        tela
+          ? "m-0 flex h-dvh max-h-none w-screen max-w-none flex-col overflow-auto bg-tela p-0 text-white backdrop:bg-tela"
+          : cn(
+              "m-auto w-[min(var(--largura-dialogo),94vw)] rounded-16 bg-white p-0 text-ink shadow-[0_24px_64px_-16px_rgba(16,24,21,0.45)] backdrop:bg-[rgba(16,24,21,0.5)]",
+              className,
+            )
+      }
     >
-      <div className="flex items-start justify-between gap-3 px-6 pt-6">
-        <h2 id={titleId} className="text-[21px] font-extrabold tracking-[-0.025em]">
-          {title}
-        </h2>
-        <button
-          type="button"
-          aria-label="Fechar"
-          onClick={onClose}
-          className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-9 text-ink-2 hover:bg-canvas hover:text-ink"
-        >
-          <Icon name="close" />
-        </button>
-      </div>
-      <div className="px-6 pt-5 pb-6">{children}</div>
-      {footer ? (
-        <div className="flex justify-end gap-3 border-t border-line px-6 py-4">{footer}</div>
-      ) : null}
+      {tela ? (
+        <>
+          <div className="flex min-h-[72px] flex-none flex-wrap items-center gap-x-4 gap-y-2 border-b border-tela-linha px-7 py-3">
+            <h2 id={titleId} className="text-[19px] font-extrabold">
+              {title}
+            </h2>
+            {subtitulo ? <p className="text-[15px] text-tela-texto">{subtitulo}</p> : null}
+            <button
+              type="button"
+              aria-label={rotuloFechar}
+              onClick={onClose}
+              className="ml-auto flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full bg-white/16 text-white transition-colors hover:bg-white/28 focus-visible:outline-white! motion-reduce:transition-none"
+            >
+              <Icon name="close" />
+            </button>
+          </div>
+          <div className="flex min-h-0 flex-1 flex-col">{children}</div>
+        </>
+      ) : (
+        <>
+          <div className="flex items-start justify-between gap-3 px-6 pt-6">
+            <h2 id={titleId} className="text-[23px] font-extrabold tracking-[-0.025em]">
+              {title}
+            </h2>
+            <button
+              type="button"
+              aria-label={rotuloFechar}
+              onClick={onClose}
+              className="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-10 text-ink-2 hover:bg-soft hover:text-ink"
+            >
+              <Icon name="close" />
+            </button>
+          </div>
+          <div className="px-6 pt-5 pb-6">{children}</div>
+          {footer ? (
+            <div className="flex flex-wrap items-center justify-end gap-2.5 border-t border-line px-6 py-4">{footer}</div>
+          ) : null}
+        </>
+      )}
     </dialog>
   );
 }

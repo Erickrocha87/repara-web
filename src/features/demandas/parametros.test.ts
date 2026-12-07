@@ -8,6 +8,7 @@ import {
   temCodigoNaUrl,
   temFiltros,
   TAMANHO_PAGINA,
+  tamanhoDaPagina,
   type ParametrosFila,
 } from "./parametros";
 
@@ -64,8 +65,35 @@ describe("lerParametrosFila", () => {
   });
 
   it("accepts the last page within the offset limit and falls back to 1 past it", () => {
-    expect(lerParametrosFila({ pagina: "201" }, COM_BAIRRO).pagina).toBe(201);
-    expect(lerParametrosFila({ pagina: "202" }, COM_BAIRRO).pagina).toBe(1);
+    // Default size 10: offset 10 000 is page 1001.
+    expect(lerParametrosFila({ pagina: "1001" }, COM_BAIRRO).pagina).toBe(1001);
+    expect(lerParametrosFila({ pagina: "1002" }, COM_BAIRRO).pagina).toBe(1);
+    // The limit follows the chosen size.
+    expect(lerParametrosFila({ pagina: "201", tamanho: "50" }, COM_BAIRRO).pagina).toBe(201);
+    expect(lerParametrosFila({ pagina: "202", tamanho: "50" }, COM_BAIRRO).pagina).toBe(1);
+  });
+
+  it("defaults to 10 per page", () => {
+    expect(TAMANHO_PAGINA).toBe(10);
+    expect(tamanhoDaPagina(lerParametrosFila({}, COM_BAIRRO))).toBe(10);
+  });
+
+  it.each(["25", "50", "100"])("reads the offered page size %s", (tamanho) => {
+    const lido = lerParametrosFila({ tamanho }, COM_BAIRRO);
+
+    expect(lido.tamanho).toBe(Number(tamanho));
+    expect(tamanhoDaPagina(lido)).toBe(Number(tamanho));
+  });
+
+  it.each(["10", "0", "7", "101", "1000", "-10", "abc", "25.0", " 25"])(
+    "leaves out the default or a size not offered (%j)",
+    (tamanho) => {
+      expect(lerParametrosFila({ tamanho }, COM_BAIRRO).tamanho).toBeUndefined();
+    },
+  );
+
+  it("ignores a repeated tamanho", () => {
+    expect(lerParametrosFila({ tamanho: ["25", "50"] }, COM_BAIRRO).tamanho).toBeUndefined();
   });
 
   it("cleans q with the backend rules: refused characters out, 100 code points", () => {
@@ -200,6 +228,11 @@ describe("hrefDaFila", () => {
       "/demandas?categoria=2",
     );
   });
+
+  it("keeps a chosen page size and leaves the default out", () => {
+    expect(hrefDaFila({ ...base, tamanho: 25 }, { pagina: 2 })).toBe("/demandas?pagina=2&tamanho=25");
+    expect(hrefDaFila({ ...base, tamanho: 10 })).toBe("/demandas");
+  });
 });
 
 describe("temCodigoNaUrl", () => {
@@ -226,8 +259,9 @@ describe("temCodigoNaUrl", () => {
 });
 
 describe("temFiltros", () => {
-  it("is false for the tab and the page alone", () => {
+  it("is false for the tab, the page and its size alone", () => {
     expect(temFiltros({ aba: "encerradas", pagina: 3 })).toBe(false);
+    expect(temFiltros({ aba: "abertas", pagina: 1, tamanho: 50 })).toBe(false);
   });
 
   it.each([{ situacao: "ABERTA" as const }, { categoria: 1 }, { bairro: "x" }, { q: "x" }])(
@@ -253,6 +287,14 @@ describe("paraFiltro", () => {
       q: "q",
       pagina: 1,
       tamanho: TAMANHO_PAGINA,
+    });
+  });
+
+  it("asks the repository for the chosen page size", () => {
+    expect(paraFiltro({ aba: "abertas", pagina: 3, tamanho: 25 })).toEqual({
+      aba: "abertas",
+      pagina: 3,
+      tamanho: 25,
     });
   });
 });

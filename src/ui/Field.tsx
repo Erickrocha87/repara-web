@@ -18,13 +18,35 @@ export type FieldProps = {
   children: (control: ControlProps) => ReactNode;
 };
 
+// Design ".field": 48 px, inset `ctl` ring, 2 px `foco` ring on focus, 2 px `erro` ring when invalid.
+// The ring is an inset shadow and is the focus indicator, so the global focus outline is turned off
+// (two rings, one inset and one offset, looked broken).
 const CONTROL_CLASSES =
-  "w-full rounded-10 border bg-white px-3 py-2.5 text-[15px] text-ink disabled:opacity-50";
+  "min-h-12 w-full rounded-10 bg-white py-2 pl-3.5 text-[16px] text-ink placeholder:text-ink-3 disabled:opacity-50";
+const ANEL_NORMAL =
+  "shadow-[inset_0_0_0_1px_var(--color-ctl)] hover:shadow-[inset_0_0_0_1px_var(--color-ink-2)] focus:shadow-[inset_0_0_0_2px_var(--color-foco)] focus-visible:outline-none";
+const ANEL_INVALIDO = "shadow-[inset_0_0_0_2px_var(--color-erro)]";
 
-/** Control props win over caller props; a caller's aria-describedby is appended, not replaced. */
-function withExtra(control: ControlProps, extra: string | undefined): ControlProps {
+/**
+ * Classes of the 48 px ring field, for a control that cannot go through `TextField` (the password
+ * input with its toggle button). `direita` is the right padding utility, so no two paddings fight.
+ */
+export function classesDoControle(invalido: boolean, direita = "pr-3.5"): string {
+  return cn(CONTROL_CLASSES, direita, invalido ? ANEL_INVALIDO : ANEL_NORMAL);
+}
+
+/**
+ * Control props win over caller props; a caller's aria-describedby is appended, not replaced. An
+ * absent `aria-invalid` is left out (not set to undefined) so the caller's own value survives.
+ */
+function withExtra(control: ControlProps, extra: string | undefined): Partial<ControlProps> {
+  const { "aria-invalid": invalido, ...resto } = control;
   const merged = [control["aria-describedby"], extra].filter(Boolean).join(" ");
-  return { ...control, "aria-describedby": merged || undefined };
+  return {
+    ...resto,
+    "aria-describedby": merged || undefined,
+    ...(invalido ? { "aria-invalid": invalido } : {}),
+  };
 }
 
 export function Field({ label, hint, error, className, children }: FieldProps) {
@@ -34,7 +56,7 @@ export function Field({ label, hint, error, className, children }: FieldProps) {
   const describedBy = [hint ? hintId : null, error ? errorId : null].filter(Boolean).join(" ");
   return (
     <div className={cn("flex flex-col gap-1.5", className)}>
-      <label htmlFor={id} className="text-[14px] font-bold">
+      <label htmlFor={id} className="text-[14.5px] font-bold">
         {label}
       </label>
       {children({
@@ -43,12 +65,12 @@ export function Field({ label, hint, error, className, children }: FieldProps) {
         "aria-invalid": error ? true : undefined,
       })}
       {hint ? (
-        <p id={hintId} className="text-[13.5px] text-ink-3">
+        <p id={hintId} className="text-[14px] leading-[1.45] text-ink-3">
           {hint}
         </p>
       ) : null}
       {error ? (
-        <p id={errorId} role="alert" className="text-[13.5px] font-semibold text-warn">
+        <p id={errorId} role="alert" className="text-[13.5px] font-semibold text-erro">
           {error}
         </p>
       ) : null}
@@ -73,13 +95,15 @@ export function TextField({
   "aria-describedby": extraDescribedBy,
   ...rest
 }: TextFieldProps) {
+  // The ring also follows a caller's own aria-invalid (a field flagged without text of its own).
+  const invalido = Boolean(error) || rest["aria-invalid"] === true || rest["aria-invalid"] === "true";
   return (
     <Field label={label} hint={hint} error={error} className={fieldClassName}>
       {(control) => (
         <input
           {...rest}
           {...withExtra(control, extraDescribedBy)}
-          className={cn(CONTROL_CLASSES, error ? "border-warn" : "border-line-2", className)}
+          className={cn(classesDoControle(invalido), className)}
         />
       )}
     </Field>
@@ -113,7 +137,7 @@ export function Select({
         <select
           {...rest}
           {...withExtra(control, extraDescribedBy)}
-          className={cn(CONTROL_CLASSES, error ? "border-warn" : "border-line-2", className)}
+          className={cn(classesDoControle(Boolean(error)), className)}
         >
           {options.map((option) => (
             <option key={option.value} value={option.value}>

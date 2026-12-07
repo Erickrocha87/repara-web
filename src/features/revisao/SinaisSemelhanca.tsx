@@ -1,8 +1,9 @@
 import type { CandidataRevisao } from "@/server/painel/dominio";
+import { cn } from "@/ui/cn";
 
 /**
  * Similarity signals of one candidate (spec AC-26): Localização, Imagem, Descrição and
- * Combinado, each as `round(score * 100)%` with a bar AND the text (the bar is decorative, so
+ * Semelhança combinada, each as `round(score * 100)%` with a bar AND the text (the bar is decorative, so
  * colour or length is never the only signal). A missing signal says "Sem dado". Nothing is
  * explained in words: the backend does not produce explanations and none is invented.
  */
@@ -17,33 +18,44 @@ function Sinal({
   rotulo,
   score,
   detalhe,
-  destaque = false,
 }: {
   rotulo: string;
   score: number | undefined;
   detalhe?: string;
-  destaque?: boolean;
 }) {
   const valor = percentual(score);
   return (
-    <li className={destaque ? "flex flex-col gap-2 lg:border-l lg:border-line lg:pl-7" : "flex flex-col gap-2"}>
-      <div className="flex items-baseline justify-between gap-3 text-[14px]">
-        <span className={destaque ? "font-extrabold text-ink" : "font-bold text-ink"}>
-          {rotulo}
-        </span>
-        <span className={destaque ? "font-extrabold tabular-nums text-ink" : "font-bold tabular-nums text-ink"}>
-          {valor === undefined ? <span className="font-normal text-ink-3">Sem dado</span> : `${valor}%`}
+    <li className="flex flex-col justify-center gap-[9px] px-6 py-[18px] lg:border-l lg:border-line">
+      <div className="flex items-baseline justify-between gap-3 text-[15px]">
+        <span className="font-bold text-ink">{rotulo}</span>
+        <span className="font-bold tabular-nums text-ink">
+          {valor === undefined ? <span className="text-[14px] font-bold text-ink-3">Sem dado</span> : `${valor}%`}
         </span>
       </div>
-      <div aria-hidden="true" className="h-2 overflow-hidden rounded-[4px] bg-[#E9EDEB]">
-        {valor === undefined ? null : (
-          <div
-            className={destaque ? "h-full rounded-[4px] bg-situacao-aberta-fg" : "h-full rounded-[4px] bg-ink-2"}
-            style={{ width: `${valor}%` }}
-          />
+      {/* Decorative: the percentage (or "Sem dado") beside it is the signal. */}
+      <div
+        aria-hidden="true"
+        className={cn(
+          "block h-2 overflow-hidden rounded-pill",
+          valor === undefined ? "bg-white shadow-[inset_0_0_0_1px_var(--color-line-2)]" : "bg-soft",
         )}
+      >
+        {valor === undefined ? null : <div className="h-full rounded-pill bg-brand" style={{ width: `${valor}%` }} />}
       </div>
-      {detalhe === undefined ? null : <p className="text-[13.5px] leading-[1.45] text-ink-3">{detalhe}</p>}
+      <p className="min-h-[1.45em] text-[14px] leading-[1.45] text-ink-3">{detalhe}</p>
+    </li>
+  );
+}
+
+/** The combined score: the first cell of the panel, 40 px (it comes last in the list, first on screen). */
+function Combinado({ score }: { score: number }) {
+  const valor = percentual(score);
+  return (
+    <li className="order-first flex flex-col justify-center gap-1 px-6 py-[18px]">
+      <span className="text-[14px] leading-[1.45] font-bold text-ink-2">Semelhança combinada</span>
+      <span className="text-[40px] leading-none font-extrabold tracking-[-0.02em] tabular-nums text-ink">
+        {valor === undefined ? <span className="text-[14px] font-bold text-ink-3">Sem dado</span> : `${valor}%`}
+      </span>
     </li>
   );
 }
@@ -57,7 +69,10 @@ export function textoDeLocalizacao(distanciaMetros: number, raioMetros: number):
 
 export function SinaisSemelhanca({ candidata }: { candidata: CandidataRevisao }) {
   return (
-    <ul aria-label="Sinais de semelhança" className="grid grid-cols-2 gap-7 lg:grid-cols-4">
+    <ul
+      aria-label="Sinais de semelhança"
+      className="grid grid-cols-2 lg:grid-cols-[minmax(0,1.3fr)_repeat(3,minmax(0,1fr))]"
+    >
       <Sinal
         rotulo="Localização"
         score={candidata.scoreLocalizacao}
@@ -65,7 +80,7 @@ export function SinaisSemelhanca({ candidata }: { candidata: CandidataRevisao })
       />
       <Sinal rotulo="Imagem" score={candidata.scoreImagem} />
       <Sinal rotulo="Descrição" score={candidata.scoreDescricao} />
-      <Sinal rotulo="Combinado" score={candidata.scoreFinal} destaque />
+      <Combinado score={candidata.scoreFinal} />
     </ul>
   );
 }

@@ -20,7 +20,7 @@ export const FOTO_DEMO_PNG_BASE64 =
   "iVBORw0KGgoAAAANSUhEUgAAAEAAAAAoCAIAAADBrGu+AAAAfklEQVR42u3XMQrAIAyFYederJujg9frnQriZbqWloRHBzXlhwyiIeYDBU25ltCRci1nb0EDAAAAAAAAAABgAODYt0f4q/ecd741b9UHYG/mt2i1pSBFBgAZoI8BfAX4VxzAGkdIrwAAwIoA3kLzAPwHAAAAAAAAAAA/BoSOC24smhPsm/frAAAAAElFTkSuQmCC";
 
 export const CATEGORIAS_DEMO: readonly Categoria[] = [
-  { id: 1, codigo: "BURACO", nome: "Buraco" },
+  { id: 1, codigo: "BURACO", nome: "Buraco na via" },
   { id: 2, codigo: "ESGOTO", nome: "Esgoto" },
   { id: 3, codigo: "POSTE_CAIDO", nome: "Poste caído" },
   { id: 4, codigo: "DEJETO", nome: "Dejeto" },

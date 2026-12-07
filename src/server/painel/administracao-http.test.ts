@@ -157,70 +157,124 @@ describe("listar (GET /gestor/admin/servidores)", () => {
   });
 });
 
-describe("autorizar (POST /gestor/admin/servidores)", () => {
+const TOKEN_LINK = "A".repeat(20) + "b_-" + "9".repeat(20);
+const LINK = `https://painel.exemplo.test/convite#${TOKEN_LINK}`;
+const EXPIRA = "2026-12-05T12:00:00Z";
+const PENDENTE = {
+  ...LINHA,
+  vinculado: false,
+  convite: { expiraEm: EXPIRA, valido: true },
+};
+const PENDENTE_SEM_LOGIN: Record<string, unknown> = { ...PENDENTE };
+delete PENDENTE_SEM_LOGIN.ultimoLoginEm;
+
+describe("convidar (POST /gestor/admin/servidores/convites)", () => {
   const PEDIDO = { email: EMAIL, papel: "SERVIDOR_PUBLICO" } as const;
+  const RESPOSTA = { servidor: PENDENTE_SEM_LOGIN, emailEnviado: false, link: LINK, expiraEm: EXPIRA };
 
-  it("envia so email e papel como JSON, com o bearer, e 201 e uma linha nova", async () => {
-    const { adm, chamadas } = montar(json(LINHA, 201));
+  it("envia so email e papel como JSON, com o bearer, e 201 e uma linha nova com o link", async () => {
+    const { adm, chamadas } = montar(json(RESPOSTA, 201));
 
-    const r = await adm.autorizar(PEDIDO);
+    const r = await adm.convidar(PEDIDO);
 
-    expect(r).toEqual({ ok: true, valor: { servidor: LINHA, reativado: false } });
-    expect(chamadas[0]?.url).toBe(`${BASE}/gestor/admin/servidores`);
+    expect(r).toEqual({ ok: true, valor: { ...RESPOSTA, novo: true } });
+    expect(chamadas[0]?.url).toBe(`${BASE}/gestor/admin/servidores/convites`);
     expect(chamadas[0]?.init.method).toBe("POST");
     expect(JSON.parse(String(chamadas[0]?.init.body))).toEqual({ email: EMAIL, papel: "SERVIDOR_PUBLICO" });
     expect(cabecalhos(chamadas[0]).Authorization).toBe(`Bearer ${TOKEN}`);
-    expect(cabecalhos(chamadas[0])["Content-Type"]).toBe("application/json");
     expect(chamadas[0]?.init.redirect).toBe("error");
   });
 
-  it("200 e uma linha reativada", async () => {
-    const { adm } = montar(json({ ...LINHA, papel: "ADMINISTRADOR" }, 200));
-    expect(await adm.autorizar({ email: EMAIL, papel: "ADMINISTRADOR" })).toEqual({
+  it("200 e uma linha convidada de novo; e-mail enviado vem sem link", async () => {
+    const { adm } = montar(json({ servidor: PENDENTE_SEM_LOGIN, emailEnviado: true, expiraEm: EXPIRA }, 200));
+    expect(await adm.convidar(PEDIDO)).toEqual({
       ok: true,
-      valor: { servidor: { ...LINHA, papel: "ADMINISTRADOR" }, reativado: true },
+      valor: { servidor: PENDENTE_SEM_LOGIN, emailEnviado: true, expiraEm: EXPIRA, novo: false },
     });
   });
 
-  it("um 2xx fora do contrato (202) e respostaInvalida", async () => {
-    expect(tipo(await montar(json(LINHA, 202)).adm.autorizar(PEDIDO))).toBe("respostaInvalida");
+  it("aceita o link relativo e o de localhost", async () => {
+    for (const link of [`/convite#${TOKEN_LINK}`, `http://localhost:3000/convite#${TOKEN_LINK}`]) {
+      expect(tipo(await montar(json({ ...RESPOSTA, link }, 201)).adm.convidar(PEDIDO))).toBe("ok");
+    }
   });
 
-  it("corpo de sucesso que nao e uma linha e respostaInvalida", async () => {
-    expect(tipo(await montar(json({ ok: true }, 201)).adm.autorizar(PEDIDO))).toBe("respostaInvalida");
+  it.each([
+    ["sem link e sem e-mail", { ...RESPOSTA, link: undefined }],
+    ["link com e-mail enviado", { ...RESPOSTA, emailEnviado: true }],
+    ["link http fora de localhost", { ...RESPOSTA, link: `http://painel.exemplo.test/convite#${TOKEN_LINK}` }],
+    ["link para outra pagina", { ...RESPOSTA, link: `https://painel.exemplo.test/entrar#${TOKEN_LINK}` }],
+    ["token curto", { ...RESPOSTA, link: "https://painel.exemplo.test/convite#curto" }],
+    ["javascript", { ...RESPOSTA, link: `javascript:alert(1)//convite#${TOKEN_LINK}` }],
+    ["sem expiraEm", { ...RESPOSTA, expiraEm: "ontem" }],
+    ["convite malformado", { ...RESPOSTA, servidor: { ...PENDENTE_SEM_LOGIN, convite: { valido: "sim" } } }],
+  ])("%s e respostaInvalida", async (_nome, corpo) => {
+    expect(tipo(await montar(json(corpo, 201)).adm.convidar(PEDIDO))).toBe("respostaInvalida");
+  });
+
+  it("um 2xx fora do contrato (202) e respostaInvalida", async () => {
+    expect(tipo(await montar(json(RESPOSTA, 202)).adm.convidar(PEDIDO))).toBe("respostaInvalida");
   });
 
   it.each([
     [409, "CONFLITO", "conflito"],
     [400, "VALIDACAO_FALHOU", "requisicaoInvalida"],
-    [400, "CORPO_ILEGIVEL", "requisicaoInvalida"],
-    [415, "TIPO_MIDIA_NAO_SUPORTADO", "requisicaoInvalida"],
     [401, "NAO_AUTENTICADO", "naoAutenticado"],
     [403, "ACESSO_NEGADO", "acessoNegado"],
     [429, "LIMITE_EXCEDIDO", "limiteExcedido"],
     [503, "SERVICO_INDISPONIVEL", "servicoIndisponivel"],
   ])("%i %s vira %s sem texto do servidor nem o e-mail", async (status, codigo, esperado) => {
-    const r = await montar(erro(status, codigo)).adm.autorizar(PEDIDO);
+    const r = await montar(erro(status, codigo)).adm.convidar(PEDIDO);
     expect(tipo(r)).toBe(esperado);
     expect(JSON.stringify(r)).not.toContain(MENSAGEM_SERVIDOR);
     expect(JSON.stringify(r)).not.toContain(EMAIL);
   });
 
-  it("400 guarda so o nome do campo rejeitado", async () => {
-    const corpo = {
-      statusCode: 400,
-      message: MENSAGEM_SERVIDOR,
-      internalCode: "VALIDACAO_FALHOU",
-      response: [{ campo: "email", mensagem: "TEXTO-DO-VALIDADOR" }],
-    };
-    const r = await montar(json(corpo, 400)).adm.autorizar(PEDIDO);
-    expect(r).toEqual({ ok: false, falha: { tipo: "requisicaoInvalida", campos: ["email"] } });
-  });
-
   it("nao repete a chamada sozinho (mutacao nao e idempotente aqui)", async () => {
     const { adm, chamadas } = montar(erro(503, "SERVICO_INDISPONIVEL"));
-    await adm.autorizar(PEDIDO);
+    await adm.convidar(PEDIDO);
     expect(chamadas).toHaveLength(1);
+  });
+});
+
+describe("reenviar, cancelar e nova senha", () => {
+  const GERADO = { servidor: PENDENTE_SEM_LOGIN, emailEnviado: false, link: LINK, expiraEm: EXPIRA };
+
+  it("reenviar e POST /{id}/convite, sem corpo, e le o link", async () => {
+    const { adm, chamadas } = montar(json(GERADO));
+    expect(await adm.reenviarConvite(41)).toEqual({ ok: true, valor: GERADO });
+    expect(chamadas[0]?.url).toBe(`${BASE}/gestor/admin/servidores/41/convite`);
+    expect(chamadas[0]?.init.method).toBe("POST");
+    expect(chamadas[0]?.init.body).toBeUndefined();
+  });
+
+  it("cancelar e DELETE /{id}/convite e 204 e sucesso", async () => {
+    const { adm, chamadas } = montar(new Response(null, { status: 204 }));
+    expect(await adm.cancelarConvite(41)).toEqual({ ok: true, valor: undefined });
+    expect(chamadas[0]?.url).toBe(`${BASE}/gestor/admin/servidores/41/convite`);
+    expect(chamadas[0]?.init.method).toBe("DELETE");
+  });
+
+  it("nova senha e POST /{id}/redefinicao e le o link", async () => {
+    const ativo: Record<string, unknown> = { ...LINHA };
+    delete ativo.ultimoLoginEm;
+    const corpo = { servidor: ativo, emailEnviado: true, expiraEm: EXPIRA };
+    const { adm, chamadas } = montar(json(corpo));
+    expect(await adm.gerarRedefinicao(41)).toEqual({ ok: true, valor: corpo });
+    expect(chamadas[0]?.url).toBe(`${BASE}/gestor/admin/servidores/41/redefinicao`);
+  });
+
+  it.each([0, -1, 1.5, Number.NaN])("id %s nao sai do painel", async (id) => {
+    const { adm, chamadas } = montar(json(GERADO));
+    expect(tipo(await adm.reenviarConvite(id))).toBe("requisicaoInvalida");
+    expect(tipo(await adm.cancelarConvite(id))).toBe("requisicaoInvalida");
+    expect(tipo(await adm.gerarRedefinicao(id))).toBe("requisicaoInvalida");
+    expect(chamadas).toHaveLength(0);
+  });
+
+  it("409 e conflito", async () => {
+    expect(tipo(await montar(erro(409, "CONFLITO")).adm.reenviarConvite(41))).toBe("conflito");
+    expect(tipo(await montar(erro(409, "CONFLITO")).adm.gerarRedefinicao(41))).toBe("conflito");
   });
 });
 

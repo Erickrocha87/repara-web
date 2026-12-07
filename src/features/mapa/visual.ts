@@ -12,7 +12,7 @@ const CORES: ReadonlyMap<string, string> = new Map([
 ]);
 
 /** Unknown category (the backend may add one): ink-2. */
-const COR_GENERICA = "#4E5A56";
+const COR_GENERICA = "#44504C";
 
 export function corDaCategoria(codigo: string): string {
   return CORES.get(codigo) ?? COR_GENERICA;
@@ -21,16 +21,19 @@ export function corDaCategoria(codigo: string): string {
 const GLIFOS: ReadonlyMap<string, string> = new Map([
   [
     "BURACO",
-    '<path d="M3 18.5h18"/><path d="M5.6 13.6c.4-2.1 3-3.5 6.3-3.5 3.4 0 6.1 1.4 6.6 3.3.4 1.8-2 3-6.5 3s-6.8-1-6.4-2.8Z"/><path d="M12 10.1 11.2 6.6M15.9 10.8l1.7-2.4M8.1 11 6.3 8.9"/>',
+    '<path d="M4.5 21 9.2 3M19.5 21 14.8 3"/><path d="M12 3v2.2M12 18.6V21"/><ellipse cx="12" cy="12.4" rx="4.4" ry="2.5"/><path d="M9.2 13.4c1.6.9 4 .9 5.6 0"/>',
   ],
-  ["ESGOTO", '<circle cx="12" cy="12" r="8.5"/><path d="M6.2 9h11.6M4.6 12h14.8M6.2 15h11.6"/>'],
+  [
+    "ESGOTO",
+    '<ellipse cx="12" cy="17" rx="8" ry="3.2"/><path d="M8.5 17h7M10 15.4h4M10 18.6h4"/><path d="M12 4c1.7 2.1 2.6 3.5 2.6 4.8a2.6 2.6 0 0 1-5.2 0C9.4 7.5 10.3 6.1 12 4Z"/><path d="M6.4 9c.9 1.1 1.4 1.9 1.4 2.6a1.4 1.4 0 0 1-2.8 0c0-.7.5-1.5 1.4-2.6Z"/><path d="M17.6 9c.9 1.1 1.4 1.9 1.4 2.6a1.4 1.4 0 0 1-2.8 0c0-.7.5-1.5 1.4-2.6Z"/>',
+  ],
   [
     "POSTE_CAIDO",
-    '<path d="M3 20.5h8"/><path d="M6.5 20.5 15.8 6"/><path d="M15.8 6l3.7 1.7"/><path d="M18.3 7.2l-1 2.5 2.4 1 1-2.5"/>',
+    '<path d="M3 20.5h18"/><path d="M6 20.5v-2L15.6 7l3 1.3"/><path d="m18.2 8.1 2.6 1.1-1 2.3-2.4-1Z"/><path d="M10.4 4.2a9 9 0 0 1 3.4-.4M7.4 6.7a9 9 0 0 1 1.6-1.5"/>',
   ],
   [
     "DEJETO",
-    '<path d="M9 3.8c1 .9 2 1.4 3 1.4s2-.5 3-1.4"/><path d="M10 6.4h4"/><path d="M10 6.4C6.7 8.2 5 11.4 5 14.6 5 18.2 7.9 20.4 12 20.4s7-2.2 7-5.8c0-3.2-1.7-6.4-5-8.2"/>',
+    '<path d="m9.6 3.8 2.4 2.4 2.4-2.4"/><path d="M9.8 7.2h4.4"/><path d="M9.8 7.2C6.6 9 5 12 5 15.1 5 18.7 7.9 20.6 12 20.6s7-1.9 7-5.5c0-3.1-1.6-6.1-4.8-7.9"/><path d="M10.4 12c.7 1.6.6 3.6-.3 5.2"/>',
   ],
 ]);
 

@@ -1,6 +1,7 @@
 "use client";
 
 import { ROTA_SESSAO_EXPIRADA } from "@/features/demandas/ErroDaFila";
+import { Icon } from "@/ui/Icon";
 import { ErrorState } from "@/ui/States";
 
 /**
@@ -23,11 +24,20 @@ export function ErroDaDemanda({
     return (
       <div
         role="alert"
-        className="flex flex-col items-center gap-2 rounded-14 border border-line-2 bg-white px-6 py-10 text-center"
+        className="flex flex-col items-center gap-2 rounded-14 bg-white px-6 py-10 text-center shadow-[inset_0_0_0_1px_var(--color-line)]"
       >
-        <p className="text-[16px] font-bold text-warn">{titulo}</p>
-        <p className="text-[14.5px] text-ink-2">{mensagem}</p>
-        <a href={ROTA_SESSAO_EXPIRADA} className="mt-2 text-[14.5px] font-bold text-brand underline">
+        <span
+          aria-hidden="true"
+          className="mb-1 flex size-12 items-center justify-center rounded-full bg-erro-bg text-erro"
+        >
+          <Icon name="alert" size={24} />
+        </span>
+        <p className="text-[17px] font-bold text-erro">{titulo}</p>
+        <p className="max-w-[44ch] text-[15px] text-ink-2">{mensagem}</p>
+        <a
+          href={ROTA_SESSAO_EXPIRADA}
+          className="mt-2 inline-flex min-h-11 items-center justify-center rounded-10 bg-brand px-[18px] text-[15px] font-bold text-white hover:bg-brand-hover"
+        >
           Entrar novamente
         </a>
       </div>

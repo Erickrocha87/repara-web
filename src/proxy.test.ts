@@ -159,6 +159,14 @@ describe("/entrar e Server Actions", () => {
     expect(seguiu(proxy(requisicao("/entrar/google/retorno?code=C&state=S")))).toBe(true);
   });
 
+  it("/convite (pagina do link de convite) e publica, mas so o caminho exato", () => {
+    expect(seguiu(proxy(requisicao("/convite")))).toBe(true);
+    expect(seguiu(proxy(requisicao("/convite", { cookie: "lixo" })))).toBe(true);
+    expect(proxy(requisicao("/convite")).headers.get("Cache-Control")).toBe("no-store");
+    expect(seguiu(proxy(requisicao("/convite/outra")))).toBe(false);
+    expect(seguiu(proxy(requisicao("/convites")))).toBe(false);
+  });
+
   it.each([
     ["lixo", "lixo"],
     ["vencido", cookieValido(Math.floor(Date.now() / 1000) - 5)],

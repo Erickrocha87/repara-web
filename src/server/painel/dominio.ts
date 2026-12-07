@@ -24,7 +24,14 @@ export function papelPermitidoNoPainel(papel: Papel): boolean {
   return PAPEIS_DO_PAINEL.includes(papel);
 }
 
-export type Gestor = { nome: string; papel: Papel };
+/**
+ * The signed-in manager. `fotoVersao`: when the profile photo last changed (ISO-8601), absent
+ * without a photo (the initials are shown); only `GET /gestor/me` carries it.
+ */
+export type Gestor = { nome: string; papel: Papel; fotoVersao?: string };
+
+/** The caller's own profile ("Meu perfil", backend V19). The e-mail is read-only. */
+export type PerfilDoGestor = { nome: string; email: string; papel: Papel; fotoVersao?: string };
 
 /** Opaque backend session token. Server only; never reaches a Client Component. */
 export type TokenSessao = string;
@@ -36,32 +43,33 @@ export type SessaoGestor = {
   gestor: Gestor;
 };
 
-/**
- * Start of a sign-in (`POST /gestor/sessao/nonce`): `nonce` goes to Google as
- * the OAuth `nonce`; `vinculo` is a secret that only the sealed login cookie
- * holds and that is sent back with the ID token. `expiraEm` is ISO-8601 UTC.
- */
-export type InicioLogin = { nonce: string; vinculo: string; expiraEm: string };
-
-/** The ID token the server obtained from Google and the `vinculo` of its nonce. */
-export type PedidoEntrada = { idToken: string; vinculo: string };
-
 /** E-mail and password sign-in (`POST /gestor/sessao/senha`). Never logged, never in a URL. */
 export type PedidoEntradaSenha = { email: string; senha: string };
 
 /**
- * Stand-in "ID token" of demo mode, where nothing contacts Google. Only the demo
- * implementation accepts it; the real backend rejects it as an invalid token.
+ * A staff link (V18): its token (43 base64url characters, read from the URL fragment by the page)
+ * and, to accept it, the new password.
  */
-export const ID_TOKEN_DEMO = "demo-sem-google";
+export type PedidoConvite = { token: string };
+export type PedidoAceiteConvite = { token: string; senha: string };
+
+/** What the link page may show before the password is created. */
+export type ConsultaConvite = {
+  tipo: "CONVITE" | "REDEFINICAO";
+  papel: PapelAutorizavel;
+  emailMascarado: string;
+  /** When the link stops working (ISO-8601 UTC); absent on an older backend. */
+  expiraEm?: string;
+};
 
 /**
  * A staff member of the allowlist (`GET /gestor/admin/servidores`, backend
- * `GestorAdminResource`; PW5). `vinculado`: the Google account was linked (first
- * login done). `eu`: this row is the signed-in manager's own (the backend derives it from the
- * token; an older backend that omits it reads as `false`). `ultimoLoginEm` is absent until the
- * first login. Dates are ISO-8601 UTC. The backend never returns the Google `sub` nor who
- * authorized the row.
+ * `GestorAdminResource`; PW5, access by invitation V18). `vinculado`: the invitation was accepted
+ * (the person can sign in). `convite`: only on a pending row (active, not accepted): when its open
+ * invitation expires (absent when there is none) and whether it still works. `eu`: this row is the
+ * signed-in manager's own (the backend derives it from the token). `ultimoLoginEm` is absent until
+ * the first login. Dates are ISO-8601 UTC. The backend never returns the Google `sub`, who
+ * authorized the row, tokens or links.
  */
 export type Servidor = {
   id: number;
@@ -73,7 +81,11 @@ export type Servidor = {
   eu: boolean;
   criadoEm: string;
   ultimoLoginEm?: string;
+  convite?: ConvitePendente;
 };
+
+/** The pending invitation of a row: `expiraEm` absent when no link is open. */
+export type ConvitePendente = { expiraEm?: string; valido: boolean };
 
 /** Roles an administrator may grant (`USUARIO` is a backend `400`). Case-sensitive on the wire. */
 export type PapelAutorizavel = "SERVIDOR_PUBLICO" | "ADMINISTRADOR";
@@ -85,8 +97,20 @@ export const PAPEIS_AUTORIZAVEIS: readonly PapelAutorizavel[] = [
 
 export type AutorizarServidor = { email: string; papel: PapelAutorizavel };
 
-/** `201` is a new row, `200` a deactivated row that was reactivated. */
-export type ServidorAutorizado = { servidor: Servidor; reativado: boolean };
+/**
+ * A staff link just made (invite, resend, new password). `emailEnviado`: the e-mail went out.
+ * `link`: present only when it did not, for the administrator to copy once; it may be relative
+ * (`/convite#…`) when the backend has no panel URL. `expiraEm`: when the link stops working.
+ */
+export type LinkGerado = {
+  servidor: Servidor;
+  emailEnviado: boolean;
+  link?: string;
+  expiraEm: string;
+};
+
+/** `novo`: `201`, a new row; otherwise a pending or deactivated row invited again (`200`). */
+export type ServidorConvidado = LinkGerado & { novo: boolean };
 
 export type Categoria = { id: number; codigo: string; nome: string };
 
@@ -312,7 +336,9 @@ export type OcorrenciaEmRevisao = {
   /** Whether the author has an account. The identity is never exposed (A3). */
   identificada: boolean;
   imagens: readonly ImagemRef[];
+  /** Approximate street and neighbourhood of the snapped point (backend V17); absent until filled. */
   endereco?: string;
+  bairro?: string;
 };
 
 export type CandidataRevisao = {

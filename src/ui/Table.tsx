@@ -10,7 +10,7 @@ export function Table({
   ...rest
 }: TableHTMLAttributes<HTMLTableElement> & { caption: ReactNode }) {
   return (
-    <table className={cn("w-full border-collapse text-left text-[14.5px]", className)} {...rest}>
+    <table className={cn("w-full border-collapse text-left text-[15px]", className)} {...rest}>
       <caption className="sr-only">{caption}</caption>
       {children}
     </table>
@@ -27,12 +27,18 @@ export function Th({
   return (
     <th
       scope={scope}
-      className={cn("h-11 border-b border-line px-4 text-[13px] font-semibold whitespace-nowrap text-ink-3", className)}
+      className={cn(
+        "border-b border-line px-4 text-left font-bold",
+        scope === "col"
+          ? "h-11 bg-head text-[13px] whitespace-nowrap text-ink-3"
+          : "h-16 text-[14.5px] text-ink",
+        className,
+      )}
       {...rest}
     />
   );
 }
 
 export function Td({ className, ...rest }: HTMLAttributes<HTMLTableCellElement>) {
-  return <td className={cn("h-[60px] border-b border-line px-4 align-middle", className)} {...rest} />;
+  return <td className={cn("h-16 border-b border-line px-4 align-middle", className)} {...rest} />;
 }

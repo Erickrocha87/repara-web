@@ -48,6 +48,29 @@ describe("TabelaFila", () => {
     ).toEqual(["Abrir demanda 30", "Abrir demanda 10", "Abrir demanda 20"]);
   });
 
+  it("shows 'Posição' with ordinals when the rank is the page offset (C6)", () => {
+    render(<TabelaFila itens={[demanda(30), demanda(10)]} inicio={50} agora={AGORA} posicaoOrdinal />);
+
+    expect(screen.getAllByRole("columnheader")[0]!.textContent).toBe("Posição");
+    expect([1, 2].map((i) => celulas(i)[0]!.textContent)).toEqual(["51º", "52º"]);
+  });
+
+  it("keeps '#' and plain numbers by default", () => {
+    render(<TabelaFila itens={[demanda(30)]} inicio={0} agora={AGORA} />);
+
+    expect(screen.getAllByRole("columnheader")[0]!.textContent).toBe("#");
+    expect(celulas(1)[0]!.textContent).toBe("1");
+  });
+
+  it("makes the whole row the click target through a stretched link on the Problema cell", () => {
+    render(<TabelaFila itens={[demanda(42)]} inicio={0} agora={AGORA} />);
+
+    const link = screen.getByRole("link", { name: "Abrir demanda 42: Buraco" });
+    expect(link.className).toContain("after:absolute");
+    expect(link.className).toContain("after:inset-0");
+    expect(link.closest("tr")?.className).toContain("relative");
+  });
+
   it("links the categoria cell and the chevron to /demandas/{id}", () => {
     render(<TabelaFila itens={[demanda(42)]} inicio={0} agora={AGORA} />);
 

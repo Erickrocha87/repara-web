@@ -5,9 +5,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { EstadoSituacao } from "./estado";
 import { AlterarSituacao, type AlterarSituacaoProps } from "./AlterarSituacao";
 
-const mocks = vi.hoisted(() => ({ alterarSituacao: vi.fn() }));
+const mocks = vi.hoisted(() => ({ alterarSituacao: vi.fn(), avisarSucesso: vi.fn() }));
 
 vi.mock("./actions", () => ({ alterarSituacao: mocks.alterarSituacao }));
+vi.mock("@/ui/Notificacoes", () => ({ avisarSucesso: mocks.avisarSucesso }));
 
 const PROPS: AlterarSituacaoProps = {
   demandaId: 42,
@@ -25,17 +26,25 @@ const SUCESSO: EstadoSituacao = {
 
 beforeEach(() => {
   mocks.alterarSituacao.mockReset().mockResolvedValue(SUCESSO);
+  mocks.avisarSucesso.mockReset();
 });
 
 async function abrir(props: Partial<AlterarSituacaoProps> = {}) {
   const user = userEvent.setup();
-  const resultado = render(<AlterarSituacao {...PROPS} {...props} />);
-  const gatilho = screen.getByRole("button", { name: "Alterar situação" });
+  const todas = { ...PROPS, ...props };
+  const resultado = render(<AlterarSituacao {...todas} />);
+  // C8: a closed demanda that can be reopened names the trigger "Reabrir demanda".
+  const reabre = (todas.status === "RESOLVIDA" || todas.status === "REJEITADA") && todas.transicoes.length > 0;
+  const gatilho = screen.getByRole("button", { name: reabre ? "Reabrir demanda" : "Alterar situação" });
   await user.click(gatilho);
   return { user, gatilho, ...resultado };
 }
 
-const salvar = () => screen.getByRole("button", { name: /Salvar situação/ }) as HTMLButtonElement;
+// C8: inside the dialog, the submit reads "Reabrir demanda" on a closed demanda (the trigger has the same name).
+const salvar = () =>
+  within(screen.getByRole("dialog")).getByRole("button", {
+    name: /Salvar situação|Reabrir demanda/,
+  }) as HTMLButtonElement;
 
 describe("AlterarSituacao: trigger", () => {
   it("is enabled for an open demanda and opens a labelled dialog with the current status", async () => {
@@ -92,7 +101,7 @@ describe("AlterarSituacao: trigger", () => {
     expect(depois.disabled).toBe(false);
     expect(depois.getAttribute("aria-disabled")).toBe("true");
     expect(document.activeElement).toBe(depois);
-    expect(screen.getByRole("status").textContent).toBe("Situação alterada para Resolvida.");
+    expect(mocks.avisarSucesso).toHaveBeenCalledWith("Situação alterada para Resolvida.", { id: "acao-demanda" });
   });
 });
 
@@ -293,21 +302,17 @@ describe("AlterarSituacao: form", () => {
 });
 
 describe("AlterarSituacao: result", () => {
-  it("success closes the dialog, announces the change in a live region and refocuses the trigger", async () => {
+  it("success closes the dialog, says it in a toast and refocuses the trigger", async () => {
     const { user, gatilho } = await abrir();
     await user.click(screen.getByRole("radio", { name: /Resolvida/ }));
 
     await user.click(salvar());
 
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(screen.getByRole("status").textContent).toBe("Situação alterada para Resolvida.");
+    expect(mocks.avisarSucesso).toHaveBeenCalledWith("Situação alterada para Resolvida.", { id: "acao-demanda" });
     expect(document.activeElement).toBe(gatilho);
-  });
-
-  it("the live region exists before the change, so the text is announced when it appears", () => {
-    render(<AlterarSituacao {...PROPS} />);
-
-    expect(screen.getByRole("status").textContent).toBe("");
+    // Owner decision (2026-12-04): no line under the button, it broke the header.
+    expect(screen.queryByText(/Situação alterada/)).toBeNull();
   });
 
   it("a conflict stays in the dialog with the app message, focused in an alert", async () => {
@@ -326,7 +331,7 @@ describe("AlterarSituacao: result", () => {
     expect(alerta.textContent).toContain("Esta demanda mudou enquanto você editava.");
     expect(document.activeElement).toBe(alerta);
     expect(screen.getByRole("dialog")).toBeTruthy();
-    expect(screen.queryByRole("status")?.textContent).toBe("");
+    expect(mocks.avisarSucesso).not.toHaveBeenCalled();
   });
 
   it("a protocol error shows on the field, wired for assistive tech, and takes focus", async () => {
@@ -408,6 +413,17 @@ describe("AlterarSituacao: reopening", () => {
       "EM_ANDAMENTO",
     ]);
     expect(screen.queryByLabelText("Motivo da reabertura")).toBeNull();
+    // C8: the dialog and its submit say "Reabrir demanda", not "Alterar situação".
+    expect(screen.getByRole("dialog", { name: "Reabrir demanda" })).toBeTruthy();
+    expect(salvar().textContent).toBe("Reabrir demanda");
+    expect(screen.queryByRole("button", { name: /Salvar situação/ })).toBeNull();
+  });
+
+  it("an open demanda keeps 'Alterar situação' and 'Salvar situação' (C8 only wording for reopening)", async () => {
+    await abrir();
+
+    expect(screen.getByRole("dialog", { name: "Alterar situação" })).toBeTruthy();
+    expect(salvar().textContent).toBe("Salvar situação");
   });
 
   it("a closed demanda without transitions is disabled and says there is none", () => {

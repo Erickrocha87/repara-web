@@ -1,79 +1,79 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useRef, useState } from "react";
 
 import type { Servidor } from "@/server/painel/dominio";
+import { avisarSucesso } from "@/ui/Notificacoes";
 import { EmptyState } from "@/ui/States";
 
-import { DialogoDesativar } from "./DialogoDesativar";
+import { DialogoAcao, type AlvoDaAcao } from "./DialogoAcao";
+import { DialogoLink } from "./DialogoLink";
+import type { LinkParaCopiar } from "./estado";
 import { FormularioAutorizacao } from "./FormularioAutorizacao";
 import { TabelaServidores } from "./TabelaServidores";
 
-type Aviso = { numero: number; mensagem: string };
+/**
+ * "Convite enviado para o e-mail da pessoa. O link vale 1 dia…" becomes the toast's title (the
+ * first sentence) and its description (the rest).
+ */
+export function partesDoAviso(mensagem: string): { titulo: string; descricao?: string } {
+  const fim = mensagem.indexOf(". ");
+  if (fim < 0) return { titulo: mensagem };
+  return { titulo: mensagem.slice(0, fim + 1), descricao: mensagem.slice(fim + 2) };
+}
 
 /**
- * Interactive part of `/admin/servidores`: the authorization form, the list and the single
- * confirmation dialog. It receives plain data only (never a token or a repository); the
- * mutations are Server Actions that re-check the session and the role.
+ * Interactive part of `/admin/servidores`: the invitation form, the list, the single confirmation
+ * dialog of the row actions and the dialog of a link to copy (when the e-mail did not go out). It
+ * receives plain data only (never a token or a repository); the mutations are Server Actions that
+ * re-check the session and the role.
  *
- * The success notice lives here, not in a form or a row: the action refreshes the list and a
- * deactivated row loses its button, so the element that had focus may be gone. A focused group
- * named by its message (`aria-labelledby`) is the one announcement (it is not also a live
- * region) and gives focus a place to land; a new notice is a new element, so it takes focus again.
+ * A success is a toast (the toaster owns the live region that announces it). A row action
+ * refreshes the list and its button may be gone (a deactivated row loses "Desativar"), so focus
+ * goes back to the list, which is focusable for that.
  */
 export function AreaServidores({ servidores }: { servidores: readonly Servidor[] }) {
-  const [aviso, setAviso] = useState<Aviso | undefined>(undefined);
-  const [alvo, setAlvo] = useState<Servidor | undefined>(undefined);
-  const contador = useRef(0);
-  const regiao = useRef<HTMLDivElement>(null);
-  const idMensagem = useId();
+  const [alvo, setAlvo] = useState<AlvoDaAcao | undefined>(undefined);
+  const [link, setLink] = useState<LinkParaCopiar | undefined>(undefined);
+  const lista = useRef<HTMLDivElement>(null);
 
-  const anunciar = (mensagem: string) => {
-    contador.current += 1;
-    setAviso({ numero: contador.current, mensagem });
+  const anunciar = (mensagem: string, novoLink?: LinkParaCopiar) => {
+    const { titulo, descricao } = partesDoAviso(mensagem);
+    avisarSucesso(titulo, { id: "servidores", duracao: 6000, ...(descricao === undefined ? {} : { descricao }) });
+    // The link dialog takes focus; closing it returns to the page.
+    setLink(novoLink);
   };
-
-  useEffect(() => {
-    if (aviso !== undefined) regiao.current?.focus();
-  }, [aviso]);
 
   return (
     <div className="flex flex-col gap-6">
-      {aviso === undefined ? null : (
-        <div
-          key={aviso.numero}
-          ref={regiao}
-          role="group"
-          aria-labelledby={idMensagem}
-          tabIndex={-1}
-          className="rounded-12 border border-line bg-canvas p-4 text-[14.5px] font-bold text-brand"
-        >
-          <p id={idMensagem}>{aviso.mensagem}</p>
-        </div>
-      )}
-
       <FormularioAutorizacao onSucesso={anunciar} />
 
-      {servidores.length === 0 ? (
-        <EmptyState title="Nenhum servidor autorizado." />
-      ) : (
-        <TabelaServidores
-          servidores={servidores}
-          onDesativar={(servidor) => {
-            setAviso(undefined);
-            setAlvo(servidor);
-          }}
-        />
-      )}
+      <div ref={lista} tabIndex={-1} aria-label="Lista de servidores" className="outline-none">
+        {servidores.length === 0 ? (
+          <EmptyState title="Nenhum servidor convidado." />
+        ) : (
+          <TabelaServidores servidores={servidores} onAcao={(servidor, acao) => setAlvo({ servidor, acao })} />
+        )}
+      </div>
 
-      <DialogoDesativar
-        servidor={alvo}
+      <DialogoAcao
+        alvo={alvo}
         onFechar={() => setAlvo(undefined)}
-        onSucesso={(mensagem) => {
+        onSucesso={(mensagem, novoLink) => {
           setAlvo(undefined);
-          anunciar(mensagem);
+          anunciar(mensagem, novoLink);
+          // The dialog gives focus back to the row's button; when the refreshed row no longer has
+          // it, focus would fall to the page: the list takes it instead.
+          if (novoLink === undefined) {
+            window.setTimeout(() => {
+              const ativo = document.activeElement;
+              if (ativo === null || ativo === document.body || !ativo.isConnected) lista.current?.focus();
+            }, 300);
+          }
         }}
       />
+
+      <DialogoLink link={link} onFechar={() => setLink(undefined)} />
     </div>
   );
 }

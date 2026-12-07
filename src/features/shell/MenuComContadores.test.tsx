@@ -29,7 +29,7 @@ describe("MenuComContadores", () => {
       }),
     );
 
-    expect(screen.getByRole("link", { name: /Fila de demandas/ }).textContent).toContain("59");
+    expect(screen.getByRole("link", { name: /Em revisão/ }).textContent).toContain("4");
   });
 
   it("shows the Servidores entry only when told the manager is an administrator", async () => {
@@ -47,7 +47,7 @@ describe("MenuComContadores", () => {
       await MenuComContadores({ repositorio: repositorioCom(falhou({ tipo: "servidor" })) }),
     );
 
-    const link = screen.getByRole("link", { name: "Fila de demandas" });
+    const link = screen.getByRole("link", { name: "Em revisão" });
     expect(link.textContent).not.toMatch(/\d/);
     expect(screen.queryByRole("alert")).toBeNull();
   });
@@ -59,7 +59,7 @@ describe("MenuComContadores", () => {
 
     const { container } = render(await MenuComContadores({ repositorio }));
 
-    const link = screen.getByRole("link", { name: "Fila de demandas" });
+    const link = screen.getByRole("link", { name: "Em revisão" });
     expect(link.textContent).not.toMatch(/\d/);
     expect(container.textContent).not.toContain("SEGREDO");
   });

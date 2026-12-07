@@ -9,7 +9,7 @@ import type { ErroDeConfiguracaoPainel } from "@/server/painel/erro-configuracao
 export function PaginaErroDeConfiguracao({ erro }: { erro: ErroDeConfiguracaoPainel }) {
   return (
     <main className="mx-auto max-w-xl p-8">
-      <h1 className="text-[28px] font-extrabold tracking-[-0.03em] text-ink">
+      <h1 className="text-[30px] font-extrabold tracking-[-0.03em] text-ink">
         {erro.titulo}
       </h1>
       <p className="mt-3 text-[15px] text-ink-2">{erro.mensagem}</p>
@@ -18,7 +18,7 @@ export function PaginaErroDeConfiguracao({ erro }: { erro: ErroDeConfiguracaoPai
           {erro.detalhes.map((detalhe) => (
             <li
               key={detalhe.variavel}
-              className="rounded-[10px] border border-line bg-white p-4 text-sm text-ink"
+              className="rounded-14 bg-white p-4 text-sm text-ink shadow-[inset_0_0_0_1px_var(--color-line)]"
             >
               <code className="font-bold">{detalhe.variavel}</code>
               <span className="block text-ink-2">{detalhe.mensagem}</span>

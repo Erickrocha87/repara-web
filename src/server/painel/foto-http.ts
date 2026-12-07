@@ -110,83 +110,95 @@ function falhaDoStatus(
   return mapearErro(status, envelope, retryAfter);
 }
 
-export function criarFotoHttp(opcoes: OpcoesFotoHttp, token: TokenSessao): FotosDoPainel {
+/**
+ * GET of one photo of the backend (`caminho`, an already validated path) with the caller's bearer:
+ * fixed origin, `redirect: "error"`, no cache, one timeout, a byte cap while streaming, and the
+ * bytes checked against the declared type. Shared by the occurrence photos and the profile photo.
+ */
+export async function baixarFoto(
+  opcoes: OpcoesFotoHttp,
+  token: TokenSessao,
+  caminho: string,
+  rotaLog: string,
+): Promise<Resultado<FotoBytes>> {
   const agora = opcoes.agora ?? (() => Date.now());
+  const inicio = agora();
+  const registrar = (parcial: Pick<EventoDeLog, "status" | "internalCode">): void => {
+    try {
+      opcoes.registrar?.({
+        metodo: "GET",
+        rota: rotaLog,
+        duracaoMs: agora() - inicio,
+        ...parcial,
+      });
+    } catch {
+      // Logging must never break the adapter, which never throws.
+    }
+  };
+  const terminar = (
+    falha: PainelFailure,
+    parcial: Pick<EventoDeLog, "status" | "internalCode"> = {},
+  ): Resultado<never> => {
+    registrar(parcial);
+    return falhou(falha);
+  };
 
+  let status: number | undefined;
+  try {
+    const base = opcoes.baseUrl.replace(/\/+$/, "");
+    const resposta = await opcoes.fetch(`${base}${caminho}`, {
+      method: "GET",
+      headers: { Accept: "image/jpeg, image/png", Authorization: `Bearer ${token}` },
+      cache: "no-store",
+      // A redirect would forward the bearer token to another host.
+      redirect: "error",
+      // Also aborts a body that stalls while it is being read.
+      signal: AbortSignal.timeout(TIMEOUT_FOTO_MS),
+    });
+    status = resposta.status;
+
+    if (status !== 200) {
+      const envelope = await lerEnvelopeDeFalha(resposta);
+      return terminar(falhaDoStatus(status, envelope, resposta.headers.get("Retry-After")), {
+        status,
+        ...(envelope?.internalCode === undefined
+          ? {}
+          : { internalCode: envelope.internalCode }),
+      });
+    }
+
+    const tipo = lerTipoDeFoto(
+      (resposta.headers.get("Content-Type") ?? "").split(";")[0].trim().toLowerCase(),
+    );
+    // The declared length only refuses early; the cap on the stream is what counts.
+    const declarado = Number(resposta.headers.get("Content-Length") ?? "0");
+    if (tipo === undefined || declarado > MAX_BYTES_FOTO) {
+      await descartar(resposta);
+      return terminar({ tipo: "respostaInvalida" }, { status });
+    }
+
+    const bytes = await lerBytesLimitados(resposta, MAX_BYTES_FOTO);
+    if (bytes === null) return terminar({ tipo: "respostaInvalida" }, { status });
+    const foto: FotoBytes = { bytes, contentType: tipo };
+    if (!bytesCombinamComTipo(foto)) return terminar({ tipo: "respostaInvalida" }, { status });
+    registrar({ status });
+    return ok(foto);
+  } catch (erro) {
+    // The error is dropped: it may carry the URL.
+    const esgotado = erro instanceof DOMException && erro.name === "TimeoutError";
+    return terminar(
+      { tipo: esgotado ? "tempoEsgotado" : "semConexao" },
+      status === undefined ? {} : { status },
+    );
+  }
+}
+
+export function criarFotoHttp(opcoes: OpcoesFotoHttp, token: TokenSessao): FotosDoPainel {
   return {
     async foto(imagemId): Promise<Resultado<FotoBytes>> {
-      const inicio = agora();
-      const registrar = (parcial: Pick<EventoDeLog, "status" | "internalCode">): void => {
-        try {
-          opcoes.registrar?.({
-            metodo: "GET",
-            rota: ROTA_IMAGEM_LOG,
-            duracaoMs: agora() - inicio,
-            ...parcial,
-          });
-        } catch {
-          // Logging must never break the adapter, which never throws.
-        }
-      };
-      const terminar = (
-        falha: PainelFailure,
-        parcial: Pick<EventoDeLog, "status" | "internalCode"> = {},
-      ): Resultado<never> => {
-        registrar(parcial);
-        return falhou(falha);
-      };
-
       // Refused without a request: only the backend's own id shape builds a path.
       if (!ID_IMAGEM.test(imagemId)) return falhou({ tipo: "requisicaoInvalida", campos: ["id"] });
-
-      let status: number | undefined;
-      try {
-        const base = opcoes.baseUrl.replace(/\/+$/, "");
-        const resposta = await opcoes.fetch(`${base}${ROTA_IMAGENS}/${encodeURIComponent(imagemId)}`, {
-          method: "GET",
-          headers: { Accept: "image/jpeg, image/png", Authorization: `Bearer ${token}` },
-          cache: "no-store",
-          // A redirect would forward the bearer token to another host.
-          redirect: "error",
-          // Also aborts a body that stalls while it is being read.
-          signal: AbortSignal.timeout(TIMEOUT_FOTO_MS),
-        });
-        status = resposta.status;
-
-        if (status !== 200) {
-          const envelope = await lerEnvelopeDeFalha(resposta);
-          return terminar(falhaDoStatus(status, envelope, resposta.headers.get("Retry-After")), {
-            status,
-            ...(envelope?.internalCode === undefined
-              ? {}
-              : { internalCode: envelope.internalCode }),
-          });
-        }
-
-        const tipo = lerTipoDeFoto(
-          (resposta.headers.get("Content-Type") ?? "").split(";")[0].trim().toLowerCase(),
-        );
-        // The declared length only refuses early; the cap on the stream is what counts.
-        const declarado = Number(resposta.headers.get("Content-Length") ?? "0");
-        if (tipo === undefined || declarado > MAX_BYTES_FOTO) {
-          await descartar(resposta);
-          return terminar({ tipo: "respostaInvalida" }, { status });
-        }
-
-        const bytes = await lerBytesLimitados(resposta, MAX_BYTES_FOTO);
-        if (bytes === null) return terminar({ tipo: "respostaInvalida" }, { status });
-        const foto: FotoBytes = { bytes, contentType: tipo };
-        if (!bytesCombinamComTipo(foto)) return terminar({ tipo: "respostaInvalida" }, { status });
-        registrar({ status });
-        return ok(foto);
-      } catch (erro) {
-        // The error is dropped: it may carry the URL.
-        const esgotado = erro instanceof DOMException && erro.name === "TimeoutError";
-        return terminar(
-          { tipo: esgotado ? "tempoEsgotado" : "semConexao" },
-          status === undefined ? {} : { status },
-        );
-      }
+      return baixarFoto(opcoes, token, `${ROTA_IMAGENS}/${encodeURIComponent(imagemId)}`, ROTA_IMAGEM_LOG);
     },
   };
 }

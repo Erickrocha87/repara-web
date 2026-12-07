@@ -21,16 +21,20 @@ import { cn } from "@/ui/cn";
  * focus is gone, with its card or its panel): a focused group is the one announcement, so it is
  * not also a live region. A split adds the link "Ver nova demanda {id}".
  *
- * An unknown outcome of an action (WD7) is shown here too, as an `alerta` (warning style, same
+ * An unknown outcome of an action (WD7) is shown here too, as an `alerta` (error tint, same
  * announcement): the change may have been applied, so the refreshed list may no longer have the
  * card that sent it.
  */
+
+/** Error summary look of the design (`.err`): shared by the occurrence dialogs and the category panel. */
+export const CLASSES_RESUMO_DE_ERRO =
+  "rounded-14 bg-erro-bg px-4 py-3.5 text-[15px] leading-[1.45] font-semibold text-erro-ink";
 
 export type AvisoOcorrencia = {
   mensagem: string;
   /** Only for a split. */
   demandaNovaId?: number;
-  /** Not a success: shown in the warning style. */
+  /** Not a success: shown in the error tint. */
   alerta?: true;
 };
 
@@ -62,8 +66,8 @@ export function AvisosOcorrencias({ children }: { children: ReactNode }) {
           aria-labelledby={idMensagem}
           tabIndex={-1}
           className={cn(
-            "flex flex-wrap items-center gap-x-4 gap-y-1 rounded-12 border p-4 text-[14.5px] font-bold",
-            aviso.alerta ? "border-warn bg-white text-warn" : "border-line bg-canvas text-brand",
+            "flex flex-wrap items-center gap-x-4 gap-y-1 rounded-14 px-4 py-3.5 text-[15.5px] leading-[1.45] font-bold",
+            aviso.alerta ? "bg-erro-bg text-erro-ink" : "bg-brand-tint text-brand-ink",
           )}
         >
           <p id={idMensagem}>{aviso.mensagem}</p>

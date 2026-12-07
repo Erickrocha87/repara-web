@@ -3,16 +3,20 @@
 import Link from "next/link";
 import { useActionState, useEffect, useId, useRef, useState, type FormEvent } from "react";
 
+import { Aviso } from "@/ui/Aviso";
 import { Button } from "@/ui/Button";
+import { CategoriaIcon } from "@/ui/CategoriaBadge";
 import { Icon } from "@/ui/Icon";
 import { Dialog } from "@/ui/Dialog";
 import { TextField } from "@/ui/Field";
 import { RadioCard } from "@/ui/RadioCard";
 import { rotuloSituacao } from "@/ui/StatusPill";
 import { ErrorState } from "@/ui/States";
+import { avisarSucesso } from "@/ui/Notificacoes";
 
 import type { StatusDemanda } from "@/server/painel/dominio";
 
+import { CLASSES_RESUMO_DE_ERRO } from "../ocorrencia/AvisosOcorrencias";
 import { buscarCandidatasUniao, unirDemandas } from "./actions";
 import {
   ESTADO_UNIAO_INICIAL,
@@ -46,8 +50,8 @@ import { bloqueioDeUniao, mensagemDeBloqueio, podeInverter, type DemandaDaRegra 
  *   and the required box that says it cannot be undone.
  * - "Unir demandas" is disabled until an allowed candidate is chosen and the box checked, and
  *   blocks a second submit while sending. The chosen candidate's `versao` goes along as
- *   `versaoOrigem`. Success closes the dialog and announces it in a live region mounted from the
- *   start. Failure stays in the dialog: a summary takes focus (the one announcement; it is a
+ *   `versaoOrigem`. Success closes the dialog and says it in a green toast (the toaster owns the
+ *   live region). Failure stays in the dialog: a summary takes focus (the one announcement; it is a
  *   focused group, not an alert). A choice error is a line of that summary, whatever the list
  *   shows (loading, empty, failed), and marks and describes the choice. A box error is on the
  *   box; while there is no box it is a line of the summary, and it is hidden while the chosen
@@ -71,6 +75,8 @@ export type UnirDemandasProps = {
   descritoPor?: string;
   /** Whether the repository searches by address (the label must not promise it otherwise). */
   buscaPorEndereco?: boolean;
+  /** `codigo` of the demanda's categoria: only the tile of each candidate row (same category). */
+  categoriaCodigo?: string;
 };
 
 export function UnirDemandas({
@@ -82,9 +88,9 @@ export function UnirDemandas({
   encerrada,
   descritoPor,
   buscaPorEndereco = true,
+  categoriaCodigo,
 }: UnirDemandasProps) {
   const [aberto, setAberto] = useState(false);
-  const [aviso, setAviso] = useState("");
   // True while the action runs: the dialog must not unmount (and lose the answer) meanwhile.
   const ocupado = useRef(false);
 
@@ -98,23 +104,17 @@ export function UnirDemandas({
         variant="secondary"
         softDisabled={encerrada}
         aria-describedby={encerrada ? descritoPor : undefined}
-        onClick={() => {
-          setAviso("");
-          setAberto(true);
-        }}
+        onClick={() => setAberto(true)}
       >
         <Icon name="merge" size={16} />
         Unir com outra demanda
       </Button>
-      <p role="status" className={aviso === "" ? "sr-only" : "text-[13.5px] font-bold text-brand"}>
-        {aviso}
-      </p>
 
       <Dialog
         open={aberto}
         onClose={fechar}
         title="Unir com outra demanda"
-        className="w-[min(680px,94vw)]"
+        largura={680}
       >
         <ConteudoUniao
           demandaId={demandaId}
@@ -124,11 +124,13 @@ export function UnirDemandas({
           versao={versao}
           encerrada={encerrada}
           buscaPorEndereco={buscaPorEndereco}
+          categoriaCodigo={categoriaCodigo}
           onOcupado={(valor) => {
             ocupado.current = valor;
           }}
           onSucesso={(mensagem) => {
-            setAviso(mensagem);
+            // A toast, not a line under the button (owner decision 2026-12-04: it broke the header).
+            avisarSucesso(mensagem, { id: "acao-demanda" });
             setAberto(false);
           }}
           onCancelar={fechar}
@@ -167,6 +169,7 @@ function ConteudoUniao({
   versao,
   encerrada,
   buscaPorEndereco,
+  categoriaCodigo,
   onOcupado,
   onSucesso,
   onCancelar,
@@ -175,6 +178,7 @@ function ConteudoUniao({
   "demandaId" | "relatos" | "status" | "numeroProtocolo" | "versao" | "encerrada"
 > & {
   buscaPorEndereco: boolean;
+  categoriaCodigo?: string;
   onOcupado: (ocupado: boolean) => void;
   onSucesso: (mensagem: string) => void;
   onCancelar: () => void;
@@ -355,7 +359,7 @@ function ConteudoUniao({
             // Named by its text (not a bare label), so focusing the group announces the message.
             aria-labelledby={nomeDoResumo}
             tabIndex={-1}
-            className="rounded-10 border border-warn bg-white p-3 text-[14px] font-semibold text-warn"
+            className={CLASSES_RESUMO_DE_ERRO}
           >
             <p id={idResumo}>{mensagemDoResumo}</p>
             {complementoDoResumo ? (
@@ -383,6 +387,7 @@ function ConteudoUniao({
           escolhidaId={escolhida?.id}
           idErro={erroDaEscolha === undefined ? undefined : idErroEscolha}
           idBloqueio={bloqueio === undefined ? undefined : idBloqueio}
+          categoriaCodigo={categoriaCodigo}
           onEscolher={escolher}
           onTentarDeNovo={() => pesquisar(consultaVista)}
         />
@@ -397,9 +402,9 @@ function ConteudoUniao({
         ) : null}
 
         {permitida ? (
-          <div className="flex flex-col gap-2 rounded-12 bg-canvas px-4 py-3.5 text-[14px] leading-normal text-ink-2">
-            <p className="flex items-center gap-2 text-[14px] font-bold text-ink">
-              <Icon name="merge" size={18} />
+          <div className="flex flex-col gap-2 rounded-12 bg-canvas px-4 py-3.5 text-[15px] leading-normal text-ink-2">
+            <p className="flex items-center gap-2 text-[15px] font-bold text-ink">
+              <Icon name="merge" size={18} className="text-brand-ink" />
               Resultado: demanda {demandaId} com {relatos + permitida.relatos} relatos
             </p>
             <p>
@@ -411,7 +416,7 @@ function ConteudoUniao({
               demanda {demandaId}.
             </p>
             <p>O histórico da demanda {permitida.id} não é copiado.</p>
-            <label className="flex cursor-pointer items-start gap-2 font-bold text-ink">
+            <label className="flex min-h-11 cursor-pointer items-center gap-3 text-[15.5px] font-semibold text-ink">
               <input
                 type="checkbox"
                 name="confirmacao"
@@ -421,7 +426,7 @@ function ConteudoUniao({
                 onChange={(evento) => confirmar(evento.target.checked)}
                 aria-invalid={erroDaConfirmacao === undefined ? undefined : true}
                 aria-describedby={erroDaConfirmacao === undefined ? undefined : idErroConfirmacao}
-                className="mt-1 accent-brand"
+                className="size-[22px] shrink-0 accent-brand"
               />
               Entendo que esta união não pode ser desfeita.
             </label>
@@ -430,12 +435,12 @@ function ConteudoUniao({
 
         {/* Under the box; while there is none, the summary holds the text. */}
         {permitida === undefined || erroDaConfirmacao === undefined ? null : (
-          <p id={idErroConfirmacao} className="text-[13.5px] font-semibold text-warn">
+          <p id={idErroConfirmacao} className="text-[14px] font-semibold text-erro">
             {erroDaConfirmacao}
           </p>
         )}
 
-        <div className="-mx-6 -mb-6 flex justify-end gap-2.5 border-t border-line px-6 py-4">
+        <div className="-mx-6 -mb-6 flex flex-wrap items-center justify-end gap-2.5 border-t border-line px-6 py-4">
           <Button variant="secondary" onClick={onCancelar}>
             Cancelar
           </Button>
@@ -449,6 +454,7 @@ function ConteudoUniao({
             aria-describedby={bloqueio === undefined ? undefined : idBloqueio}
             pending={pendente}
           >
+            <Icon name="merge" size={16} />
             Unir demandas
           </Button>
         </div>
@@ -480,11 +486,12 @@ function Bloqueio({
   onSeguir: () => void;
 }) {
   return (
-    <div
+    <Aviso
       role="group"
       aria-labelledby={id}
       tabIndex={0}
-      className="flex flex-col items-start gap-2 rounded-10 border border-warn bg-white p-3 text-[14px] text-warn"
+      // The refusal is a reason, not a failure: lock icon on a neutral note (the board's "why" row).
+      icone="lock"
     >
       <p id={id} className="font-semibold">
         {mensagem}
@@ -497,12 +504,12 @@ function Bloqueio({
           onClick={({ button, ctrlKey, metaKey, shiftKey, altKey }) => {
             if (button === 0 && !ctrlKey && !metaKey && !shiftKey && !altKey) onSeguir();
           }}
-          className="font-bold underline"
+          className="mt-2 inline-block font-bold text-brand-ink underline underline-offset-[3px] hover:text-brand-hover"
         >
           Abrir demanda {inversaId}
         </Link>
       )}
-    </div>
+    </Aviso>
   );
 }
 
@@ -513,6 +520,7 @@ function Candidatas({
   escolhidaId,
   idErro,
   idBloqueio,
+  categoriaCodigo,
   onEscolher,
   onTentarDeNovo,
 }: {
@@ -524,12 +532,13 @@ function Candidatas({
   idErro: string | undefined;
   /** Id of the message that says why the chosen candidate is blocked. */
   idBloqueio: string | undefined;
+  categoriaCodigo: string | undefined;
   onEscolher: (id: number) => void;
   onTentarDeNovo: () => void;
 }) {
   if (carga.tipo === "carregando") {
     return (
-      <p role="status" className="text-[14.5px] text-ink-2">
+      <p role="status" className="text-[15px] text-ink-2">
         Carregando demandas…
       </p>
     );
@@ -545,7 +554,7 @@ function Candidatas({
   }
   if (carga.candidatas.length === 0) {
     return (
-      <p className="text-[14.5px] text-ink-2">
+      <p className="text-[15px] text-ink-2">
         {filtrada
           ? "Nenhuma demanda da mesma categoria encontrada para esta busca."
           : "Nenhuma demanda da mesma categoria por perto."}
@@ -553,14 +562,15 @@ function Candidatas({
     );
   }
   return (
-    <fieldset className="flex max-h-72 flex-col gap-2 overflow-y-auto">
-      <legend className="mb-2 text-[14px] font-bold">Demanda a unir</legend>
+    <fieldset className="-m-1 flex max-h-72 flex-col gap-2 overflow-y-auto p-1">
+      <legend className="mb-2 text-[14.5px] font-bold">Demanda a unir</legend>
       {carga.candidatas.map((candidata, indice) => (
         <RadioCard
           key={candidata.id}
           name="origemId"
           value={candidata.id}
           title={tituloDaCandidata(candidata)}
+          glyph={categoriaCodigo === undefined ? undefined : <CategoriaIcon codigo={categoriaCodigo} size={34} />}
           description={`Demanda ${candidata.id}, a ${Math.round(candidata.distanciaMetros)} m daqui · ${
             candidata.relatos
           } ${candidata.relatos === 1 ? "relato" : "relatos"} · ${rotuloSituacao(candidata.status)}${

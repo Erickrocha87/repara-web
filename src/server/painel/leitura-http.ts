@@ -156,10 +156,27 @@ function lerStatus(valor: unknown): StatusDemanda | undefined {
   return STATUS.find((status) => status === valor);
 }
 
-/** `DemandaResumo`. `atualizadoEm` is on the wire but not in the domain. */
+/** Longest approximate street and neighbourhood (the backend's columns, V16). */
+export const MAX_ENDERECO = 160;
+export const MAX_BAIRRO = 120;
+
+/** A trimmed, non-blank text within the limit; anything else is `undefined`. */
+export function textoOpcional(valor: unknown, maximo: number): string | undefined {
+  if (typeof valor !== "string") return undefined;
+  const limpo = valor.trim();
+  return limpo !== "" && limpo.length <= maximo ? limpo : undefined;
+}
+
+/**
+ * `DemandaResumo`. `atualizadoEm` is on the wire but not in the domain. `endereco` and `bairro` are the
+ * approximate address of the snapped point (backend V16, absent until looked up); a bad one is dropped, not
+ * fatal: it only decorates the row, like the mini-map's position.
+ */
 export function lerResumo(json: unknown): DemandaResumo | undefined {
   if (!ehObjeto(json)) return undefined;
   const { id, relatos, criadoEm, encerradoEm, numeroProtocolo } = json;
+  const endereco = textoOpcional(json.endereco, MAX_ENDERECO);
+  const bairro = endereco === undefined ? undefined : textoOpcional(json.bairro, MAX_BAIRRO);
   const categoria = lerCategoria(json.categoria);
   const status = lerStatus(json.status);
   if (!ehId(id) || categoria === undefined || status === undefined) return undefined;
@@ -177,6 +194,8 @@ export function lerResumo(json: unknown): DemandaResumo | undefined {
     criadoEm,
     ...(encerradoEm === undefined ? {} : { encerradoEm }),
     ...(numeroProtocolo === undefined ? {} : { numeroProtocolo }),
+    ...(endereco === undefined ? {} : { endereco }),
+    ...(bairro === undefined ? {} : { bairro }),
   };
 }
 

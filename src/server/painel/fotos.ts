@@ -108,6 +108,14 @@ export async function servirFoto(params: Promise<{ id: string }>): Promise<Respo
     return vazia(502);
   }
 
+  return responderComFoto(resultado);
+}
+
+/**
+ * The browser answer for a photo the panel's server fetched (also the profile photo route): the
+ * bytes with private, sandboxed headers, or the status of the failure. Never the backend's text.
+ */
+export function responderComFoto(resultado: Resultado<FotoBytes>): Response {
   if (!resultado.ok) return respostaDeFalha(resultado.falha);
 
   const foto = resultado.valor;

@@ -7,7 +7,7 @@ import { BuscaDemanda } from "./BuscaDemanda";
 import { CarregandoFila } from "./CarregandoFila";
 import { ErroDaFila } from "./ErroDaFila";
 import { FiltrosFila } from "./FiltrosFila";
-import { Paginacao } from "./Paginacao";
+import { Paginacao, paginasVisiveis } from "./Paginacao";
 import type { ParametrosFila } from "./parametros";
 
 const mocks = vi.hoisted(() => ({ buscarDemanda: vi.fn() }));
@@ -105,14 +105,79 @@ describe("FiltrosFila", () => {
     expect((form.querySelector("input[name=q]") as HTMLInputElement).value).toBe("rua");
     expect(form.querySelector("input[name=pagina]")).toBeNull();
     expect(form.querySelector("input[name=literal]")).toBeNull();
+    expect(form.querySelector("input[name=tamanho]")).toBeNull();
+  });
+
+  it("keeps a chosen page size when the filters change", () => {
+    render(<FiltrosFila parametros={{ ...BASE, tamanho: 25 }} categorias={[]} suportaBairro={false} />);
+
+    const form = screen.getByRole("form", { name: "Filtros" });
+    expect((form.querySelector("input[name=tamanho]") as HTMLInputElement).value).toBe("25");
   });
 });
 
 describe("Paginacao", () => {
-  it("renders nothing when everything fits on one page", () => {
-    const { container } = render(<Paginacao parametros={BASE} total={50} tamanho={50} />);
+  it("renders nothing when the whole queue fits in the smallest page size", () => {
+    const { container } = render(<Paginacao parametros={BASE} total={10} tamanho={10} />);
 
     expect(container.textContent).toBe("");
+  });
+
+  it("keeps the size selector and the range when one page holds everything", () => {
+    render(<Paginacao parametros={{ ...BASE, tamanho: 50 }} total={42} tamanho={50} />);
+
+    expect((screen.getByLabelText("Exibir") as HTMLSelectElement).value).toBe("50");
+    expect(screen.getByText("1–42").parentElement?.textContent).toBe("1–42 de 42");
+    expect(screen.queryByRole("navigation", { name: "Paginação" })).toBeNull();
+  });
+
+  it("offers 10, 25, 50 and 100 per page, 10 by default", () => {
+    render(<Paginacao parametros={BASE} total={55} tamanho={10} />);
+
+    const seletor = screen.getByLabelText("Exibir") as HTMLSelectElement;
+    expect([...seletor.options].map((opcao) => opcao.value)).toEqual(["10", "25", "50", "100"]);
+    expect(seletor.value).toBe("10");
+    expect(seletor.name).toBe("tamanho");
+  });
+
+  it("the size form keeps every filter but drops the page", () => {
+    render(
+      <Paginacao
+        parametros={{ aba: "encerradas", situacao: "RESOLVIDA", categoria: 2, q: "rua", pagina: 3, tamanho: 25 }}
+        total={200}
+        tamanho={25}
+      />,
+    );
+
+    const formulario = screen.getByRole("form", { name: "Itens por página" }) as HTMLFormElement;
+    expect(formulario.getAttribute("method")).toBe("get");
+    expect(formulario.getAttribute("action")).toBe("/demandas");
+    expect(Object.fromEntries(new FormData(formulario))).toEqual({
+      aba: "encerradas",
+      situacao: "RESOLVIDA",
+      categoria: "2",
+      q: "rua",
+      tamanho: "25",
+    });
+  });
+
+  it("submits the size form when the size changes", async () => {
+    const enviar = vi.spyOn(HTMLFormElement.prototype, "requestSubmit").mockImplementation(() => {});
+    try {
+      render(<Paginacao parametros={BASE} total={55} tamanho={10} />);
+
+      await userEvent.setup().selectOptions(screen.getByLabelText("Exibir"), "25");
+
+      expect(enviar).toHaveBeenCalledTimes(1);
+    } finally {
+      enviar.mockRestore();
+    }
+  });
+
+  it("shows the range of the current page", () => {
+    render(<Paginacao parametros={{ ...BASE, pagina: 6 }} total={55} tamanho={10} />);
+
+    expect(screen.getByText("51–55").parentElement?.textContent).toBe("51–55 de 55");
   });
 
   it("on the first page, 'Anterior' is not a link and 'Próxima' goes to page 2", () => {
@@ -123,7 +188,6 @@ describe("Paginacao", () => {
     expect(screen.getByRole("link", { name: "Próxima" }).getAttribute("href")).toBe(
       "/demandas?categoria=1&pagina=2",
     );
-    expect(screen.getByText("Página 1 de 3")).toBeTruthy();
   });
 
   it("in the middle both links exist; page 1 leaves 'pagina' out of the URL", () => {
@@ -133,18 +197,44 @@ describe("Paginacao", () => {
     expect(screen.getByRole("link", { name: "Próxima" }).getAttribute("href")).toBe("/demandas?pagina=3");
   });
 
+  it("links every page number and marks the current one", () => {
+    render(<Paginacao parametros={{ ...BASE, pagina: 2, tamanho: 25 }} total={60} tamanho={25} />);
+
+    const atual = screen.getByRole("link", { name: "Página 2" });
+    expect(atual.getAttribute("aria-current")).toBe("page");
+    expect(screen.getByRole("link", { name: "Página 1" }).getAttribute("aria-current")).toBeNull();
+    // Regression: the current page carried both white and brand colors and rendered white on white.
+    const classes = atual.className.split(" ");
+    expect(classes).toEqual(expect.arrayContaining(["bg-brand", "text-white"]));
+    expect(classes).not.toContain("bg-white");
+    expect(classes).not.toContain("text-ink");
+    expect(screen.getByRole("link", { name: "Página 3" }).getAttribute("href")).toBe(
+      "/demandas?pagina=3&tamanho=25",
+    );
+  });
+
+  it("collapses far pages into a gap", () => {
+    render(<Paginacao parametros={{ ...BASE, pagina: 10 }} total={200} tamanho={10} />);
+
+    const numeros = within(screen.getByRole("navigation", { name: "Paginação" }))
+      .getAllByRole("link", { name: /^Página / })
+      .map((link) => link.textContent);
+    expect(numeros).toEqual(["1", "9", "10", "11", "20"]);
+  });
+
   it("does not offer a page past the offset limit and says why", () => {
     render(<Paginacao parametros={{ ...BASE, pagina: 201 }} total={20_000} tamanho={50} />);
 
-    expect(screen.getByText("Página 201 de 201")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Página 201" }).getAttribute("aria-current")).toBe("page");
     expect(screen.queryByRole("link", { name: "Próxima" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Página 202" })).toBeNull();
     expect(screen.getByText(/A fila mostra até 10050 demandas/)).toBeTruthy();
   });
 
   it("shows no limit note when every page is reachable", () => {
     render(<Paginacao parametros={BASE} total={10_050} tamanho={50} />);
 
-    expect(screen.getByText("Página 1 de 201")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Página 201" })).toBeTruthy();
     expect(screen.queryByText(/A fila mostra até/)).toBeNull();
   });
 
@@ -153,6 +243,21 @@ describe("Paginacao", () => {
 
     expect(screen.queryByRole("link", { name: "Próxima" })).toBeNull();
     expect(screen.getByText("Próxima").getAttribute("aria-disabled")).toBe("true");
+  });
+});
+
+describe("paginasVisiveis", () => {
+  it.each([
+    [1, 5, [1, 2, 3, 4, 5]],
+    [4, 7, [1, 2, 3, 4, 5, 6, 7]],
+    [1, 20, [1, 2, 3, 4, 5, "…", 20]],
+    [4, 20, [1, 2, 3, 4, 5, "…", 20]],
+    [5, 20, [1, "…", 4, 5, 6, "…", 20]],
+    [10, 20, [1, "…", 9, 10, 11, "…", 20]],
+    [17, 20, [1, "…", 16, 17, 18, 19, 20]],
+    [20, 20, [1, "…", 16, 17, 18, 19, 20]],
+  ])("page %i of %i shows %j", (atual, total, esperado) => {
+    expect(paginasVisiveis(atual, total)).toEqual(esperado);
   });
 });
 
@@ -201,7 +306,7 @@ describe("BuscaDemanda", () => {
 
     const campo = screen.getByRole("searchbox") as HTMLInputElement;
     expect(campo.getAttribute("aria-label")).toBe("Buscar por código, protocolo ou número da demanda");
-    expect(campo.placeholder).toBe("Código, protocolo ou número");
+    expect(campo.placeholder).toBe("Código ou protocolo");
   });
 
   it("keeps the address in the labels by default (demo)", () => {
@@ -225,6 +330,13 @@ describe("BuscaDemanda", () => {
       (i) => `${(i as HTMLInputElement).name}=${(i as HTMLInputElement).value}`,
     );
     expect(escondidos).toEqual(["aba=encerradas", "situacao=RESOLVIDA", "categoria=2", "bairro=Centro"]);
+  });
+
+  it("carries a chosen page size as a hidden field", () => {
+    render(<BuscaDemanda parametros={{ ...BASE, tamanho: 50 }} />);
+
+    const form = screen.getByRole("search", { name: "Buscar demanda" });
+    expect((form.querySelector("input[name=tamanho]") as HTMLInputElement).value).toBe("50");
   });
 
   it("submits the typed text to the Server Action", async () => {

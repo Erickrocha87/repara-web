@@ -61,7 +61,7 @@ export function MiniMapa({
       mapa.attributionControl.setPrefix(false);
       camadaDeTiles(L, tiles).addTo(mapa);
       const cor = corDaCategoria(categoriaCodigo);
-      const circulo = L.circle([latitude, longitude], {
+      L.circle([latitude, longitude], {
         radius: Math.max(10, raioMetros),
         color: cor,
         weight: 1.5,
@@ -79,7 +79,9 @@ export function MiniMapa({
         fillOpacity: 1,
         interactive: false,
       }).addTo(mapa);
-      mapa.fitBounds(circulo.getBounds().pad(0.35));
+      // Not `circulo.getBounds()`: a circle needs the map's view (zoom) to compute its bounds, and
+      // the map has none yet. The square around the point is the same extent, view-free.
+      mapa.fitBounds(L.latLng(latitude, longitude).toBounds(2 * Math.max(10, raioMetros)).pad(0.35));
     });
     return () => {
       cancelado = true;
@@ -92,7 +94,7 @@ export function MiniMapa({
       ref={elemento}
       role="img"
       aria-label={`Mapa da região da demanda, com o raio de agrupamento de ${Math.round(raioMetros)} m`}
-      className="relative z-0 h-[220px] w-full"
+      className="relative z-0 h-[180px] w-full"
     />
   );
 }

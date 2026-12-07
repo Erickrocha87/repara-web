@@ -3,6 +3,7 @@ import "server-only";
 import { criarClienteBackend } from "@/server/api/client";
 
 import { criarAdministracaoHttp } from "./administracao-http";
+import { criarPerfilHttp } from "./perfil-http";
 import { criarAutenticacaoHttp } from "./autenticacao-http";
 import { criarFotoHttp } from "./foto-http";
 import { criarLeituraHttp } from "./leitura-http";
@@ -51,5 +52,6 @@ export function criarPainelHttp(
         ...criarUniaoHttp(cliente, token),
       }) satisfies PainelRepositorio,
     administracaoPara: (token) => criarAdministracaoHttp(cliente, token),
+    perfilPara: (token) => criarPerfilHttp(cliente, { baseUrl: apiBaseUrl, fetch: fetchDoBackend }, token),
   };
 }

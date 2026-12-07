@@ -3,9 +3,11 @@
 import { useRouter } from "next/navigation";
 import { useActionState, useEffect, useId, useRef, useState } from "react";
 
+import { CLASSES_RESUMO_DE_ERRO } from "@/features/demanda/ocorrencia/AvisosOcorrencias";
 import { MENSAGEM_RESULTADO_INCERTO } from "@/server/api/falhas";
 import type { CandidataRevisao } from "@/server/painel/dominio";
 import { Button } from "@/ui/Button";
+import { cn } from "@/ui/cn";
 import { Icon } from "@/ui/Icon";
 
 import { decidirRevisao } from "./actions";
@@ -55,6 +57,13 @@ export type PainelDeRevisaoProps = {
   proximoHref: string;
 };
 
+/**
+ * Grid row of the error messages, just above the decision bar: row 9 with a candidate (bar on 10),
+ * row 2 without one (bar on 3; see `DetalheRevisao`).
+ */
+const LINHA_DO_ERRO = (semCandidata: boolean): string =>
+  semCandidata ? "lg:row-start-2" : "lg:row-start-9";
+
 /** A submission result with what the user was looking at when sending it. */
 type Envio = { estado: EstadoRevisao; oferta: string; demandaId: number | undefined };
 
@@ -93,7 +102,7 @@ function ResumoDeErro({ mensagem }: { mensagem: string }) {
       role="group"
       aria-labelledby={idMensagem}
       tabIndex={-1}
-      className="rounded-10 border border-warn bg-white p-3 text-[14px] font-semibold text-warn"
+      className={CLASSES_RESUMO_DE_ERRO}
     >
       <p id={idMensagem}>{mensagem}</p>
     </div>
@@ -110,6 +119,8 @@ export function PainelDeRevisao({
   const anunciar = useAnunciarRevisao();
   const idErro = useId();
   const idDica = useId();
+  const idTituloSinais = useId();
+  const idSubtituloSinais = useId();
   // Identifies what the user is choosing from: the round and the set of candidates.
   const oferta = `${rodada}:${candidatas
     .map((c) => c.candidata.demanda.id)
@@ -220,44 +231,75 @@ export function PainelDeRevisao({
     concluido || (pendente && enviando !== decisao);
 
   const rotuloNova = total === 0 ? "Criar nova demanda" : "São problemas diferentes";
+  const semCandidata = atual === undefined;
 
   return (
-    // `contents`: the parts sit in the page grid of `DetalheRevisao` (design: occurrence and candidate
-    // side by side, the signals and the decision bar across the whole width).
+    // `contents`: the parts sit in the page grid of `DetalheRevisao` (design `Revisao.dc.html`:
+    // candidate selector, signals, the side-by-side table and the decision bar; without a
+    // candidate, `RevisaoSemCandidata.dc.html`). `order` keeps the reading order below `lg`.
     <div className="contents">
-      <div className="flex min-w-0 flex-col gap-3 lg:col-start-2 lg:row-start-1">
-      {total === 0 || atual === undefined ? (
-        <p className="rounded-14 border border-dashed border-line-2 bg-white p-5 text-[14.5px] text-ink-2">
-          O sistema não conseguiu comparar esta ocorrência.
-        </p>
+      {semCandidata ? (
+        <section
+          aria-labelledby="titulo-sem-candidata"
+          className="order-4 flex min-w-0 flex-col items-center justify-center gap-3 rounded-14 bg-head p-8 text-center shadow-[inset_0_0_0_1px_var(--color-line)] lg:col-start-2 lg:row-start-1"
+        >
+          <h2
+            id="titulo-sem-candidata"
+            className="flex items-center gap-2.5 text-[20px] font-extrabold text-balance text-ink"
+          >
+            <Icon name="unlink" size={24} className="shrink-0 text-ink-3" />
+            O sistema não conseguiu comparar esta ocorrência.
+          </h2>
+        </section>
       ) : (
         <>
+          {/* The candidate first, then its similarity signals (owner, 2026-12-04): the signals
+              change with the candidate, so the choice comes before them. */}
           {total >= 2 ? (
             <div
               role="group"
               aria-label="Candidatas"
               aria-describedby={erroDoCampo === undefined ? undefined : idErro}
-              className="flex flex-wrap items-center gap-3"
+              className="order-1 mb-3 flex flex-wrap items-center gap-x-3.5 gap-y-2.5 lg:col-span-full lg:row-start-1"
             >
               <Button
                 variant="secondary"
+                size="sm"
                 softDisabled={indice <= 0}
                 onClick={() => escolher(indice - 1)}
               >
+                <Icon name="back" size={16} />
                 Candidata anterior
               </Button>
-              <p className="text-[14.5px] font-bold tabular-nums text-ink">
+              <p className="text-[15px] font-bold tabular-nums text-ink">
                 Candidata {Math.min(indice, total - 1) + 1} de {total}
               </p>
               <Button
                 variant="secondary"
+                size="sm"
                 softDisabled={indice >= total - 1}
                 onClick={() => escolher(indice + 1)}
               >
                 Próxima candidata
+                <Icon name="chev" size={16} />
               </Button>
             </div>
           ) : null}
+          <section
+            aria-labelledby={idTituloSinais}
+            aria-describedby={idSubtituloSinais}
+            className="order-2 mb-4 min-w-0 rounded-14 bg-white shadow-[inset_0_0_0_1px_var(--color-line)] lg:col-span-full lg:row-start-2"
+          >
+            {/* C14: heading and subtitle hidden visually, kept for screen readers (pending owner). */}
+            <h2 id={idTituloSinais} className="sr-only">
+              Por que o sistema ficou em dúvida
+            </h2>
+            <p id={idSubtituloSinais} className="sr-only">
+              Semelhança entre a ocorrência e a demanda, por sinal
+            </p>
+            <SinaisSemelhanca candidata={atual.candidata} />
+          </section>
+
           <CandidataCard
             key={atual.candidata.demanda.id}
             candidata={atual.candidata}
@@ -265,37 +307,27 @@ export function PainelDeRevisao({
           />
         </>
       )}
-      </div>
-
-      {atual === undefined ? null : (
-        <section
-          aria-labelledby="titulo-sinais"
-          className="flex flex-col gap-[18px] rounded-14 bg-white p-5 shadow-[inset_0_0_0_1px_var(--color-line)] lg:col-span-2"
-        >
-          <div className="flex flex-wrap items-baseline gap-2.5">
-            <h2 id="titulo-sinais" className="text-[16px] font-bold tracking-[-0.01em] text-ink">
-              Por que o sistema ficou em dúvida
-            </h2>
-            <p className="text-[13.5px] text-ink-3">Semelhança entre a ocorrência e a demanda, por sinal</p>
-          </div>
-          <SinaisSemelhanca candidata={atual.candidata} />
-        </section>
-      )}
-
-      {erroDoCampo === undefined ? null : (
-        <p id={idErro} className="text-[13.5px] font-semibold text-warn lg:col-span-2">
-          {erroDoCampo}
-        </p>
-      )}
 
       {erro === undefined ? null : (
-        <div className="lg:col-span-2">
+        // One wrapper carries the single grid row, so the field message and the summary stack
+        // instead of sharing (and hiding behind) the same row.
+        <div className={cn("order-5 mt-4 flex flex-col gap-3 lg:col-span-full", LINHA_DO_ERRO(semCandidata))}>
+          {erroDoCampo === undefined ? null : (
+            <p id={idErro} className="text-[14px] font-semibold text-erro">
+              {erroDoCampo}
+            </p>
+          )}
           <ResumoDeErro key={tentativa} mensagem={erro.mensagem} />
         </div>
       )}
 
-      <div className="sticky bottom-0 z-10 -mx-10 mt-auto flex flex-wrap items-center gap-3 border-t border-line bg-white px-10 py-5 lg:col-span-2">
-        <p className="order-1 flex-1 text-[14px] text-ink-3">
+      <div
+        className={cn(
+          "sticky bottom-0 z-10 order-6 -mx-10 mt-6 flex flex-wrap items-center gap-3 self-end border-t border-line bg-white px-10 py-3.5 shadow-[0_-8px_24px_-16px_rgba(22,32,29,0.25)] lg:col-span-full",
+          semCandidata ? "lg:row-start-3" : "lg:row-start-10",
+        )}
+      >
+        <p className="order-1 flex-1 basis-80 text-[14px] text-ink-3">
           {atual === undefined
             ? "Sem candidata, a ocorrência vira uma nova demanda ou volta para a comparação."
             : "Se forem problemas diferentes, a ocorrência vira uma nova demanda."}
@@ -338,6 +370,9 @@ export function PainelDeRevisao({
             pending={pendente && enviando === "NOVA_DEMANDA"}
             size="lg"
           >
+            {pendente && enviando === "NOVA_DEMANDA" ? null : (
+              <Icon name={atual === undefined ? "plus" : "split"} size={16} />
+            )}
             {rotuloNova}
           </Button>
         </form>
@@ -357,6 +392,7 @@ export function PainelDeRevisao({
             softDisabled={bloqueado("REPROCESSAR")}
             pending={pendente && enviando === "REPROCESSAR"}
           >
+            {pendente && enviando === "REPROCESSAR" ? null : <Icon name="redo" size={16} />}
             Reprocessar
           </Button>
           <p id={idDica} className="sr-only">

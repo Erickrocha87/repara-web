@@ -1,27 +1,24 @@
-import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { readFile, rm, writeFile } from "node:fs/promises";
-import path from "node:path";
 
 import type { Resultado } from "@/server/api/falhas";
-import type { InicioLogin, PedidoEntrada, SessaoGestor } from "@/server/painel/dominio";
+import type { PedidoEntradaSenha, SessaoGestor } from "@/server/painel/dominio";
 
 import { ambiente } from "./ambiente";
 import { esquecerSessao, painelDoTeste, registrarSessao, type SessaoAberta } from "./contexto";
 import { exigirOk, registrarSentinela, resultadoDe } from "./sigilo";
 
 /**
- * Staff login through the panel's own adapters (spec "Design", `login.ts`): `iniciar` gives the
- * nonce, `java tools/be0/StubGoogle.java token` mints an RS256 ID token for the panel client
- * (aud `be0-painel.local`) into a file in `<BE0>`, which is read and deleted at once, then
- * `entrar`. No token, nonce, `vinculo`, sub or e-mail is printed; all are sentinels.
+ * Staff login through the panel's own adapters, by e-mail and password only: the panel has no
+ * Google sign-in any more (access by invitation, ADR-021). The seeded administrator's password
+ * comes from `WD8_SENHA_GESTOR` (set once in the BE-0 database with `tools/convite` or
+ * `tools/senha` of the backend); the run's servant gets a throwaway password when its invitation
+ * is accepted (`garantirServidorAtivo`). No password, token or e-mail is printed; all are sentinels.
  */
 
-export type Identidade = { sub: string; email: string; nome: string };
+export type Identidade = { email: string; nome: string };
 
-/** Seeded administrator of the BE-0 database (BE-0 README, "ID token for a driver"). */
+/** Seeded administrator of the BE-0 database (BE-0 README). */
 export const ADMIN: Identidade = {
-  sub: "be0-google-sub-admin",
   email: "admin@be0.example.test",
   nome: "Admin BE0",
 };
@@ -30,29 +27,26 @@ export const ADMIN: Identidade = {
 export function servidorDaRodada(): Identidade {
   const { rodada } = ambiente();
   return {
-    sub: `wd8-sub-servidor-${rodada}`,
     email: `wd8-${rodada}@be0.example.test`,
     nome: `Servidor WD8 ${rodada}`,
   };
 }
 
-/** A Google account that is not on the allowlist. */
+/** An e-mail that is not on the allowlist. */
 export function foraDaLista(): Identidade {
   const { rodada } = ambiente();
   return {
-    sub: `wd8-sub-fora-${rodada}`,
     email: `wd8-fora-${rodada}@be0.example.test`,
     nome: `Fora WD8 ${rodada}`,
   };
 }
 
-const CLIENTE_PAINEL = "be0-painel.local";
 const JANELA_MS = 60_000;
-// Backend: nonce 20/min and login 10/min per IP (docs/API_CONTRACT.md, "Authentication").
-const MAX_NONCES = 16;
+// Backend: password login 10/min per IP (docs/API_CONTRACT.md, "Authentication").
 const MAX_LOGINS = 8;
-const marcasNonce: number[] = [];
 const marcasLogin: number[] = [];
+/** Passwords known to this run, by e-mail (never printed). */
+const senhas = new Map<string, string>();
 
 async function aguardarVaga(marcas: number[], maximo: number): Promise<void> {
   for (;;) {
@@ -68,91 +62,46 @@ async function aguardarVaga(marcas: number[], maximo: number): Promise<void> {
   }
 }
 
-function executarJava(argumentos: readonly string[], cwd: string): Promise<number> {
-  return new Promise((resolver) => {
-    // No shell; the child's output is discarded (it prints only a file name and a length).
-    execFile(
-      "java",
-      [...argumentos],
-      { cwd, windowsHide: true, timeout: 120_000 },
-      (erro) => {
-        if (erro === null) {
-          resolver(0);
-          return;
-        }
-        // Never rethrow `erro`: its message carries the command line (sub, e-mail).
-        resolver(typeof erro.code === "number" ? erro.code : -1);
-      },
-    );
-  });
+/** Keeps the password a test just created for `email` (an accepted invitation). */
+export function lembrarSenha(email: string, senha: string): void {
+  registrarSentinela(senha);
+  senhas.set(email, senha);
 }
 
-/** Mints an ID token for `identidade` bound to `nonce`; the token file is deleted at once. */
-export async function mintarIdToken(identidade: Identidade, nonce: string): Promise<string> {
-  const { be0Dir, backendDir } = ambiente();
-  const sufixo = randomUUID();
-  const arquivoNonce = path.join(be0Dir, `wd8-nonce-${sufixo}.txt`);
-  const arquivoToken = path.join(be0Dir, `wd8-idtoken-${sufixo}.txt`);
-  registrarSentinela(identidade.sub, identidade.email, identidade.nome);
-  try {
-    await writeFile(arquivoNonce, nonce, "ascii");
-    const codigo = await executarJava(
-      [
-        "tools/be0/StubGoogle.java",
-        "token",
-        be0Dir,
-        "--saida",
-        arquivoToken,
-        "--aud",
-        CLIENTE_PAINEL,
-        "--sub",
-        identidade.sub,
-        "--email",
-        identidade.email,
-        "--nome",
-        identidade.nome,
-        "--nonce-arquivo",
-        arquivoNonce,
-      ],
-      backendDir,
-    );
-    if (codigo !== 0) throw new Error(`StubGoogle token falhou (saída ${codigo})`);
-    const token = (await readFile(arquivoToken, "ascii")).trim();
-    registrarSentinela(token);
-    return token;
-  } finally {
-    await rm(arquivoToken, { force: true });
-    await rm(arquivoNonce, { force: true });
+/** The password of `identidade`: the administrator's from the environment, others from this run. */
+function senhaDe(identidade: Identidade): string {
+  if (identidade.email === ADMIN.email) {
+    const senha = process.env.WD8_SENHA_GESTOR;
+    if (senha === undefined || senha === "") {
+      throw new Error("defina WD8_SENHA_GESTOR (senha do administrador semeado; o painel não tem mais Google)");
+    }
+    registrarSentinela(senha);
+    return senha;
   }
+  // Unknown e-mails (outside the list) get a random password: the login must refuse them.
+  const senha = senhas.get(identidade.email) ?? `fora-${randomUUID()}`;
+  registrarSentinela(senha);
+  return senha;
 }
 
-/** `iniciar` with the run's client IP, paced under the per-IP nonce limit. */
-export async function iniciarLogin(): Promise<Resultado<InicioLogin>> {
-  await aguardarVaga(marcasNonce, MAX_NONCES);
-  const resultado = await painelDoTeste().autenticacao.iniciar(ambiente().ipCliente);
-  if (resultado.ok) registrarSentinela(resultado.valor.nonce, resultado.valor.vinculo);
-  return resultado;
-}
-
-/** `entrar` with the run's client IP, paced under the per-IP login limit. */
-export async function enviarEntrada(pedido: PedidoEntrada): Promise<Resultado<SessaoGestor>> {
+/** Password sign-in with the run's client IP, paced under the per-IP login limit. */
+export async function enviarEntrada(pedido: PedidoEntradaSenha): Promise<Resultado<SessaoGestor>> {
   await aguardarVaga(marcasLogin, MAX_LOGINS);
-  const resultado = await painelDoTeste().autenticacao.entrar(pedido, ambiente().ipCliente);
+  const resultado = await painelDoTeste().autenticacao.entrarComSenha(pedido, ambiente().ipCliente);
   if (resultado.ok) registrarSentinela(resultado.valor.token, resultado.valor.gestor.nome);
   return resultado;
 }
 
 export type TentativaEntrada = {
   resultado: Resultado<SessaoGestor>;
-  /** The request sent (to check that a reused one is refused). Sensitive: never print. */
-  pedido: PedidoEntrada;
+  /** The request sent. Sensitive: never print. */
+  pedido: PedidoEntradaSenha;
 };
 
-/** Full sign-in of `identidade`: nonce, stub ID token, `entrar`. Does not register the session. */
+/** Signs `identidade` in with its password. Does not register the session. */
 export async function entrarComo(identidade: Identidade): Promise<TentativaEntrada> {
-  const inicio = exigirOk(await iniciarLogin(), "iniciar (POST /gestor/sessao/nonce)");
-  const idToken = await mintarIdToken(identidade, inicio.nonce);
-  const pedido: PedidoEntrada = { idToken, vinculo: inicio.vinculo };
+  registrarSentinela(identidade.email, identidade.nome);
+  const pedido: PedidoEntradaSenha = { email: identidade.email, senha: senhaDe(identidade) };
   return { resultado: await enviarEntrada(pedido), pedido };
 }
 
@@ -173,9 +122,9 @@ export async function abrirSessao(identidade: Identidade, rotulo: string): Promi
 
 /**
  * Makes sure the run's servant row is active: `sessao-admin` deactivates it at its end (AC-6).
- * A deactivated row is authorized again (the backend reactivates it with `200` and clears its
- * Google link, so the next login binds the sub again); an absent row (a file run alone) is
- * created. Uses its own admin session, closed at once. Prints outcomes only, never the e-mail.
+ * A deactivated, pending or absent row is invited (V18) and the invitation accepted at once
+ * with a throwaway password (the link comes back because the local backend sends no e-mail);
+ * The password is kept in memory for the servant's sign-in. Uses its own admin session, closed at once. Prints outcomes only, never the e-mail.
  */
 async function garantirServidorAtivo(): Promise<void> {
   const admin = await abrirSessao(ADMIN, "admin-servidor");
@@ -184,20 +133,32 @@ async function garantirServidorAtivo(): Promise<void> {
     const servidor = servidorDaRodada();
     const itens = exigirOk(await administracao.listar(), "listar (servidor da rodada)");
     const linha = itens.find((item) => item.email === servidor.email);
-    if (linha !== undefined && linha.ativo) {
+    if (linha !== undefined && linha.ativo && linha.vinculado) {
       console.log("[wd8] servidor da rodada já ativo");
       return;
     }
-    const autorizado = exigirOk(
-      await administracao.autorizar({ email: servidor.email, papel: "SERVIDOR_PUBLICO" }),
-      "autorizar (servidor da rodada)",
+    // V18: only an accepted invitation lets the row in. Locally no e-mail goes out, so the link
+    // comes back; it is accepted here with a throwaway password, and Google works afterwards.
+    const convidado = exigirOk(
+      await administracao.convidar({ email: servidor.email, papel: "SERVIDOR_PUBLICO" }),
+      "convidar (servidor da rodada)",
     );
     console.log(
-      `[wd8] servidor da rodada autorizado: linha existia ${linha !== undefined}, reativado ${autorizado.reativado}`,
+      `[wd8] servidor da rodada convidado: linha existia ${linha !== undefined}, nova ${convidado.novo}, e-mail enviado ${convidado.emailEnviado}`,
     );
-    if (linha !== undefined && !autorizado.reativado) {
-      throw new Error("autorizar (servidor da rodada): linha desativada não veio como reativada");
+    if (convidado.link === undefined) {
+      throw new Error("convidar (servidor da rodada): sem link para aceitar (desligue o e-mail no backend local)");
     }
+    const token = convidado.link.slice(convidado.link.indexOf("#") + 1);
+    const senha = `rodada-${randomUUID()}`;
+    registrarSentinela(token, senha);
+    senhas.set(servidor.email, senha);
+    const aceito = exigirOk(
+      await painelDoTeste().autenticacao.aceitarConvite({ token, senha }),
+      "aceitar convite (servidor da rodada)",
+    );
+    const fechada = await painelDoTeste().autenticacao.encerrar(aceito.token);
+    console.log(`[wd8] convite aceito; sessão do aceite encerrada: ${resultadoDe(fechada)}`);
   } finally {
     const resultado = await painelDoTeste().autenticacao.encerrar(admin.token);
     esquecerSessao(admin.rotulo);

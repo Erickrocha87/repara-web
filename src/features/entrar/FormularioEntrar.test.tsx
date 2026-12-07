@@ -5,10 +5,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { estadoDeErro, estadoDeValidacao, type EstadoEntrar } from "./estado";
 import { FormularioEntrar } from "./FormularioEntrar";
 
+// `entrarComGoogle` stands for the demo button's action (`entrarNaDemonstracao`).
 const mocks = vi.hoisted(() => ({ entrarComGoogle: vi.fn(), entrarComSenha: vi.fn() }));
 
 vi.mock("./actions", () => ({
-  entrarComGoogle: mocks.entrarComGoogle,
+  entrarNaDemonstracao: mocks.entrarComGoogle,
   entrarComSenha: mocks.entrarComSenha,
 }));
 
@@ -20,7 +21,7 @@ beforeEach(() => {
 });
 
 describe("FormularioEntrar", () => {
-  it("has the e-mail and password fields, the buttons and the separator of the prototype", () => {
+  it("has only the e-mail and password fields and one button: no Google, no separator", () => {
     render(<FormularioEntrar modo="api" />);
 
     const email = screen.getByLabelText("E-mail") as HTMLInputElement;
@@ -33,9 +34,9 @@ describe("FormularioEntrar", () => {
     expect(senha.required).toBe(true);
     expect(senha.getAttribute("autocomplete")).toBe("current-password");
     expect(screen.getByRole("button", { name: "Entrar" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Continuar com o Google" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Esqueci minha senha" })).toBeTruthy();
-    expect(screen.getByText("ou")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Google/ })).toBeNull();
+    expect(screen.queryByText("ou")).toBeNull();
+    expect(document.body.textContent).not.toContain("Google");
   });
 
   it("toggles the password visibility with aria-pressed and a matching label", async () => {
@@ -54,19 +55,11 @@ describe("FormularioEntrar", () => {
     expect(senha.type).toBe("password");
   });
 
-  it("shows the reset guidance for 'Esqueci minha senha' without calling any action", async () => {
-    const user = userEvent.setup();
+  it("has no 'Esqueci minha senha' control", () => {
     render(<FormularioEntrar modo="api" />);
-    expect(screen.queryByText("Fale com o administrador do painel para redefinir sua senha.")).toBeNull();
 
-    const esqueci = screen.getByRole("button", { name: "Esqueci minha senha" });
-    expect((esqueci as HTMLButtonElement).type).toBe("button");
-    await user.click(esqueci);
-
-    expect(screen.getByText("Fale com o administrador do painel para redefinir sua senha.")).toBeTruthy();
-    expect(esqueci.getAttribute("aria-expanded")).toBe("true");
-    expect(mocks.entrarComSenha).not.toHaveBeenCalled();
-    expect(mocks.entrarComGoogle).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: /Esqueci minha senha/i })).toBeNull();
+    expect(screen.queryByText(/Esqueci minha senha/i)).toBeNull();
   });
 
   it("submits the typed e-mail and password to the password action only", async () => {
@@ -122,7 +115,7 @@ describe("FormularioEntrar", () => {
     expect(screen.getByLabelText("E-mail").getAttribute("aria-invalid")).toBeNull();
   });
 
-  it("disables both buttons while the password sign-in is pending and blocks a double submit", async () => {
+  it("is pending while the password sign-in runs and blocks a double submit", async () => {
     const user = userEvent.setup();
     let concluir: (estado: EstadoEntrar) => void = () => {};
     mocks.entrarComSenha.mockImplementation(
@@ -136,50 +129,31 @@ describe("FormularioEntrar", () => {
 
     const entrar = await screen.findByRole("button", { name: /Entrar/ });
     await waitFor(() => expect(entrar.getAttribute("aria-busy")).toBe("true"));
-    const google = screen.getByRole("button", { name: "Continuar com o Google" });
-    expect(google.getAttribute("aria-disabled")).toBe("true");
-    await user.click(google);
     await user.click(entrar);
-    expect(mocks.entrarComGoogle).not.toHaveBeenCalled();
     expect(mocks.entrarComSenha).toHaveBeenCalledTimes(1);
 
     concluir({ tipo: "inicial" });
     await waitFor(() => expect(entrar.getAttribute("aria-busy")).toBeNull());
   });
 
-  it("disables the password button while the Google sign-in is pending", async () => {
+  it("the demo has a one-click button besides the form, which never needs typing", async () => {
     const user = userEvent.setup();
-    let concluir: (estado: EstadoEntrar) => void = () => {};
-    mocks.entrarComGoogle.mockImplementation(
-      () => new Promise<EstadoEntrar>((resolve) => (concluir = resolve)),
-    );
-    render(<FormularioEntrar modo="api" />);
-
-    await user.click(screen.getByRole("button", { name: "Continuar com o Google" }));
-
-    const entrar = screen.getByRole("button", { name: "Entrar" });
-    await waitFor(() => expect(entrar.getAttribute("aria-disabled")).toBe("true"));
-    await user.click(entrar);
-    expect(mocks.entrarComSenha).not.toHaveBeenCalled();
-    concluir({ tipo: "inicial" });
-  });
-
-  it("shows the decorative Google logo inside the button without changing its name", () => {
-    render(<FormularioEntrar modo="api" />);
-
-    const botao = screen.getByRole("button", { name: "Continuar com o Google" });
-    const logo = botao.querySelector("svg[data-logo=google]");
-    expect(logo).not.toBeNull();
-    expect(logo?.getAttribute("aria-hidden")).toBe("true");
-    expect(logo?.querySelectorAll("path")).toHaveLength(4);
-  });
-
-  it("labels the Google button for the demo, which never contacts Google", () => {
+    mocks.entrarComGoogle.mockResolvedValue(estadoDeErro("indisponivel"));
     render(<FormularioEntrar modo="demo" />);
 
-    expect(screen.getByRole("button", { name: "Entrar (demonstração)" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /Google/ })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Entrar (demonstração)" }));
+
+    await waitFor(() =>
+      expect(screen.getByRole("alert").textContent).toBe("Não foi possível entrar agora. Tente em instantes."),
+    );
+    expect(mocks.entrarComGoogle).toHaveBeenCalledTimes(1);
+    expect(mocks.entrarComSenha).not.toHaveBeenCalled();
     expect(screen.getByLabelText("Senha")).toBeTruthy();
+  });
+
+  it("the api mode has no demo button", () => {
+    render(<FormularioEntrar modo="api" />);
+    expect(screen.queryByRole("button", { name: "Entrar (demonstração)" })).toBeNull();
   });
 
   it("starts without an alert and with the static notice", () => {
@@ -188,80 +162,27 @@ describe("FormularioEntrar", () => {
     expect(screen.queryByRole("alert")).toBeNull();
     expect(document.querySelector("[aria-live]")).toBeNull();
     expect(
-      screen.getByText("Acesso restrito a servidores autorizados. As ações ficam registradas com seu nome."),
+      screen.getByText("Acesso só por convite de um administrador. As ações ficam registradas com seu nome."),
     ).toBeTruthy();
-  });
-
-  it("shows the message that came back from the Google round trip", () => {
-    render(<FormularioEntrar modo="api" estadoInicial={estadoDeErro("naoAutorizado")} />);
-
-    expect(screen.getByRole("alert").textContent).toBe(
-      "Sua conta Google não tem acesso ao painel. Peça a um administrador.",
-    );
-  });
-
-  it("calls the Google action on click and announces a failure it returns", async () => {
-    const user = userEvent.setup();
-    mocks.entrarComGoogle.mockResolvedValue(estadoDeErro("indisponivel"));
-    render(<FormularioEntrar modo="api" />);
-
-    await user.click(screen.getByRole("button", { name: "Continuar com o Google" }));
-
-    await waitFor(() =>
-      expect(screen.getByRole("alert").textContent).toBe("Não foi possível entrar agora. Tente em instantes."),
-    );
-    expect(mocks.entrarComGoogle).toHaveBeenCalledTimes(1);
   });
 
   it("announces an identical failure again on every submission", async () => {
     const user = userEvent.setup();
-    mocks.entrarComGoogle.mockImplementation(async () => estadoDeErro("tenteNovamente"));
+    mocks.entrarComSenha.mockImplementation(async () => estadoDeErro("credenciais"));
     render(<FormularioEntrar modo="api" />);
-    await user.click(screen.getByRole("button", { name: "Continuar com o Google" }));
+    await user.type(screen.getByLabelText("E-mail"), "ana@exemplo.test");
+    await user.type(screen.getByLabelText("Senha"), "abc");
+    await user.click(screen.getByRole("button", { name: "Entrar" }));
     const primeiro = await screen.findByRole("alert");
 
-    await user.click(screen.getByRole("button", { name: "Continuar com o Google" }));
+    await user.type(screen.getByLabelText("Senha"), "abc");
+    await user.click(screen.getByRole("button", { name: "Entrar" }));
 
     await waitFor(() => {
       const segundo = screen.getByRole("alert");
       expect(segundo).not.toBe(primeiro);
-      expect(segundo.textContent).toBe("Não foi possível concluir a entrada. Tente novamente.");
+      expect(segundo.textContent).toBe("E-mail ou senha incorretos.");
     });
-    expect(primeiro.isConnected).toBe(false);
-    expect(mocks.entrarComGoogle).toHaveBeenCalledTimes(2);
-  });
-
-  it("is pending while the Google action runs and blocks a double submit", async () => {
-    const user = userEvent.setup();
-    let concluir: (estado: EstadoEntrar) => void = () => {};
-    mocks.entrarComGoogle.mockImplementation(
-      () => new Promise<EstadoEntrar>((resolve) => (concluir = resolve)),
-    );
-    render(<FormularioEntrar modo="api" />);
-
-    await user.click(screen.getByRole("button", { name: "Continuar com o Google" }));
-
-    const botao = await screen.findByRole("button", { name: /Continuar com o Google/ });
-    await waitFor(() => expect(botao.getAttribute("aria-busy")).toBe("true"));
-    await user.click(botao);
-    expect(mocks.entrarComGoogle).toHaveBeenCalledTimes(1);
-
-    concluir({ tipo: "inicial" });
-    await waitFor(() => expect(botao.getAttribute("aria-busy")).toBeNull());
-  });
-
-  it("hides a message while the next attempt is pending", async () => {
-    const user = userEvent.setup();
-    let concluir: (estado: EstadoEntrar) => void = () => {};
-    mocks.entrarComGoogle.mockImplementation(
-      () => new Promise<EstadoEntrar>((resolve) => (concluir = resolve)),
-    );
-    render(<FormularioEntrar modo="api" estadoInicial={estadoDeErro("limite", 300)} />);
-    expect(screen.getByRole("alert").textContent).toBe("Muitas tentativas. Tente de novo em 5 min.");
-
-    await user.click(screen.getByRole("button", { name: "Continuar com o Google" }));
-
-    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
-    concluir({ tipo: "inicial" });
+    expect(mocks.entrarComSenha).toHaveBeenCalledTimes(2);
   });
 });

@@ -246,6 +246,34 @@ describe("fila", () => {
     });
   });
 
+  it("reads the approximate address (backend V16), trimmed", async () => {
+    const comEndereco = { ...RESUMO, endereco: " Avenida Venâncio Aires ", bairro: "Zona Norte" };
+    const r = await montar(json({ ...PAGINA, itens: [comEndereco] })).leitura.fila(FILTRO);
+
+    expect(r).toStrictEqual({
+      ok: true,
+      valor: {
+        itens: [{ ...RESUMO_DOMINIO, endereco: "Avenida Venâncio Aires", bairro: "Zona Norte" }],
+        total: 1,
+        totaisPorAba: { abertas: 1, encerradas: 0 },
+      },
+    });
+  });
+
+  it.each([
+    ["blank street", { endereco: "  ", bairro: "Centro" }, {}],
+    ["street too long", { endereco: "R".repeat(161), bairro: "Centro" }, {}],
+    ["street not text", { endereco: 12, bairro: "Centro" }, {}],
+    ["neighbourhood without a street", { bairro: "Centro" }, {}],
+    ["bad neighbourhood only", { endereco: "Rua Sepé", bairro: "B".repeat(121) }, { endereco: "Rua Sepé" }],
+  ])("drops a bad address without failing the page: %s", async (_nome, extra, esperado) => {
+    const r = await montar(json({ ...PAGINA, itens: [{ ...RESUMO, ...extra }] })).leitura.fila(FILTRO);
+
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.valor.itens[0]).toStrictEqual({ ...RESUMO_DOMINIO, ...esperado });
+  });
+
   it("sends every filter", async () => {
     const { leitura, chamadas } = montar(json(PAGINA));
 

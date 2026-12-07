@@ -31,7 +31,7 @@ function cabecalhos(chamada: Chamada | undefined): Record<string, string> {
 
 type Metodo<T> = Exclude<keyof T, "suportaBairro">;
 type Caso<T> = {
-  metodo: "GET" | "POST";
+  metodo: "GET" | "POST" | "DELETE";
   caminho: string;
   chamar: (porta: T) => Promise<unknown>;
 };
@@ -129,11 +129,25 @@ const ADMINISTRACAO: Record<Metodo<AdministracaoServidores>, Caso<AdministracaoS
     caminho: "/gestor/admin/servidores",
     chamar: ({ listar }) => listar(),
   },
-  autorizar: {
+  convidar: {
     metodo: "POST",
-    caminho: "/gestor/admin/servidores",
-    chamar: ({ autorizar }) =>
-      autorizar({ email: "pessoa@exemplo.test", papel: "SERVIDOR_PUBLICO" }),
+    caminho: "/gestor/admin/servidores/convites",
+    chamar: ({ convidar }) => convidar({ email: "pessoa@exemplo.test", papel: "SERVIDOR_PUBLICO" }),
+  },
+  reenviarConvite: {
+    metodo: "POST",
+    caminho: "/gestor/admin/servidores/41/convite",
+    chamar: ({ reenviarConvite }) => reenviarConvite(41),
+  },
+  cancelarConvite: {
+    metodo: "DELETE",
+    caminho: "/gestor/admin/servidores/41/convite",
+    chamar: ({ cancelarConvite }) => cancelarConvite(41),
+  },
+  gerarRedefinicao: {
+    metodo: "POST",
+    caminho: "/gestor/admin/servidores/41/redefinicao",
+    chamar: ({ gerarRedefinicao }) => gerarRedefinicao(41),
   },
   desativar: {
     metodo: "POST",
@@ -147,23 +161,24 @@ const AUTENTICACAO: Record<
   Metodo<AutenticacaoGestor>,
   Caso<AutenticacaoGestor> & { bearer: boolean }
 > = {
-  iniciar: {
-    metodo: "POST",
-    caminho: "/gestor/sessao/nonce",
-    bearer: false,
-    chamar: ({ iniciar }) => iniciar(),
-  },
-  entrar: {
-    metodo: "POST",
-    caminho: "/gestor/sessao",
-    bearer: false,
-    chamar: ({ entrar }) => entrar({ idToken: "id-token", vinculo: "v".repeat(43) }),
-  },
   entrarComSenha: {
     metodo: "POST",
     caminho: "/gestor/sessao/senha",
     bearer: false,
     chamar: ({ entrarComSenha }) => entrarComSenha({ email: "a@b.test", senha: "senha" }),
+  },
+  consultarConvite: {
+    metodo: "POST",
+    caminho: "/gestor/convite/consultar",
+    bearer: false,
+    chamar: ({ consultarConvite }) => consultarConvite({ token: "t".repeat(43) }),
+  },
+  aceitarConvite: {
+    metodo: "POST",
+    caminho: "/gestor/convite/aceitar",
+    bearer: false,
+    chamar: ({ aceitarConvite }) =>
+      aceitarConvite({ token: "t".repeat(43), senha: "senha-longa-de-teste" }),
   },
   gestorAtual: {
     metodo: "GET",
@@ -303,7 +318,7 @@ describe("criarPainelHttp", () => {
     const backend = backendFalso();
     const painel = criarPainelHttp({ apiBaseUrl: BASE, chaveIp: CHAVE_IP }, backend.fetch);
 
-    await painel.autenticacao.iniciar("203.0.113.7");
+    await painel.autenticacao.entrarComSenha({ email: "a@b.test", senha: "senha" }, "203.0.113.7");
 
     expect(cabecalhos(backend.chamadas[0])).toMatchObject({
       "X-Repara-Cliente-Ip": "203.0.113.7",
@@ -311,14 +326,14 @@ describe("criarPainelHttp", () => {
     });
   });
 
-  it("com chaveIp, so o nonce e os logins levam a chave e o IP; nunca as fotos", async () => {
+  it("com chaveIp, so o nonce, os logins e o convite levam a chave e o IP; nunca as fotos", async () => {
     const backend = backendFalso();
     const painel = criarPainelHttp({ apiBaseUrl: BASE, chaveIp: CHAVE_IP }, backend.fetch);
     const ip = "203.0.113.7";
 
-    await painel.autenticacao.iniciar(ip);
-    await painel.autenticacao.entrar({ idToken: "id-token", vinculo: "v".repeat(43) }, ip);
     await painel.autenticacao.entrarComSenha({ email: "a@b.test", senha: "senha" }, ip);
+    await painel.autenticacao.consultarConvite({ token: "t".repeat(43) }, ip);
+    await painel.autenticacao.aceitarConvite({ token: "t".repeat(43), senha: "senha-de-teste" }, ip);
     await painel.autenticacao.gestorAtual(TOKEN);
     await painel.autenticacao.encerrar(TOKEN);
     for (const caso of Object.values(REPOSITORIO)) await caso.chamar(painel.repositorioPara(TOKEN));
@@ -330,7 +345,11 @@ describe("criarPainelHttp", () => {
       backend.chamadas
         .filter((chamada) => cabecalho in cabecalhos(chamada))
         .map((chamada) => chamada.url.pathname);
-    const login = ["/gestor/sessao/nonce", "/gestor/sessao", "/gestor/sessao/senha"];
+    const login = [
+      "/gestor/sessao/senha",
+      "/gestor/convite/consultar",
+      "/gestor/convite/aceitar",
+    ];
     expect(com("X-Repara-Painel-Chave")).toEqual(login);
     expect(com("X-Repara-Cliente-Ip")).toEqual(login);
     // The photo request was really sent (and is not among the two above).
@@ -346,7 +365,7 @@ describe("criarPainelHttp", () => {
     const backend = backendFalso();
     const painel = criarPainelHttp({ apiBaseUrl: BASE }, backend.fetch);
 
-    await painel.autenticacao.iniciar("203.0.113.7");
+    await painel.autenticacao.entrarComSenha({ email: "a@b.test", senha: "senha" }, "203.0.113.7");
 
     expect(cabecalhos(backend.chamadas[0])).not.toHaveProperty("X-Repara-Cliente-Ip");
     expect(cabecalhos(backend.chamadas[0])).not.toHaveProperty("X-Repara-Painel-Chave");

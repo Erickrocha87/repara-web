@@ -23,7 +23,7 @@ export function AbasSituacao({
   totais: { abertas: number; encerradas: number };
 }) {
   return (
-    <nav aria-label="Situação das demandas" className="flex gap-1 rounded-12 bg-[#E9EDEB] p-1">
+    <nav aria-label="Situação das demandas" className="flex gap-1 rounded-12 bg-soft p-1">
       {ABAS.map((aba) => {
         const atual = aba.id === parametros.aba;
         return (
@@ -32,14 +32,14 @@ export function AbasSituacao({
             href={hrefDaFila(parametros, { aba: aba.id, situacao: undefined, pagina: 1 })}
             aria-current={atual ? "page" : undefined}
             className={cn(
-              "flex h-9 items-center gap-2 rounded-9 px-3.5 text-[14px] font-semibold",
+              "flex h-9 items-center gap-2 rounded-9 px-3.5 text-[14.5px]",
               atual
-                ? "bg-white text-ink shadow-[0_1px_2px_rgba(22,32,29,0.12)]"
-                : "text-ink-2 hover:text-ink",
+                ? "bg-white font-bold text-ink shadow-[0_1px_2px_rgba(22,32,29,0.16)]"
+                : "font-semibold text-ink-2 hover:text-ink",
             )}
           >
             {aba.rotulo}
-            <span className="text-[13px] text-ink-3 tabular-nums">{totais[aba.id]}</span>
+            <span className="font-semibold text-ink-3 tabular-nums">{totais[aba.id]}</span>
           </Link>
         );
       })}

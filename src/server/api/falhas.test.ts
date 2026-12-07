@@ -14,6 +14,7 @@ const INCERTO: Record<FalhaTipo, boolean> = {
   tokenGoogleInvalido: false,
   gestorNaoAutorizado: false,
   credenciaisInvalidas: false,
+  conviteInvalido: false,
   acessoNegado: false,
   naoEncontrado: false,
   conflito: false,

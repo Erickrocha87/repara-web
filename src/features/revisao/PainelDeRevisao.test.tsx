@@ -622,7 +622,7 @@ describe("PainelDeRevisao: unknown outcome (WD7)", () => {
     const resumo = await screen.findByRole("group", { name: MENSAGEM });
     await waitFor(() => expect(document.activeElement).toBe(resumo));
     expect(resumo.textContent).toBe(MENSAGEM);
-    expect(resumo.className).toContain("text-warn");
+    expect(resumo.className).toContain("text-erro-ink");
     expect(screen.getAllByText(MENSAGEM)).toHaveLength(1);
     expect(screen.queryByText(MENSAGEM_RESULTADO_INCERTO)).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
@@ -776,5 +776,57 @@ describe("PainelDeRevisao: double submit guard", () => {
     await user.click(diferentes());
 
     expect(mocks.decidirRevisao).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("PainelDeRevisao: layout order and hidden headings", () => {
+  const barra = () => screen.getByRole("button", { name: "Reprocessar" }).closest(".sticky") as HTMLElement;
+
+  it("without candidates the error summary sits in the grid row above the decision bar", async () => {
+    mocks.decidirRevisao.mockResolvedValue(erro("geral", "Erro no servidor. Tente novamente."));
+    const { user } = montar({ candidatas: [] });
+
+    await user.click(screen.getByRole("button", { name: "Criar nova demanda" }));
+
+    const resumo = await screen.findByRole("group", { name: "Erro no servidor. Tente novamente." });
+    expect(resumo.parentElement?.className).toContain("lg:row-start-2");
+    expect(barra().className).toContain("lg:row-start-3");
+  });
+
+  it("with a candidate the error summary stays on row 10 and the bar on row 11", async () => {
+    mocks.decidirRevisao.mockResolvedValue(erro("geral", "Erro no servidor. Tente novamente."));
+    const { user } = montar();
+
+    await user.click(associar());
+
+    const resumo = await screen.findByRole("group", { name: "Erro no servidor. Tente novamente." });
+    expect(resumo.parentElement?.className).toContain("lg:row-start-9");
+    expect(barra().className).toContain("lg:row-start-10");
+  });
+
+  it("a field error and the summary share one row container, so neither hides the other", async () => {
+    mocks.decidirRevisao.mockResolvedValue(
+      erro("campo", "Revise o campo indicado.", { demandaId: "Escolha uma das candidatas da lista." }),
+    );
+    const { user } = montar();
+
+    await user.click(associar());
+
+    const resumo = await screen.findByRole("group", { name: "Revise o campo indicado." });
+    const texto = screen.getByText("Escolha uma das candidatas da lista.");
+    expect(texto.parentElement).toBe(resumo.parentElement);
+    expect(resumo.parentElement?.className).toContain("lg:row-start-9");
+    expect(texto.className).not.toContain("row-start");
+    expect(resumo.className).not.toContain("row-start");
+  });
+
+  it("keeps the signals heading and subtitle for screen readers only (C14)", () => {
+    montar();
+
+    const secao = screen.getByRole("region", { name: "Por que o sistema ficou em dúvida" });
+    expect(secao.getAttribute("aria-describedby")).toBeTruthy();
+    const titulo = screen.getByRole("heading", { level: 2, name: "Por que o sistema ficou em dúvida" });
+    expect(titulo.className).toContain("sr-only");
+    expect(screen.getByText("Semelhança entre a ocorrência e a demanda, por sinal").className).toContain("sr-only");
   });
 });

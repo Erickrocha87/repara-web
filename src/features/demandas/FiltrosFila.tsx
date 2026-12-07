@@ -8,7 +8,7 @@ import { rotuloSituacao } from "@/ui/StatusPill";
 
 import { ROTA_FILA, statusDaAba, type ParametrosFila } from "./parametros";
 
-/** Design "sel": a 40 px select with an inset ring; the visible text is the current choice. */
+/** Design "chip": a 38 px pill-shaped native select with an inset ring; the text is the current choice. */
 function Seletor({
   rotulo,
   name,
@@ -28,7 +28,7 @@ function Seletor({
         name={name}
         defaultValue={valor}
         onChange={aoMudar}
-        className="h-10 cursor-pointer appearance-none rounded-11 bg-white pr-9 pl-3.5 text-[14px] font-semibold text-ink shadow-[inset_0_0_0_1px_var(--color-line-2)] hover:bg-canvas"
+        className="h-[38px] cursor-pointer appearance-none rounded-pill bg-white pr-9 pl-3.5 text-[14.5px] font-semibold text-ink shadow-[inset_0_0_0_1px_var(--color-ctl)] hover:bg-hover hover:shadow-[inset_0_0_0_1px_var(--color-ctl)]"
       >
         {opcoes.map((opcao) => (
           <option key={opcao.value} value={opcao.value}>
@@ -36,7 +36,7 @@ function Seletor({
           </option>
         ))}
       </select>
-      <Icon name="down" size={16} className="pointer-events-none absolute top-3 right-3 text-ink-2" />
+      <Icon name="down" size={16} className="pointer-events-none absolute top-[11px] right-3 text-ink-2" />
     </label>
   );
 }
@@ -58,9 +58,12 @@ export function FiltrosFila({
   suportaBairro: boolean;
 }) {
   return (
-    <form method="get" action={ROTA_FILA} aria-label="Filtros" className="flex flex-wrap items-center gap-3">
+    <form method="get" action={ROTA_FILA} aria-label="Filtros" className="flex flex-wrap items-center gap-2.5">
       {parametros.aba === "encerradas" ? <input type="hidden" name="aba" value="encerradas" /> : null}
       {parametros.q ? <input type="hidden" name="q" value={parametros.q} /> : null}
+      {parametros.tamanho === undefined ? null : (
+        <input type="hidden" name="tamanho" value={parametros.tamanho} />
+      )}
 
       <Seletor
         rotulo="Situação"
@@ -93,14 +96,14 @@ export function FiltrosFila({
             defaultValue={parametros.bairro ?? ""}
             maxLength={80}
             placeholder="Bairro"
-            className="h-10 w-44 rounded-11 bg-white px-3.5 text-[14px] font-semibold text-ink shadow-[inset_0_0_0_1px_var(--color-line-2)] placeholder:font-normal placeholder:text-ink-3"
+            className="h-[38px] w-44 rounded-pill bg-white px-3.5 text-[14.5px] font-semibold text-ink shadow-[inset_0_0_0_1px_var(--color-ctl)] placeholder:font-normal placeholder:text-ink-3"
           />
         </label>
       ) : null}
 
       <button
         type="submit"
-        className="sr-only cursor-pointer rounded-11 bg-white px-3.5 text-[14px] font-bold text-ink shadow-[inset_0_0_0_1px_var(--color-line-2)] focus:not-sr-only focus:h-10"
+        className="sr-only cursor-pointer rounded-pill bg-white text-[14.5px] font-bold text-ink shadow-[inset_0_0_0_1px_var(--color-ctl)] focus:not-sr-only focus:h-[38px] focus:px-3.5"
       >
         Aplicar filtros
       </button>

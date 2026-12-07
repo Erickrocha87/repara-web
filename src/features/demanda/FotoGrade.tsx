@@ -21,7 +21,13 @@ import { filaDeMiniaturas, useCarregamentoDeFoto } from "./carregamento-foto";
  * its slot.
  */
 
-const TAMANHO = (grade: boolean): string => (grade ? "h-[190px] w-full" : "h-[120px] w-[168px]");
+type Variante = "linha" | "grade" | "compacta";
+
+const TAMANHOS: Readonly<Record<Variante, string>> = {
+  linha: "h-[120px] w-[176px]",
+  grade: "h-[120px] w-full",
+  compacta: "h-[84px] w-[120px]",
+};
 
 const rotaDaFoto = (id: string): string => `/api/fotos/${encodeURIComponent(id)}`;
 
@@ -30,15 +36,19 @@ function Miniatura({
   numero,
   data,
   aoAmpliar,
-  grade,
+  rotuloAmpliar,
+  variante,
 }: {
   id: string;
   /** Position in the occurrence, from 1. */
   numero: number;
   data: string;
   aoAmpliar: () => void;
-  grade: boolean;
+  /** Accessible name of the thumbnail button; the default is "Ampliar foto N do relato de …". */
+  rotuloAmpliar?: string;
+  variante: Variante;
 }) {
+  const grade = variante === "grade";
   const item = useRef<HTMLLIElement>(null);
   const { src, indisponivel, aoCarregar, aoFalhar, tentarDeNovo } = useCarregamentoDeFoto(
     rotaDaFoto(id),
@@ -55,13 +65,13 @@ function Miniatura({
         aria-label={
           indisponivel
             ? `Foto indisponível. Tentar de novo: foto ${numero} do relato de ${data}`
-            : `Ampliar foto ${numero} do relato de ${data}`
+            : (rotuloAmpliar ?? `Ampliar foto ${numero} do relato de ${data}`)
         }
         onClick={indisponivel ? tentarDeNovo : aoAmpliar}
         className={
           indisponivel
-            ? cn(TAMANHO(grade), "flex cursor-pointer flex-col items-center justify-center gap-1 rounded-10 bg-canvas p-2 text-center text-[12.5px] text-ink-3 shadow-[inset_0_0_0_1px_var(--color-line)]")
-            : cn(TAMANHO(grade), "flex cursor-pointer items-center justify-center overflow-hidden rounded-10 bg-[#B9C0BC]")
+            ? cn(TAMANHOS[variante], "flex cursor-pointer flex-col items-center justify-center gap-1 rounded-10 bg-canvas p-2 text-center text-[12.5px] text-ink-3 shadow-[inset_0_0_0_1px_var(--color-line)]")
+            : cn(TAMANHOS[variante], "flex cursor-pointer items-center justify-center overflow-hidden rounded-10 bg-line-2 hover:outline-2 hover:outline-offset-2 hover:outline-foco")
         }
       >
         {indisponivel ? (
@@ -137,12 +147,21 @@ export function FotoGrade({
   fotos,
   data,
   variante = "linha",
+  comparar,
 }: {
   fotos: readonly { id: string }[];
   /** Date of the report, already formatted; part of the alt text. */
   data: string;
-  /** "linha": 168×120 thumbnails in a row (demanda); "grade": two columns, 190 px tall (review). */
-  variante?: "linha" | "grade";
+  /**
+   * "linha": 176×120 thumbnails in a row (review); "compacta": 120×84 in a row (demanda cards, so a
+   * long list stays short); "grade": three columns, 120 px tall (review: one row for 3 photos).
+   */
+  variante?: Variante;
+  /**
+   * When set, a thumbnail does not open the enlarged dialog: it calls `aoAbrir` (the review's photo
+   * comparison) and is named by `rotulo(número)`.
+   */
+  comparar?: { aoAbrir: (indice: number) => void; rotulo: (numero: number) => string };
 }) {
   const grade = variante === "grade";
   const [aberta, setAberta] = useState<number | undefined>(undefined);
@@ -150,24 +169,25 @@ export function FotoGrade({
 
   return (
     <>
-      <ul className={grade ? "grid grid-cols-2 gap-2" : "flex flex-wrap gap-2"}>
+      <ul className={grade ? "grid grid-cols-3 gap-2" : variante === "compacta" ? "flex flex-wrap gap-2" : "flex flex-wrap gap-2.5"}>
         {fotos.map((foto, indice) => (
           <Miniatura
             key={foto.id}
             id={foto.id}
             numero={indice + 1}
             data={data}
-            aoAmpliar={() => setAberta(indice)}
-            grade={grade}
+            aoAmpliar={() => (comparar === undefined ? setAberta(indice) : comparar.aoAbrir(indice))}
+            rotuloAmpliar={comparar?.rotulo(indice + 1)}
+            variante={variante}
           />
         ))}
       </ul>
 
       <Dialog
-        open={aberto !== undefined}
+        open={comparar === undefined && aberto !== undefined}
         onClose={() => setAberta(undefined)}
         title={aberta === undefined ? "" : `Foto ${aberta + 1} do relato de ${data}`}
-        className="w-[min(900px,94vw)]"
+        largura={900}
       >
         {aberto === undefined ? null : <Ampliada key={aberto.id} id={aberto.id} />}
       </Dialog>

@@ -8,9 +8,11 @@ import { diasEmAberto } from "@/lib/format/dias";
 import { mensagemDaFalha, type PainelFailure } from "@/server/api/falhas";
 import { MAX_TAMANHO_PAGINA } from "@/server/painel/dominio";
 import { cn } from "@/ui/cn";
-import { Icon } from "@/ui/Icon";
+import { Icon, type IconName } from "@/ui/Icon";
 import { EmptyState } from "@/ui/States";
 
+import { RotulosDaComparacao } from "./Celula";
+import { ProvedorDeFotos } from "./FotosDaRevisao";
 import { NovaOcorrencia } from "./NovaOcorrencia";
 import { PainelDeRevisao, type CandidataDaTela } from "./PainelDeRevisao";
 
@@ -26,7 +28,7 @@ function instante(iso: string): number {
 
 function TelaDeFalha({ falha }: { falha: PainelFailure }) {
   return (
-    <main className="flex flex-col gap-6 p-8">
+    <main className="flex flex-col gap-6 px-10 pt-7 pb-10">
       <ErroDaDemanda
         titulo="Não foi possível carregar a revisão."
         mensagem={mensagemDaFalha(falha)}
@@ -36,27 +38,34 @@ function TelaDeFalha({ falha }: { falha: PainelFailure }) {
   );
 }
 
+const LINK_COMO_BOTAO =
+  "inline-flex min-h-11 items-center justify-center rounded-10 bg-white px-[18px] text-[15px] font-bold text-ink shadow-[inset_0_0_0_1px_var(--color-line-2)] hover:bg-hover hover:shadow-[inset_0_0_0_1px_var(--color-ctl)]";
+
 function TelaSemItem({
   titulo,
   descricao,
   href,
   rotulo,
+  icone,
 }: {
   titulo: string;
   descricao?: string;
   href: string;
   rotulo: string;
+  icone?: IconName;
 }) {
   return (
-    <main className="flex flex-col gap-6 p-8">
-      <h1 className="text-[28px] font-extrabold tracking-[-0.03em] text-ink">
+    <main className="flex min-h-[calc(100dvh-var(--altura-banner,0px)-4rem)] flex-col gap-6 px-10 pt-7 pb-10">
+      <h1 className="text-[30px] leading-[1.15] font-extrabold tracking-[-0.03em] text-ink">
         Revisão de agrupamento
       </h1>
       <EmptyState
+        icon={icone}
         title={titulo}
         description={descricao}
+        className="flex-1 justify-center"
         action={
-          <Link href={href} className="text-[14.5px] font-bold text-brand underline">
+          <Link href={href} className={LINK_COMO_BOTAO}>
             {rotulo}
           </Link>
         }
@@ -115,7 +124,9 @@ export async function DetalheRevisao({
   if (primeiro === undefined) {
     return (
       <TelaSemItem
+        icone="check"
         titulo="Nenhuma ocorrência em revisão."
+        descricao="Quando o sistema ficar em dúvida sobre um agrupamento, a ocorrência aparece aqui para você decidir."
         href="/demandas"
         rotulo="Ir para a fila de demandas"
       />
@@ -158,33 +169,35 @@ export async function DetalheRevisao({
       dias: diasEmAberto(candidata.demanda.criadoEm, agora),
     }));
 
+  const comCandidatas = candidatas.length > 0;
   return (
-    <main className="flex min-h-screen flex-col gap-6 px-10 pt-7">
-      <header className="flex flex-wrap items-center gap-4">
-        <div className="flex flex-1 flex-col gap-1">
-          <h1 className="text-[28px] font-extrabold tracking-[-0.03em] text-ink">
+    <main className="flex min-h-[calc(100dvh-var(--altura-banner,0px)-4rem)] flex-col gap-5 px-10 pt-7">
+      <header className="flex flex-wrap items-end gap-4">
+        <div className="flex flex-1 basis-[420px] flex-col gap-1">
+          <h1 className="text-[30px] leading-[1.15] font-extrabold tracking-[-0.03em] text-ink">
             Revisão de agrupamento
           </h1>
-          <p className="text-[15px] text-ink-2">
+          <p className="text-[16px] text-ink-2">
             {item.candidatas.length === 0
               ? "O sistema não encontrou uma demanda parecida para comparar."
               : "O sistema achou uma demanda parecida, mas sem confiança para agrupar sozinho."}
           </p>
         </div>
-        <nav aria-label="Fila de revisão" className="flex items-center gap-3">
+        <nav aria-label="Fila de revisão" className="flex items-center gap-4">
           {indice < 0 ? (
-            <p className="text-[14px] text-ink-3 tabular-nums">{fila.valor.total} em revisão</p>
+            <p className="text-[15px] text-ink-2 tabular-nums">{fila.valor.total} em revisão</p>
           ) : (
             <>
               <p className="sr-only">{`Ocorrência ${indice + 1} de ${fila.valor.total}`}</p>
-              <span aria-hidden="true" className="text-[14px] text-ink-3 tabular-nums">
-                {indice + 1} de {fila.valor.total}
+              <span aria-hidden="true" className="text-[15px] text-ink-2">
+                Ocorrência <b className="text-ink tabular-nums">{indice + 1}</b> de{" "}
+                <span className="tabular-nums">{fila.valor.total}</span>
               </span>
             </>
           )}
           <span className="flex gap-1.5">
             {anterior === undefined ? (
-              <span aria-disabled="true" className={cn(BOTAO_NAV, "opacity-50")}>
+              <span aria-disabled="true" className={BOTAO_NAV_DESATIVADO}>
                 <Icon name="back" size={16} />
                 <span aria-disabled="true" className="sr-only">
                   Anterior
@@ -195,14 +208,14 @@ export async function DetalheRevisao({
                 href={`/revisao/${anterior.ocorrenciaId}`}
                 prefetch={false}
                 rel="prev"
-                className={cn(BOTAO_NAV, "hover:bg-canvas")}
+                className={BOTAO_NAV_ATIVO}
               >
                 <Icon name="back" size={16} />
                 <span className="sr-only">Anterior</span>
               </Link>
             )}
             {proximo === undefined ? (
-              <span aria-disabled="true" className={cn(BOTAO_NAV, "opacity-50")}>
+              <span aria-disabled="true" className={BOTAO_NAV_DESATIVADO}>
                 <Icon name="chev" size={16} />
                 <span aria-disabled="true" className="sr-only">
                   Próxima
@@ -213,7 +226,7 @@ export async function DetalheRevisao({
                 href={`/revisao/${proximo.ocorrenciaId}`}
                 prefetch={false}
                 rel="next"
-                className={cn(BOTAO_NAV, "hover:bg-canvas")}
+                className={BOTAO_NAV_ATIVO}
               >
                 <Icon name="chev" size={16} />
                 <span className="sr-only">Próxima</span>
@@ -223,19 +236,35 @@ export async function DetalheRevisao({
         </nav>
       </header>
 
-      <div className="grid flex-1 grid-cols-1 content-start gap-4 lg:grid-cols-2">
-        <NovaOcorrencia ocorrencia={item.ocorrencia} />
-        <PainelDeRevisao
-          key={item.ocorrencia.id}
-          ocorrenciaId={item.ocorrencia.id}
-          rodada={item.rodada}
-          candidatas={candidatas}
-          proximoHref={destinoAposDecidir}
-        />
-      </div>
+      {/* One page grid: `PainelDeRevisao` is `display: contents`, so its parts and the occurrence
+          column are placed here (see `Celula.tsx`). Rows: candidate selector, signals, 6 comparison rows,
+          messages, decision bar (the last one takes the free height, so the bar sits at the bottom).
+          Without a candidate: content, messages, decision bar. */}
+      <ProvedorDeFotos nova={item.ocorrencia.imagens} comCandidata={comCandidatas}>
+        <div
+          className={cn(
+            "grid flex-1 grid-cols-1",
+            comCandidatas
+              ? "lg:grid-cols-[128px_minmax(0,1fr)_minmax(0,1fr)] lg:grid-rows-[repeat(9,auto)_1fr]"
+              : "gap-4 lg:grid-cols-2 lg:grid-rows-[1fr_auto_auto]",
+          )}
+        >
+          {comCandidatas ? <RotulosDaComparacao /> : null}
+          <NovaOcorrencia ocorrencia={item.ocorrencia} comparacao={comCandidatas} />
+          <PainelDeRevisao
+            key={item.ocorrencia.id}
+            ocorrenciaId={item.ocorrencia.id}
+            rodada={item.rodada}
+            candidatas={candidatas}
+            proximoHref={destinoAposDecidir}
+          />
+        </div>
+      </ProvedorDeFotos>
     </main>
   );
 }
 
-const BOTAO_NAV =
-  "flex size-[42px] items-center justify-center rounded-11 bg-white text-ink shadow-[inset_0_0_0_1px_var(--color-line-2)]";
+// Design `.iconbtn`: 40 px (AC-14), ring in `line-2` and a hover fill; disabled is flatter.
+const BOTAO_NAV = "flex size-10 items-center justify-center rounded-10 bg-white";
+const BOTAO_NAV_ATIVO = `${BOTAO_NAV} text-ink shadow-[inset_0_0_0_1px_var(--color-line-2)] hover:bg-hover hover:shadow-[inset_0_0_0_1px_var(--color-ctl)]`;
+const BOTAO_NAV_DESATIVADO = `${BOTAO_NAV} text-ctl shadow-[inset_0_0_0_1px_var(--color-line)]`;

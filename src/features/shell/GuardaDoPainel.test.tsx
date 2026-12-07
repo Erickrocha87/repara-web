@@ -2,8 +2,8 @@
 import { Children, isValidElement, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { BarraDoTopo } from "./BarraDoTopo";
 import { GuardaDoPainel } from "./GuardaDoPainel";
-import { SairButton } from "./SairButton";
 import { Sidebar } from "./Sidebar";
 import { TelaAcessoNegado, TelaSessaoIndisponivel } from "./TelasDeFalhaDeSessao";
 
@@ -35,14 +35,16 @@ describe("GuardaDoPainel", () => {
   it.each([
     ["acesso negado", <TelaAcessoNegado key="a" />],
     ["sessao indisponivel", <TelaSessaoIndisponivel key="b" />],
-  ])("sem sessao (%s) mostra a tela, o Sair e nao a barra lateral nem os filhos", async (_nome, tela) => {
+  ])("sem sessao (%s) mostra so a tela (que tem o seu Sair), sem barra lateral nem filhos", async (_nome, tela) => {
     mocks.sessaoOuTela.mockResolvedValue({ ok: false, tela });
 
     const resultado = await GuardaDoPainel({ children: <p>conteudo</p> });
 
     expect(comTipo(resultado, tela.type)).toHaveLength(1);
-    expect(comTipo(resultado, SairButton)).toHaveLength(1);
+    // The screen itself is the whole answer; its "Sair do painel" is inside it (TelasDeFalhaDeSessao.test).
+    expect(resultado).toBe(tela);
     expect(comTipo(resultado, Sidebar)).toHaveLength(0);
+    expect(comTipo(resultado, BarraDoTopo)).toHaveLength(0);
     expect(JSON.stringify(resultado)).not.toContain("conteudo");
   });
 
@@ -60,6 +62,10 @@ describe("GuardaDoPainel", () => {
     if (!isValidElement<{ gestor: unknown; repositorio: unknown }>(barra)) return;
     expect(barra.props.gestor).toEqual({ nome: "Ana", papel: "SERVIDOR_PUBLICO" });
     expect(barra.props.repositorio).toBe(repositorio);
+    const [topo] = comTipo(resultado, BarraDoTopo);
+    expect(isValidElement<{ gestor: unknown }>(topo)).toBe(true);
+    if (!isValidElement<{ gestor: unknown }>(topo)) return;
+    expect(topo.props.gestor).toEqual({ nome: "Ana", papel: "SERVIDOR_PUBLICO" });
     expect(JSON.stringify(resultado)).toContain("conteudo");
     expect(JSON.stringify(resultado)).toContain("demo");
   });

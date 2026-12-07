@@ -1,21 +1,30 @@
-/** The Repara mark of the design: a white pin with an amber stroke on a brand tile. Decorative. */
-export function MarcaRepara({ size = 32 }: { size?: number }) {
-  const icone = Math.round(size * 0.5625);
+/**
+ * The Repara mark of the design ("Marca.dc.html", symbols `mark` and `mark-inv`): a pin with a sun
+ * bar on a rounded tile. `invertida` is the white tile with a brand pin, for dark brand surfaces.
+ * Decorative.
+ */
+export function MarcaRepara({ size = 32, invertida = false }: { size?: number; invertida?: boolean }) {
+  const traco = invertida ? "var(--color-brand)" : "var(--color-white)";
   return (
-    <span
+    <svg
       aria-hidden="true"
-      className="flex shrink-0 items-center justify-center rounded-9 bg-brand"
-      style={{ width: size, height: size }}
+      focusable="false"
+      width={size}
+      height={size}
+      viewBox="0 0 40 40"
+      fill="none"
+      className="shrink-0"
+      data-variante={invertida ? "invertida" : "padrao"}
     >
-      <svg width={icone} height={icone} viewBox="0 0 20 20" fill="none" focusable="false">
-        <path
-          d="M10 2.6c-2.7 0-4.9 2.1-4.9 4.8 0 3.5 4.9 9.9 4.9 9.9s4.9-6.4 4.9-9.9c0-2.7-2.2-4.8-4.9-4.8Z"
-          stroke="#FFFFFF"
-          strokeWidth="1.6"
-          strokeLinejoin="round"
-        />
-        <path d="M7.7 7.6h4.6" stroke="#F2A516" strokeWidth="1.8" strokeLinecap="round" />
-      </svg>
-    </span>
+      <rect width="40" height="40" rx="11" fill={invertida ? "var(--color-white)" : "var(--color-brand)"} />
+      <path
+        d="M20 7.2c-5.3 0-9.6 4.1-9.6 9.3 0 6.8 9.6 16.3 9.6 16.3s9.6-9.5 9.6-16.3c0-5.2-4.3-9.3-9.6-9.3Z"
+        stroke={traco}
+        strokeWidth="2.6"
+        strokeLinejoin="round"
+      />
+      {/* The sun token is used for nothing but this bar. */}
+      <path d="M15.6 16.6h8.8" stroke="var(--color-sun)" strokeWidth="3" strokeLinecap="round" />
+    </svg>
   );
 }

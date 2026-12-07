@@ -64,10 +64,10 @@ describe("criarPainel", () => {
     const chaveIp = "chave-de-teste-0123456789-abcdefghijkl";
     const painel = await criarPainel({ modo: "api", apiBaseUrl: BASE, chaveIp });
 
-    await painel.autenticacao.iniciar("203.0.113.7");
+    await painel.autenticacao.entrarComSenha({ email: "a@b.test", senha: "senha" }, "203.0.113.7");
 
     expect(fetchFalso).toHaveBeenCalledTimes(1);
-    expect(fetchFalso.mock.calls[0]?.[0]).toBe(`${BASE}/gestor/sessao/nonce`);
+    expect(fetchFalso.mock.calls[0]?.[0]).toBe(`${BASE}/gestor/sessao/senha`);
     expect(fetchFalso.mock.calls[0]?.[1]?.headers).toMatchObject({
       "X-Repara-Cliente-Ip": "203.0.113.7",
       "X-Repara-Painel-Chave": chaveIp,

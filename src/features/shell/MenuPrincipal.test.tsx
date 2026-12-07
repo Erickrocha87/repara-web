@@ -50,30 +50,31 @@ describe("MenuPrincipal", () => {
     expect(screen.getByRole("link", { name: /Fila de demandas/ }).getAttribute("aria-current")).toBeNull();
   });
 
-  it("shows the counter with an accessible description", () => {
+  it("shows no counter on the queue entry: the queue shows its own totals", () => {
     render(<MenuPrincipal contadores={{ demandasNaoEncerradas: 59, revisoes: 4 }} />);
 
-    const link = screen.getByRole("link", { name: /Fila de demandas/ });
+    const link = screen.getByRole("link", { name: "Fila de demandas" });
 
-    expect(link.textContent).toContain("59");
-    expect(link.textContent).toContain("não encerradas");
+    expect(link.textContent).not.toMatch(/\d/);
+    expect(link.textContent).not.toContain("não encerradas");
     expect(screen.getByRole("navigation").getAttribute("aria-busy")).toBeNull();
   });
 
-  it("shows a skeleton instead of the number while loading", () => {
+  it("shows a skeleton instead of the review number while loading, none on the queue", () => {
     render(<MenuPrincipal carregando />);
 
-    const link = screen.getByRole("link", { name: /Fila de demandas/ });
+    const revisao = screen.getByRole("link", { name: /Em revisão/ });
 
     expect(screen.getByRole("navigation").getAttribute("aria-busy")).toBe("true");
-    expect(link.querySelector("[aria-hidden='true'].animate-pulse")).not.toBeNull();
-    expect(link.textContent).not.toMatch(/\d/);
+    expect(revisao.querySelector("[aria-hidden='true'].animate-pulse")).not.toBeNull();
+    expect(revisao.textContent).not.toMatch(/\d/);
+    expect(screen.getByRole("link", { name: /Fila de demandas/ }).querySelector(".animate-pulse")).toBeNull();
   });
 
   it("shows no number when the counters are unavailable", () => {
     render(<MenuPrincipal />);
 
-    const link = screen.getByRole("link", { name: "Fila de demandas" });
+    const link = screen.getByRole("link", { name: "Em revisão" });
 
     expect(link.textContent).not.toMatch(/\d/);
     expect(link.querySelector(".animate-pulse")).toBeNull();
@@ -82,7 +83,7 @@ describe("MenuPrincipal", () => {
   it("shows a zero counter (empty is not missing)", () => {
     render(<MenuPrincipal contadores={{ demandasNaoEncerradas: 0, revisoes: 0 }} />);
 
-    expect(screen.getByRole("link", { name: /Fila de demandas/ }).textContent).toContain("0");
+    expect(screen.getByRole("link", { name: /Em revisão/ }).textContent).toContain("0");
   });
 
   it.each(["/demandas", "/demandas/42"])("marks the current page on %s", (caminho) => {

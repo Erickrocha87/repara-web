@@ -11,7 +11,7 @@ import { abrir } from "@/server/session/selo";
  * backend is the authority. Here nothing calls the backend.
  *
  * What it does:
- * - `/entrar` is public. With `?expirou=1` it also clears the cookie, but only
+ * - `/entrar` and `/convite` are public. With `?expirou=1` it also clears the cookie, but only
  *   when it is invalid or expired (a Server Component cannot), so the login page
  *   starts clean and a link cannot log out a valid session.
  * - Any other path without an authentic, unexpired cookie goes to `/entrar`
@@ -34,7 +34,9 @@ function semCache(resposta: NextResponse): NextResponse {
 }
 
 function ehRotaPublica(caminho: string): boolean {
-  return caminho === "/entrar" || caminho.startsWith("/entrar/");
+  // `/convite`: the staff link page (invitation or new password); the token is in the fragment,
+  // which never reaches the server.
+  return caminho === "/entrar" || caminho.startsWith("/entrar/") || caminho === "/convite";
 }
 
 /** True only when the key is valid and the cookie is invalid or expired. */

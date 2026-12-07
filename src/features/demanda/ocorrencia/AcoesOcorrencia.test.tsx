@@ -308,7 +308,7 @@ describe("AcoesOcorrencia: unknown outcome (WD7)", () => {
       // No inline summary besides the notice, and one announcement.
       expect(screen.getAllByText(AVISO_INCERTO)).toHaveLength(1);
       expect(screen.queryByText(MENSAGEM_RESULTADO_INCERTO)).toBeNull();
-      expect(resumo.className).toContain("text-warn");
+      expect(resumo.className).toContain("text-erro-ink");
       expect(screen.queryByRole("alert")).toBeNull();
       expect(screen.queryByRole("status")).toBeNull();
       expect(screen.queryByRole("link")).toBeNull();

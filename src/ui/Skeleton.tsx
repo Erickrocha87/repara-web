@@ -4,7 +4,7 @@ import { cn } from "./cn";
 
 /** Placeholder block for a loading region (decorative, hidden from assistive tech). */
 export function Skeleton({ className }: { className?: string }) {
-  return <div aria-hidden="true" className={cn("animate-pulse rounded-10 bg-line", className)} />;
+  return <div aria-hidden="true" className={cn("animate-pulse rounded-9 bg-soft motion-reduce:animate-none", className)} />;
 }
 
 /** Wraps skeletons and announces the loading state once. */
