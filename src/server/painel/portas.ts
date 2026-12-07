@@ -163,7 +163,7 @@ export interface PerfilGestor {
   perfil(): Promise<Resultado<PerfilDoGestor>>;
   /** `requisicaoInvalida` (field `nome`) for a name the backend refuses. */
   atualizarNome(nome: string): Promise<Resultado<PerfilDoGestor>>;
-  /** JPEG or PNG up to 5 MB; stored cropped to a square. */
+  /** JPEG or PNG up to 4 MB (Vercel's body cap; the backend takes 5); stored cropped to a square. */
   trocarFoto(foto: Blob): Promise<Resultado<PerfilDoGestor>>;
   removerFoto(): Promise<Resultado<PerfilDoGestor>>;
   /** The photo bytes (JPEG); `naoEncontrado` without a photo. */

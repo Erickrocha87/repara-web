@@ -104,7 +104,7 @@ function SecaoFoto({ perfil }: { perfil: PerfilDoGestor }) {
             Foto
           </h2>
           <p id={idDica} className="text-[14px] text-ink-3">
-            JPG ou PNG de até 5 MB.
+            JPG ou PNG de até 4 MB.
           </p>
         </div>
         {erro === undefined ? null : (

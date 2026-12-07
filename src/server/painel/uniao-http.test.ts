@@ -135,6 +135,7 @@ describe("candidatasUniao: request", () => {
     expect(chamadas[0]?.init.headers).toEqual({
       Accept: "application/json",
       Authorization: `Bearer ${TOKEN}`,
+      "X-Repara-Painel-Chave": CHAVE_PAINEL,
     });
     expect(eventos).toStrictEqual([
       { metodo: "GET", rota: ROTA_CANDIDATAS, duracaoMs: 0, status: 200 },
@@ -338,6 +339,7 @@ describe("unir: request", () => {
       Accept: "application/json",
       Authorization: `Bearer ${TOKEN}`,
       "Content-Type": "application/json",
+      "X-Repara-Painel-Chave": CHAVE_PAINEL,
     });
     expect(chamadas[0]?.init.body).toBe(CORPO);
     expect(eventos).toStrictEqual([{ metodo: "POST", rota: ROTA_UNIR, duracaoMs: 0, status: 200 }]);

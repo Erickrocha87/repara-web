@@ -326,9 +326,13 @@ describe("criarPainelHttp", () => {
     });
   });
 
-  it("com chaveIp, so o nonce, os logins e o convite levam a chave e o IP; nunca as fotos", async () => {
+  it("com chaveIp, toda rota JSON leva a chave e o IP do cliente; nunca as fotos", async () => {
     const backend = backendFalso();
-    const painel = criarPainelHttp({ apiBaseUrl: BASE, chaveIp: CHAVE_IP }, backend.fetch);
+    const ipDaRequisicao = vi.fn(async () => "198.51.100.9");
+    const painel = criarPainelHttp(
+      { apiBaseUrl: BASE, chaveIp: CHAVE_IP, ipDaRequisicao },
+      backend.fetch,
+    );
     const ip = "203.0.113.7";
 
     await painel.autenticacao.entrarComSenha({ email: "a@b.test", senha: "senha" }, ip);
@@ -341,19 +345,28 @@ describe("criarPainelHttp", () => {
       await caso.chamar(painel.administracaoPara(TOKEN));
     }
 
-    const com = (cabecalho: string) =>
-      backend.chamadas
-        .filter((chamada) => cabecalho in cabecalhos(chamada))
-        .map((chamada) => chamada.url.pathname);
     const login = [
       "/gestor/sessao/senha",
       "/gestor/convite/consultar",
       "/gestor/convite/aceitar",
     ];
-    expect(com("X-Repara-Painel-Chave")).toEqual(login);
-    expect(com("X-Repara-Cliente-Ip")).toEqual(login);
-    // The photo request was really sent (and is not among the two above).
+    const ehFoto = (chamada: Chamada) => chamada.url.pathname.startsWith("/gestor/imagens/");
+    // The photo request was really sent, without the key or the IP (its own fetch).
     expect(backend.chamadas.map((c) => c.url.pathname)).toContain("/gestor/imagens/31");
+    for (const chamada of backend.chamadas.filter(ehFoto)) {
+      expect(cabecalhos(chamada)).not.toHaveProperty("X-Repara-Painel-Chave");
+      expect(cabecalhos(chamada)).not.toHaveProperty("X-Repara-Cliente-Ip");
+    }
+    // Everything else: the key, and the sign-in IP passed in or else the request's own IP
+    // (administration and logout included, so the backend audit records the real client).
+    for (const chamada of backend.chamadas.filter((c) => !ehFoto(c))) {
+      const caminho = chamada.url.pathname;
+      expect(cabecalhos(chamada)["X-Repara-Painel-Chave"], caminho).toBe(CHAVE_IP);
+      expect(cabecalhos(chamada)["X-Repara-Cliente-Ip"], caminho).toBe(
+        login.includes(caminho) ? ip : "198.51.100.9",
+      );
+    }
+    expect(backend.chamadas.map((c) => c.url.pathname)).toContain("/gestor/sessao/encerrar");
     expect(backend.chamadas).toHaveLength(
       Object.keys(AUTENTICACAO).length +
         Object.keys(REPOSITORIO).length +

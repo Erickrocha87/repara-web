@@ -68,7 +68,7 @@ describe("perfil http", () => {
     const { perfil, chamadas } = montar(json(PERFIL));
     for (const foto of [
       new Blob([], { type: "image/jpeg" }),
-      new Blob([new Uint8Array(5 * 1024 * 1024 + 1)], { type: "image/png" }),
+      new Blob([new Uint8Array(4 * 1024 * 1024 + 1)], { type: "image/png" }),
       new Blob(["x"], { type: "image/gif" }),
     ]) {
       expect(tipo(await perfil.trocarFoto(foto))).toBe("requisicaoInvalida");

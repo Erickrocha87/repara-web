@@ -1,5 +1,6 @@
 import "server-only";
 
+import { ipDaRequisicaoAtual } from "@/server/api/ip-cliente";
 import {
   ConfigInvalidaError,
   obterConfig,
@@ -38,7 +39,7 @@ export async function criarPainel(
       { variavel: "REPARA_API_BASE_URL", mensagem: "Defina o endereço do backend." },
     ]);
   }
-  return criarPainelHttp({ apiBaseUrl, chaveIp });
+  return criarPainelHttp({ apiBaseUrl, chaveIp, ipDaRequisicao: ipDaRequisicaoAtual });
 }
 
 // The cached panel (and, in demo mode, its in-memory state and sessions) lives

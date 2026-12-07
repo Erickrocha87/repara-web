@@ -138,6 +138,34 @@ describe("lerConfig", () => {
       expect(r.ok && r.config.chaveIp).toBe(CHAVE_OK);
     });
 
+    it("na Vercel em producao, desligado (explicito ou padrao) e erro", () => {
+      expect(variaveisComErro(ambiente({ VERCEL: "1" }), "production")).toEqual(["PAINEL_IP_CLIENTE"]);
+      expect(
+        variaveisComErro(ambiente({ VERCEL: "1", PAINEL_IP_CLIENTE: "desligado" }), "production"),
+      ).toEqual(["PAINEL_IP_CLIENTE"]);
+    });
+
+    it("na Vercel em producao, vercel com chave valida e aceito", () => {
+      expect(
+        variaveisComErro(
+          ambiente({ VERCEL: "1", PAINEL_IP_CLIENTE: "vercel", PAINEL_CHAVE_IP: CHAVE_OK }),
+          "production",
+        ),
+      ).toEqual([]);
+    });
+
+    it("na Vercel em producao, vercel sem chave aponta so a chave", () => {
+      expect(
+        variaveisComErro(ambiente({ VERCEL: "1", PAINEL_IP_CLIENTE: "vercel" }), "production"),
+      ).toEqual(["PAINEL_CHAVE_IP"]);
+    });
+
+    it("desligado continua aceito fora da Vercel ou fora de producao", () => {
+      expect(variaveisComErro(ambiente(), "production")).toEqual([]);
+      expect(variaveisComErro(ambiente({ VERCEL: "1" }), "development")).toEqual([]);
+      expect(variaveisComErro(ambiente({ VERCEL: "0" }), "production")).toEqual([]);
+    });
+
     it.each(["Vercel", "on", "1", "vercel "])("recusa modo %j", (modo) => {
       expect(variaveisComErro(ambiente({ PAINEL_IP_CLIENTE: modo, PAINEL_CHAVE_IP: CHAVE_OK }))).toEqual([
         "PAINEL_IP_CLIENTE",

@@ -19,8 +19,11 @@ const ROTA_PERFIL = "/gestor/me/perfil";
 const ROTA_FOTO = "/gestor/me/foto";
 const MAX_NOME = 200;
 const MAX_EMAIL = 160;
-/** What the backend accepts (5 MB); a bigger file is refused here without a request. */
-export const MAX_BYTES_FOTO_PERFIL = 5 * 1024 * 1024;
+/**
+ * 4 MB: the backend accepts 5, but Vercel Functions refuse request bodies above 4.5 MB, so the
+ * form's rule (`features/perfil/estado.ts`) is the panel's. A bigger file is refused here without a request.
+ */
+export const MAX_BYTES_FOTO_PERFIL = 4 * 1024 * 1024;
 export const TIPOS_FOTO_PERFIL: readonly string[] = ["image/jpeg", "image/png"];
 
 function lerPapel(valor: unknown): Papel | undefined {

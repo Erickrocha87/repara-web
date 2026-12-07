@@ -114,6 +114,7 @@ describe.each(OPERACOES)("$nome: request", (operacao) => {
       Accept: "application/json",
       Authorization: `Bearer ${TOKEN}`,
       "Content-Type": "application/json",
+      "X-Repara-Painel-Chave": CHAVE_PAINEL,
     });
     expect(chamadas[0]?.init.body).toBe(operacao.corpo);
     expect(eventos).toHaveLength(1);

@@ -25,10 +25,15 @@ export type OpcoesPainelHttp = {
   apiBaseUrl: string;
   /** `PAINEL_CHAVE_IP`: server only. Without it no client IP is sent. */
   chaveIp?: string;
+  /**
+   * Client IP of the request being served (`ipDaRequisicaoAtual`), so every `/gestor/**` call,
+   * not only the sign-in, is limited and audited by the real client IP. Only used with `chaveIp`.
+   */
+  ipDaRequisicao?: () => Promise<string | undefined>;
 };
 
 export function criarPainelHttp(
-  { apiBaseUrl, chaveIp }: OpcoesPainelHttp,
+  { apiBaseUrl, chaveIp, ipDaRequisicao }: OpcoesPainelHttp,
   // The global `fetch` is looked up at call time (Next's server `fetch`).
   fetchDoBackend: typeof fetch = (...argumentos) => globalThis.fetch(...argumentos),
 ): Painel {
@@ -36,6 +41,7 @@ export function criarPainelHttp(
     baseUrl: apiBaseUrl,
     fetch: fetchDoBackend,
     chavePainel: chaveIp,
+    ...(ipDaRequisicao === undefined ? {} : { ipDaRequisicao }),
   });
   return {
     modo: "api",

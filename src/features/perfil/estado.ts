@@ -8,7 +8,8 @@ import { mensagemDaFalha } from "@/server/api/falhas";
 
 export const NOME_MIN = 2;
 export const NOME_MAX = 120;
-export const MAX_BYTES_FOTO = 5 * 1024 * 1024;
+/** 4 MB, not the backend's 5: Vercel Functions refuse request bodies above 4.5 MB. */
+export const MAX_BYTES_FOTO = 4 * 1024 * 1024;
 export const TIPOS_FOTO = ["image/jpeg", "image/png"] as const;
 
 export type EstadoPerfil =
@@ -22,7 +23,7 @@ export const MSG_NOME_SALVO = "Nome atualizado.";
 export const MSG_FOTO_SALVA = "Foto atualizada.";
 export const MSG_FOTO_REMOVIDA = "Foto removida.";
 export const MSG_NOME_INVALIDO = "Use de 2 a 120 letras. Pode ter acentos, espaços, ponto, hífen e apóstrofo.";
-export const MSG_FOTO_INVALIDA = "Escolha uma foto JPG ou PNG de até 5 MB.";
+export const MSG_FOTO_INVALIDA = "Escolha uma foto JPG ou PNG de até 4 MB.";
 
 /** Same rule as the backend (`PerfilGestorService`): letters of any script, marks, digits, `. ' -`. */
 const NOME_VALIDO = /^[\p{L}\p{M}\p{Nd} .'-]+$/u;

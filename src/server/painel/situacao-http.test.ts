@@ -97,6 +97,7 @@ describe("alterarSituacao: request", () => {
       Accept: "application/json",
       Authorization: `Bearer ${TOKEN}`,
       "Content-Type": "application/json",
+      "X-Repara-Painel-Chave": CHAVE_PAINEL,
     });
     expect(chamadas[0]?.init.body).toBe(
       JSON.stringify({ status: "EM_ANDAMENTO", versao: 7, numeroProtocolo: PROTOCOLO, motivo: MOTIVO }),

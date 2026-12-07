@@ -40,6 +40,12 @@ export type OpcoesDoCliente = {
   agora?: () => number;
   /** `PAINEL_CHAVE_IP`: server only, never logged. Without it no IP is sent. */
   chavePainel?: string;
+  /**
+   * Client IP of the request being served, for `/gestor/**` calls that do not pass `ipCliente`
+   * (reads, mutations, administration, logout). Called only when `chavePainel` is set; an
+   * exception counts as "no IP". Injected so this module never reads request headers itself.
+   */
+  ipDaRequisicao?: () => Promise<string | undefined>;
 };
 
 export const CABECALHO_IP_CLIENTE = "X-Repara-Cliente-Ip";
@@ -67,6 +73,7 @@ type Base = {
   /**
    * Client IP from `ipDoCliente` (spec AC-12). Forwarded, together with the
    * panel key, only on `/gestor/**` routes and only when the client has a key.
+   * Absent: the client's `ipDaRequisicao` is asked instead.
    */
   ipCliente?: string;
   /**
@@ -144,6 +151,18 @@ function montarUrl(
   return `${baseUrl.replace(/\/+$/, "")}${caminho}${texto === "" ? "" : `?${texto}`}`;
 }
 
+async function ipDoProvedor(
+  provedor: OpcoesDoCliente["ipDaRequisicao"],
+): Promise<string | undefined> {
+  if (provedor === undefined) return undefined;
+  try {
+    return lerIpUnico(await provedor());
+  } catch {
+    // Outside a request scope (e.g. a retry in `after()`): no IP, the key still goes.
+    return undefined;
+  }
+}
+
 function ehTimeout(erro: unknown): boolean {
   return erro instanceof DOMException && erro.name === "TimeoutError";
 }
@@ -201,11 +220,12 @@ export function criarClienteBackend(opcoes: OpcoesDoCliente): ClienteBackend {
       opcoes.chavePainel !== undefined &&
       opcoes.chavePainel !== ""
     ) {
-      const ip = lerIpUnico(requisicao.ipCliente);
-      if (ip !== undefined) {
-        cabecalhos[CABECALHO_IP_CLIENTE] = ip;
-        cabecalhos[CABECALHO_CHAVE_PAINEL] = opcoes.chavePainel;
-      }
+      // With a key the panel always vouches for the call. Without a usable IP the backend puts it
+      // in its fixed `painel-sem-ip` bucket instead of keying it by the panel host's shared address.
+      cabecalhos[CABECALHO_CHAVE_PAINEL] = opcoes.chavePainel;
+      const ip =
+        lerIpUnico(requisicao.ipCliente) ?? (await ipDoProvedor(opcoes.ipDaRequisicao));
+      if (ip !== undefined) cabecalhos[CABECALHO_IP_CLIENTE] = ip;
     }
 
     let texto: string | null;

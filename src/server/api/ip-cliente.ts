@@ -2,6 +2,8 @@ import "server-only";
 
 import { isIP } from "node:net";
 
+import { headers } from "next/headers";
+
 /**
  * Client IP derivation for the backend's per-IP limits (spec AC-12). The IP is
  * only ever read from `x-forwarded-for`, and only when `PAINEL_IP_CLIENTE` is
@@ -33,4 +35,13 @@ export function ipDoCliente(
 ): string | undefined {
   if (modo !== "vercel") return undefined;
   return lerIpUnico(cabecalhos.get("x-forwarded-for"));
+}
+
+/**
+ * The client IP of the request being served (`vercel` mode), for the backend client's
+ * `ipDaRequisicao`. The client calls it only when `PAINEL_CHAVE_IP` is set, which `lerConfig`
+ * allows only with `vercel`. Throws outside a request scope; the client treats that as no IP.
+ */
+export async function ipDaRequisicaoAtual(): Promise<string | undefined> {
+  return ipDoCliente(await headers(), "vercel");
 }

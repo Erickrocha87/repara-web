@@ -4,6 +4,15 @@ Short records of durable decisions, newest first. One entry per decision.
 Task history does not belong here (it lives in `docs/RELATORIO_DECISOES.md`).
 The panel spec (`../repara/docs/specs/2026-11-22-painel-gestor-web.md`) names W1 to W4; they are ADR-001 to ADR-004 below.
 
+## ADR-024: Production hardening before the Vercel deploy
+- Date: 2026-12-07
+- Status: done at the owner's request after a security review of the panel (2026-12-07: "corrige as do painel"); unit tests pass, not run on Vercel (`RT`).
+- Client IP on every staff call: with `PAINEL_CHAVE_IP` the backend client sends the key on every `/gestor/**` JSON call and the client IP when there is exactly one (the sign-in passes it; every other call reads it from the request being served through `ipDaRequisicaoAtual`). Before, only the sign-in and invitation routes carried it, so administration (invite, cancel, reset, deactivate) and logout were limited and audited under Vercel's egress address. A valid key without a usable IP now goes alone, so the backend uses its `painel-sem-ip` bucket instead of the panel host's address.
+- Fail closed on Vercel: a production build with `VERCEL=1` in `api` mode refuses `PAINEL_IP_CLIENTE=desligado` (explicit or default). Otherwise every staff member shares one per-IP budget (20 failed sign-ins per hour) and any anonymous caller can lock the sign-in for everyone. Production only, because `vercel env pull` also writes `VERCEL=1` for local use.
+- Headers: a Content-Security-Policy without nonces (`next.config.ts`), because nonces need every page rendered per request and `cacheComponents` with partial prefetching serves static shells (Next CSP guide); inline scripts stay allowed, but scripts, frames, plugins and forms from other origins, `<base>` and requests to hosts other than the panel and the map services (MapTiler; OpenStreetMap tiles and Photon without the key) are blocked. Also `Cross-Origin-Opener-Policy: same-origin` and no `X-Powered-By`. A new map or font host must be added to the CSP.
+- Profile photo up to 4 MB (backend: 5): Vercel Functions refuse request bodies above 4.5 MB, which is also the Server Action body limit now.
+- Alternatives: a nonce CSP (gives up partial prefetching and static shells); passing the IP through every port method (touches every adapter and caller for the same effect).
+
 ## ADR-023: "Meu perfil": the manager edits their own name and photo
 - Date: 2026-12-05
 - Status: done at the owner's request (2026-12-05: "editar o perfil do usuário, colocar perfil ali no menu dele no superior, pra ele poder editar o nome, foto, pq hj os nomes estão a parte antes do @ do email"); unit tests only, not run against the real backend or storage.

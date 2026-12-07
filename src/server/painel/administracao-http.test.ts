@@ -75,9 +75,9 @@ describe("listar (GET /gestor/admin/servidores)", () => {
     expect(chamadas[0]?.init.body).toBeUndefined();
     expect(chamadas[0]?.init.redirect).toBe("error");
     expect(cabecalhos(chamadas[0]).Authorization).toBe(`Bearer ${TOKEN}`);
-    // The client IP belongs to the sign-in only: nothing is forwarded here.
+    // The adapter passes no IP (the client takes it from the request scope); the client adds the key.
     expect(cabecalhos(chamadas[0])).not.toHaveProperty("X-Repara-Cliente-Ip");
-    expect(cabecalhos(chamadas[0])).not.toHaveProperty("X-Repara-Painel-Chave");
+    expect(cabecalhos(chamadas[0])["X-Repara-Painel-Chave"]).toBe(CHAVE_PAINEL);
   });
 
   it("ultimoLoginEm ausente (nunca entrou) continua ausente; lista vazia e valida", async () => {

@@ -155,6 +155,15 @@ export function lerConfig(
     erros.push({ variavel: "PAINEL_IP_CLIENTE", mensagem: "Use desligado ou vercel." });
   } else {
     ipCliente = ipBruto;
+    // On a Vercel production build every request reaches the backend from Vercel's shared egress
+    // IPs: without `vercel`, all staff share one per-IP budget, and anyone could lock the sign-in
+    // for everybody. `VERCEL` is set by the platform (also by `vercel env pull`, hence production only).
+    if (ipCliente === "desligado" && producao && modo === "api" && valor(env, "VERCEL") === "1") {
+      erros.push({
+        variavel: "PAINEL_IP_CLIENTE",
+        mensagem: "Na Vercel, use vercel (e defina PAINEL_CHAVE_IP).",
+      });
+    }
     if (ipCliente === "vercel") {
       const bruta = valor(env, "PAINEL_CHAVE_IP");
       if (bruta === undefined) {

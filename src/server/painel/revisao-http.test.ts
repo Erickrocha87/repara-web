@@ -120,7 +120,12 @@ const ASSOCIAR: DecisaoRevisao = {
 const NOVA: DecisaoRevisao = { decisao: "NOVA_DEMANDA", ocorrenciaId: ID, rodada: 3 };
 const REPROCESSAR: DecisaoRevisao = { decisao: "REPROCESSAR", ocorrenciaId: ID, rodada: 3 };
 
-const CABECALHOS_LEITURA = { Accept: "application/json", Authorization: `Bearer ${TOKEN}` };
+const CABECALHOS_LEITURA = {
+  Accept: "application/json",
+  Authorization: `Bearer ${TOKEN}`,
+  // The client adds the key on every /gestor/** call; the IP comes from the request scope.
+  "X-Repara-Painel-Chave": CHAVE_PAINEL,
+};
 
 describe("revisoes: request", () => {
   it("gets the fixed route with paging, bearer, redirect error and the read timeout", async () => {

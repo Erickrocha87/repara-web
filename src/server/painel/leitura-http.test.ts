@@ -115,7 +115,7 @@ const LEITURAS: ReadonlyArray<[string, Leitura, string, string, unknown, string]
 ];
 
 describe.each(LEITURAS)("%s: request and failures", (_nome, chamar, metodo, caminho, corpo, rotaLog) => {
-  it("fixed route, bearer, no forwarded or panel headers, redirect error, no-store, abort signal", async () => {
+  it("fixed route, bearer, the client's panel key but no IP from the adapter, redirect error, no-store, abort signal", async () => {
     const espiao = vi.spyOn(AbortSignal, "timeout");
     const { leitura, chamadas, eventos } = montar(json(corpo));
 
@@ -135,6 +135,8 @@ describe.each(LEITURAS)("%s: request and failures", (_nome, chamar, metodo, cami
       Accept: "application/json",
       Authorization: `Bearer ${TOKEN}`,
       ...(metodo === "POST" ? { "Content-Type": "application/json" } : {}),
+      // The client adds the key on every /gestor/** call; the IP comes from the request scope.
+      "X-Repara-Painel-Chave": CHAVE_PAINEL,
     });
     expect(eventos).toHaveLength(1);
     expect(eventos[0]?.rota).toBe(rotaLog);

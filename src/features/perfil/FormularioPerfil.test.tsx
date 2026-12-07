@@ -78,7 +78,7 @@ describe("FormularioPerfil", () => {
 
     await user.upload(entrada, new File(["x"], "a.gif", { type: "image/gif" }));
 
-    expect(screen.getByRole("alert").textContent).toContain("JPG ou PNG de até 5 MB");
+    expect(screen.getByRole("alert").textContent).toContain("JPG ou PNG de até 4 MB");
     expect(mocks.enviarFoto).not.toHaveBeenCalled();
   });
 });
