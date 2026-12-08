@@ -74,8 +74,7 @@ export const MSG_EMAIL_INVALIDO =
   "Use um e-mail só com letras sem acento, números e os símbolos . _ % + - (até 160 caracteres).";
 export const MSG_PAPEL_INVALIDO = "Escolha o papel.";
 export const MSG_JA_AUTORIZADO = "Este e-mail já aceitou um convite e está ativo.";
-export const MSG_CONVITE_ENVIADO =
-  "Convite enviado para o e-mail da pessoa. O link vale 1 dia e só pode ser usado uma vez.";
+export const MSG_CONVITE_ENVIADO = "Convite enviado para o e-mail da pessoa.";
 export const MSG_CONVITE_PARA_COPIAR =
   "Convite criado, mas o e-mail não foi enviado. Copie o link e mande só para a pessoa.";
 export const MSG_REDEFINICAO_ENVIADA =
