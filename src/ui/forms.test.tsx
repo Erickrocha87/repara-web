@@ -79,6 +79,17 @@ describe("Select", () => {
 
     expect(select.value).toBe("1");
   });
+
+  it("hides the native arrow and draws the panel's chevron, hidden from screen readers (regression)", () => {
+    render(<Select label="Papel" options={[{ value: "A", label: "Administrador" }]} />);
+    const select = screen.getByRole("combobox", { name: "Papel" });
+
+    expect(select.className).toContain("appearance-none");
+    expect(select.className).toContain("pr-11");
+    const seta = select.parentElement?.querySelector("svg");
+    expect(seta?.getAttribute("aria-hidden")).toBe("true");
+    expect(seta?.getAttribute("class")).toContain("pointer-events-none");
+  });
 });
 
 describe("RadioCard", () => {

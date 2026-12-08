@@ -1,6 +1,7 @@
 import { useId, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from "react";
 
 import { cn } from "./cn";
+import { Icon } from "./Icon";
 
 export type ControlProps = {
   id: string;
@@ -120,7 +121,10 @@ export type SelectProps = Omit<SelectHTMLAttributes<HTMLSelectElement>, "id" | "
   fieldClassName?: string;
 };
 
-/** Labelled native select. */
+/**
+ * Labelled native select. The browser's arrow is hidden (`appearance-none`) and the panel's
+ * chevron is drawn instead, as on the queue filters: the native one sat against the edge.
+ */
 export function Select({
   label,
   options,
@@ -134,17 +138,24 @@ export function Select({
   return (
     <Field label={label} hint={hint} error={error} className={fieldClassName}>
       {(control) => (
-        <select
-          {...rest}
-          {...withExtra(control, extraDescribedBy)}
-          className={cn(classesDoControle(Boolean(error)), className)}
-        >
-          {options.map((option) => (
-            <option key={option.value} value={option.value}>
-              {option.label}
-            </option>
-          ))}
-        </select>
+        <span className="relative block">
+          <select
+            {...rest}
+            {...withExtra(control, extraDescribedBy)}
+            className={cn(classesDoControle(Boolean(error), "pr-11"), "cursor-pointer appearance-none", className)}
+          >
+            {options.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+          <Icon
+            name="down"
+            size={18}
+            className="pointer-events-none absolute top-1/2 right-4 -translate-y-1/2 text-ink-2"
+          />
+        </span>
       )}
     </Field>
   );
