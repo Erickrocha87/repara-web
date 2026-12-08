@@ -4,6 +4,7 @@ import { rotuloDias } from "@/lib/format/dias";
 import type { CandidataRevisao } from "@/server/painel/dominio";
 import { CategoriaIcon } from "@/ui/CategoriaBadge";
 import { cn } from "@/ui/cn";
+import { Dica } from "@/ui/Dica";
 import { Icon } from "@/ui/Icon";
 import { StatusPill } from "@/ui/StatusPill";
 
@@ -14,14 +15,17 @@ import { textoDeLocalizacao } from "./SinaisSemelhanca";
 /** Photos shown per candidate (spec AC-26). */
 export const MAX_FOTOS_CANDIDATA = 2;
 
+/** Tooltip of the candidate's description: a demanda has no text of its own. */
+export const DICA_DESCRICAO = "Texto do primeiro relato desta demanda";
+
 /**
  * One candidate demanda of the review (spec AC-26), the right column of the side-by-side table:
  * id (a link to its detail), status, category, address, the distance as text ("A N m, dentro do
  * raio de R m"; no drawn map, the review carries no coordinates), up to two photos with "Mais
  * fotos" when there are others (no number: the detail carries only a few of them), reports, days
  * open and the official protocol. Shows no citizen data. `dias` is computed on the server (the
- * clock is read there); `undefined` when the creation date is invalid. The demanda has no
- * description to compare, so that row stays empty.
+ * clock is read there); `undefined` when the creation date is invalid. The description row shows
+ * the demanda's original report (its oldest occurrence), as text only.
  */
 export function CandidataCard({
   candidata,
@@ -89,7 +93,19 @@ export function CandidataCard({
         )}
         {haMaisFotos ? <MaisFotos primeiraOculta={fotos.length} /> : null}
       </Celula>
-      <Celula rotulo="" />
+      {/* A demanda has no text of its own: the backend sends its original report (oldest occurrence). */}
+      <Celula rotulo="Descrição">
+        {candidata.descricao?.trim() ? (
+          // Where the text comes from goes in a tooltip at its end (owner, 2026-12-07). Right-aligned
+          // bubble: this is the rightmost column.
+          <p className="break-words whitespace-pre-line text-[16px] leading-[1.55] text-ink">
+            {candidata.descricao}
+            <Dica texto={DICA_DESCRICAO} alinhamento="fim" className="-my-1 ml-1 align-middle" />
+          </p>
+        ) : (
+          <span className="text-ink-3">Descrição indisponível</span>
+        )}
+      </Celula>
       <Celula rotulo="Contexto">
         <ul className="flex flex-wrap items-center gap-x-[18px] gap-y-2 text-[14.5px] text-ink-2">
           <li>

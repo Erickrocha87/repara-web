@@ -61,10 +61,11 @@ export const MSG_REPROCESSADA =
  */
 export const PREFIXO_DECISAO_ANTERIOR = "Sobre a decisão anterior: ";
 
+// "#" before the number, as in the demanda header (owner, 2026-12-07).
 export function mensagemDeAssociada(demandaId: number): string {
-  return `Ocorrência associada à demanda ${demandaId}.`;
+  return `Ocorrência associada à demanda #${demandaId}.`;
 }
 
 export function mensagemDeNova(demandaId: number): string {
-  return `Nova demanda ${demandaId} criada a partir da ocorrência.`;
+  return `Nova demanda #${demandaId} criada a partir da ocorrência.`;
 }

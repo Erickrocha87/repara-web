@@ -356,6 +356,13 @@ describe("revisao: success body", () => {
     expect(r.valor.ocorrencia).not.toHaveProperty("precisaoGps");
     expect(r.valor.candidatas[0]).not.toHaveProperty("scoreImagem");
     expect(r.valor.candidatas[0]).not.toHaveProperty("scoreDescricao");
+    expect(r.valor.candidatas[0]).not.toHaveProperty("descricao");
+  });
+
+  it("maps the candidate's original report text as sent", async () => {
+    const r = await ler(comCandidata({ descricao: "Buraco perto da escola" }));
+
+    expect(r.ok && r.valor.candidatas[0].descricao).toBe("Buraco perto da escola");
   });
 
   it("keeps the backend order of the candidates", async () => {
@@ -418,6 +425,9 @@ describe("revisao: success body", () => {
     ["a text score", comCandidata({ scoreFinal: "0.5" })],
     ["a null image score", comCandidata({ scoreImagem: null })],
     ["a text description score", comCandidata({ scoreDescricao: "x" })],
+    ["a null candidate description", comCandidata({ descricao: null })],
+    ["a numeric candidate description", comCandidata({ descricao: 1 })],
+    ["a candidate description above 4000", comCandidata({ descricao: "x".repeat(4001) })],
     ["no distance", comCandidata({ distanciaMetros: undefined })],
     ["a negative distance", comCandidata({ distanciaMetros: -1 })],
     ["no radius", comCandidata({ raioMetros: undefined })],

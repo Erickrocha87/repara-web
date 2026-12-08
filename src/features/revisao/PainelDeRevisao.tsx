@@ -9,6 +9,7 @@ import type { CandidataRevisao } from "@/server/painel/dominio";
 import { Button } from "@/ui/Button";
 import { cn } from "@/ui/cn";
 import { Icon } from "@/ui/Icon";
+import { avisarSucesso } from "@/ui/Notificacoes";
 
 import { decidirRevisao } from "./actions";
 import { useAnunciarRevisao } from "./AvisosRevisao";
@@ -35,9 +36,9 @@ import {
  *   plain forms of one Server Action. A second submit is blocked while sending (same-tick guard
  *   and `pendente`) and once the round is decided; a new round of the same occurrence can be
  *   decided again. After a 409 only the same offer (round and candidates) stays blocked.
- * - Success, or "decided or changed meanwhile" (409): a notice (`AvisosRevisao`, which survives
- *   the navigation) and the screen moves to the next item (`replace`, so Back does not return to
- *   a decided item).
+ * - Success: a green toast (`avisarSucesso`), the sentence only. "Decided or changed meanwhile" (409): a notice (`AvisosRevisao`, which survives
+ *   the navigation). Both move to the next item (`replace`, so Back does not return to a decided
+ *   item).
  * - Unknown outcome (WD7): the refreshed screen may no longer show this item, so the message goes
  *   to `AvisosRevisao` as an alert. No move, nothing is blocked and no summary stays here.
  * - Other failures stay here, also across the refresh of the screen: a summary that takes focus
@@ -160,13 +161,14 @@ export function PainelDeRevisao({
           };
           travaRef.current = decidida;
           setTrava(decidida);
-          anunciar(
-            {
-              mensagem: novo.mensagem,
-              demandaId: novo.tipo === "sucesso" ? novo.demandaId : undefined,
-            },
-            proximoHref,
-          );
+          if (novo.tipo === "sucesso") {
+            // A green toast with the sentence only, as every other panel confirmation (owner,
+            // 2026-12-07): the banner sat above the next item, or the empty queue, and read as
+            // part of it.
+            avisarSucesso(novo.mensagem, { id: "decisao-revisao" });
+          } else {
+            anunciar({ mensagem: novo.mensagem }, proximoHref);
+          }
           router.replace(proximoHref);
         } else if (resultadoDesconhecido(novo)) {
           anunciar({

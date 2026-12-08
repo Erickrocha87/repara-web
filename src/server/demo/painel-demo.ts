@@ -399,6 +399,8 @@ export function criarPainelDemo(opcoes: OpcoesDemo = {}): Painel {
       if (d === undefined || d.categoriaId !== o.categoriaId) continue;
       const r = resumo(d);
       if (r === undefined) continue;
+      // The original report, as the backend: the oldest occurrence (ties by id).
+      const original = ocorrenciasDe(c.demandaId).sort(maisRecentesPrimeiro).at(-1);
       candidatas.push({
         demanda: r,
         ...(c.scoreLocalizacao === undefined ? {} : { scoreLocalizacao: c.scoreLocalizacao }),
@@ -412,6 +414,7 @@ export function criarPainelDemo(opcoes: OpcoesDemo = {}): Painel {
           .flatMap((x) => x.imagens)
           .slice(0, MAX_IMAGENS_CANDIDATA)
           .map((i) => ({ ...i })),
+        ...(original === undefined ? {} : { descricao: original.descricao }),
       });
     }
     candidatas.sort((a, b) => b.scoreFinal - a.scoreFinal || a.demanda.id - b.demanda.id);

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import type { CandidataRevisao, OcorrenciaEmRevisao } from "@/server/painel/dominio";
 
-import { CandidataCard } from "./CandidataCard";
+import { CandidataCard, DICA_DESCRICAO } from "./CandidataCard";
 import { NovaOcorrencia } from "./NovaOcorrencia";
 import { percentual, SinaisSemelhanca, textoDeLocalizacao } from "./SinaisSemelhanca";
 
@@ -111,6 +111,21 @@ describe("CandidataCard", () => {
     expect(screen.getByText("Endereço indisponível")).toBeTruthy();
     expect(screen.getByText("Não informado")).toBeTruthy();
     expect(screen.getByText("Data de abertura indisponível")).toBeTruthy();
+    expect(screen.getByText("Descrição indisponível")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: DICA_DESCRICAO })).toBeNull();
+  });
+
+  it("shows the original report as the description, as text, never as HTML (regression: the row was empty)", () => {
+    render(<CandidataCard candidata={candidata({ descricao: "Buraco <b>fundo</b> perto da escola" })} dias={1} />);
+
+    expect(screen.getByText("Buraco <b>fundo</b> perto da escola", { exact: false })).toBeTruthy();
+    // Its origin is a tooltip at the end of the text, a button named by it (owner, 2026-12-07).
+    const dica = screen.getByRole("button", { name: DICA_DESCRICAO });
+    expect(dica.closest("p")?.textContent).toContain("Buraco <b>fundo</b> perto da escola");
+    expect(screen.queryByText("Do primeiro relato da demanda")).toBeNull();
+    expect(screen.queryByText("Descrição indisponível")).toBeNull();
+    // The card's own <b> (category name) is fine; the citizen's markup must not become one.
+    expect([...document.querySelectorAll("b")].some((b) => b.textContent === "fundo")).toBe(false);
   });
 
   it("shows the four signals as whole percentages with text, and 'Sem dado' for a missing one", () => {

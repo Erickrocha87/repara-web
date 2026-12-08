@@ -12,14 +12,22 @@ import { PainelDeRevisao, type CandidataDaTela, type PainelDeRevisaoProps } from
 const mocks = vi.hoisted(() => ({
   decidirRevisao: vi.fn(),
   replace: vi.fn(),
+  avisarSucesso: vi.fn(),
   pathname: { atual: "/revisao/5" },
 }));
 
 vi.mock("./actions", () => ({ decidirRevisao: mocks.decidirRevisao }));
+vi.mock("@/ui/Notificacoes", () => ({ avisarSucesso: mocks.avisarSucesso }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: mocks.replace }),
   usePathname: () => mocks.pathname.atual,
 }));
+
+/** One success toast with the sentence only: no action button (owner, 2026-12-07). */
+function esperarToast(mensagem: string): void {
+  expect(mocks.avisarSucesso).toHaveBeenCalledTimes(1);
+  expect(mocks.avisarSucesso.mock.calls[0]).toStrictEqual([mensagem, { id: "decisao-revisao" }]);
+}
 
 const BURACO = { id: 1, codigo: "BURACO", nome: "Buraco" };
 
@@ -46,7 +54,7 @@ function candidata(id: number, extra: Partial<CandidataRevisao> = {}): Candidata
 
 const SUCESSO: EstadoRevisao = {
   tipo: "sucesso",
-  mensagem: "Ocorrência associada à demanda 12.",
+  mensagem: "Ocorrência associada à demanda #12.",
   demandaId: 12,
 };
 const CONFLITO: EstadoRevisao = {
@@ -64,6 +72,7 @@ const erro = (
 beforeEach(() => {
   mocks.decidirRevisao.mockReset().mockResolvedValue(SUCESSO);
   mocks.replace.mockReset();
+  mocks.avisarSucesso.mockReset();
   mocks.pathname.atual = "/revisao/5";
 });
 
@@ -89,7 +98,7 @@ const diferentes = () => screen.getByRole("button", { name: /São problemas dife
 // The notice commits after the action's synchronous calls (e.g. `router.replace`) are observed:
 // after waiting on those, it is awaited, not queried at once.
 const avisoAsync = (mensagem: string) => screen.findByRole("group", { name: mensagem });
-const MSG_SUCESSO = "Ocorrência associada à demanda 12.";
+const MSG_SUCESSO = "Ocorrência associada à demanda #12.";
 const MSG_CONFLITO = "Outra pessoa já decidiu esta ocorrência.";
 
 function dadosEnviados(chamada = 0): Record<string, FormDataEntryValue> {
@@ -155,22 +164,17 @@ describe("PainelDeRevisao: associate", () => {
     });
   });
 
-  it("success shows the notice with a link to the demanda, focused, and moves to the next item", async () => {
+  it("success says it in a toast with the sentence only, shows no notice, and moves to the next item", async () => {
     const { user } = montar();
 
     await user.click(associar());
 
     await waitFor(() => expect(mocks.replace).toHaveBeenCalledWith("/revisao/6"));
-    const resumo = await avisoAsync(MSG_SUCESSO);
-    expect(resumo.textContent).toContain("Ocorrência associada à demanda 12.");
-    expect(within(resumo).getByRole("link", { name: "Ver demanda 12" }).getAttribute("href")).toBe("/demandas/12");
-    // Named by its message, not by a bare "Aviso" label.
-    expect(resumo.getAttribute("aria-label")).toBeNull();
-    expect(document.getElementById(resumo.getAttribute("aria-labelledby") ?? "")?.textContent).toBe(MSG_SUCESSO);
-    await waitFor(() => expect(document.activeElement).toBe(resumo));
-    // One announcement: a focused group, not also a live region.
+    esperarToast(MSG_SUCESSO);
+    expect(screen.queryByRole("link", { name: /Ver demanda/ })).toBeNull();
+    // Regression (owner, 2026-12-07): no banner above the next item or the empty queue.
+    expect(screen.queryByRole("group", { name: MSG_SUCESSO })).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.queryByRole("status")).toBeNull();
   });
 
   it("goes to the queue root when there is no next item", async () => {
@@ -195,7 +199,7 @@ describe("PainelDeRevisao: create a new demanda", () => {
   it("with zero candidates 'Criar nova demanda' sends 'new demanda'", async () => {
     mocks.decidirRevisao.mockResolvedValue({
       tipo: "sucesso",
-      mensagem: "Nova demanda 77 criada a partir da ocorrência.",
+      mensagem: "Nova demanda #77 criada a partir da ocorrência.",
       demandaId: 77,
     });
     const { user } = montar({ candidatas: [] });
@@ -204,10 +208,7 @@ describe("PainelDeRevisao: create a new demanda", () => {
 
     await waitFor(() => expect(mocks.replace).toHaveBeenCalledWith("/revisao/6"));
     expect(dadosEnviados()).toEqual({ decisao: "NOVA_DEMANDA", ocorrenciaId: "5", rodada: "3" });
-    expect((await avisoAsync("Nova demanda 77 criada a partir da ocorrência.")).textContent).toContain(
-      "Nova demanda 77 criada a partir da ocorrência.",
-    );
-    expect(screen.getByRole("link", { name: "Ver demanda 77" })).toBeTruthy();
+    esperarToast("Nova demanda #77 criada a partir da ocorrência.");
   });
 });
 
@@ -237,7 +238,7 @@ describe("PainelDeRevisao: reprocess", () => {
     }
   });
 
-  it("sends the decision without a candidate, shows the notice without a link and moves on", async () => {
+  it("sends the decision without a candidate, says it in a toast without an action and moves on", async () => {
     mocks.decidirRevisao.mockResolvedValue({ tipo: "sucesso", mensagem: MSG_REPROCESSADA });
     const { user } = montar();
 
@@ -245,12 +246,9 @@ describe("PainelDeRevisao: reprocess", () => {
 
     await waitFor(() => expect(mocks.replace).toHaveBeenCalledWith("/revisao/6"));
     expect(dadosEnviados()).toEqual({ decisao: "REPROCESSAR", ocorrenciaId: "5", rodada: "3" });
-    const resumo = await avisoAsync(MSG_REPROCESSADA);
-    expect(resumo.textContent).toBe(MSG_REPROCESSADA);
-    expect(within(resumo).queryByRole("link")).toBeNull();
-    await waitFor(() => expect(document.activeElement).toBe(resumo));
+    esperarToast(MSG_REPROCESSADA);
+    expect(screen.queryByRole("group", { name: MSG_REPROCESSADA })).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.queryByRole("status")).toBeNull();
   });
 
   it("while sending it is busy, the others are disabled and nothing else is sent", async () => {
@@ -487,16 +485,17 @@ describe("PainelDeRevisao: new data for the same occurrence", () => {
   });
 
   it("a notice for a move to the same path goes away on the next item", async () => {
+    mocks.decidirRevisao.mockResolvedValue(CONFLITO);
     mocks.pathname.atual = "/revisao";
     const user = userEvent.setup();
     const { rerender } = render(painel({ proximoHref: "/revisao" }));
     await user.click(associar());
-    await screen.findByRole("group", { name: MSG_SUCESSO });
+    await screen.findByRole("group", { name: MSG_CONFLITO });
 
     mocks.pathname.atual = "/revisao/9";
     rerender(painel({ proximoHref: "/revisao" }));
 
-    expect(screen.queryByRole("group", { name: MSG_SUCESSO })).toBeNull();
+    expect(screen.queryByRole("group", { name: MSG_CONFLITO })).toBeNull();
   });
 
   it("an occurrence that comes back in a new round can be decided again", async () => {
@@ -628,9 +627,13 @@ describe("PainelDeRevisao: unknown outcome (WD7)", () => {
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByRole("status")).toBeNull();
     expect(mocks.replace).not.toHaveBeenCalled();
-    for (const botao of [associar(), diferentes()]) {
-      expect(botao.getAttribute("aria-disabled")).toBeNull();
-    }
+    // The notice is set inside the action, before the transition ends: wait for `pendente` to
+    // clear instead of racing it (flaked under a loaded full run).
+    await waitFor(() => {
+      for (const botao of [associar(), diferentes()]) {
+        expect(botao.getAttribute("aria-disabled")).toBeNull();
+      }
+    });
     expect(mocks.decidirRevisao).toHaveBeenCalledTimes(1);
   });
 

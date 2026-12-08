@@ -19,8 +19,8 @@ import { Icon } from "@/ui/Icon";
 /**
  * Notice of the review decisions (spec AC-27). After a decision the screen moves to the next
  * item, so the notice cannot live in the item: it lives here, in the layout of `/revisao`, which
- * stays mounted across the navigation. It is shown only after a decision (or when another
- * manager already decided) and takes focus: a focused group is the one announcement, so it is
+ * stays mounted across the navigation. The review uses it when another manager already decided
+ * (a decision of the user's own is a green toast, `avisarSucesso`) and takes focus: a focused group is the one announcement, so it is
  * not also a live region. The group is named by its message (`aria-labelledby`), so the
  * announcement carries the text and not a bare label. A decision that ended in a demanda adds
  * the link "Ver demanda {id}".

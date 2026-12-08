@@ -110,7 +110,9 @@ export async function FilaDemandas({ searchParams }: { searchParams: Promise<Par
               <p className="sr-only">
                 {fila.valor.total} {fila.valor.total === 1 ? "demanda" : "demandas"}
               </p>
-              <div className="flex flex-col overflow-hidden rounded-14 bg-white shadow-[inset_0_0_0_1px_var(--color-line)]">
+              {/* A real border, not an inset shadow: the hovered row's cells painted over the
+                  shadow, so the box seemed to vanish around them (owner, 2026-12-07). */}
+              <div className="flex flex-col overflow-hidden rounded-14 border border-line bg-white">
                 <TabelaFila
                   itens={fila.valor.itens}
                   inicio={(parametros.pagina - 1) * tamanhoDaPagina(parametros)}

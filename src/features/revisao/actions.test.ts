@@ -175,7 +175,7 @@ describe("decidirRevisao: associate", () => {
     expect(estado).toEqual({
       tipo: "sucesso",
       demandaId: 12,
-      mensagem: "Ocorrência associada à demanda 12.",
+      mensagem: "Ocorrência associada à demanda #12.",
     });
   });
 
@@ -323,7 +323,7 @@ describe("decidirRevisao: create a new demanda", () => {
     expect(estado).toEqual({
       tipo: "sucesso",
       demandaId: 77,
-      mensagem: "Nova demanda 77 criada a partir da ocorrência.",
+      mensagem: "Nova demanda #77 criada a partir da ocorrência.",
     });
     expect(mocks.revalidatePath).toHaveBeenCalledWith("/demandas/77");
   });

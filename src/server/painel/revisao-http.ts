@@ -138,6 +138,11 @@ function lerCandidata(json: unknown): CandidataRevisao | undefined {
   if (scoreImagem !== undefined && !ehPontuacao(scoreImagem)) return undefined;
   if (scoreDescricao !== undefined && !ehPontuacao(scoreDescricao)) return undefined;
   if (!medida(distanciaMetros) || !medida(raioMetros)) return undefined;
+  // The original report's text: omitted when null; a present but bad value is invalid, as on the occurrence.
+  const { descricao } = json;
+  if (descricao !== undefined && (typeof descricao !== "string" || descricao.length > MAX_DESCRICAO)) {
+    return undefined;
+  }
   return {
     demanda,
     scoreLocalizacao,
@@ -147,6 +152,7 @@ function lerCandidata(json: unknown): CandidataRevisao | undefined {
     distanciaMetros,
     raioMetros,
     imagens,
+    ...(descricao === undefined ? {} : { descricao }),
   };
 }
 

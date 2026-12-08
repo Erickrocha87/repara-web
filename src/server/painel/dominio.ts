@@ -351,6 +351,11 @@ export type CandidataRevisao = {
   distanciaMetros: number;
   raioMetros: number;
   imagens: readonly ImagemRef[];
+  /**
+   * Text of the demanda's original report (its oldest occurrence): a demanda has no text of its own.
+   * Absent when the backend sends none. Free text from a citizen: render as text only.
+   */
+  descricao?: string;
 };
 
 /** Review detail of one occurrence. */

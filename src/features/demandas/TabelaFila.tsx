@@ -72,7 +72,9 @@ export function TabelaFila({
         </thead>
         <tbody>
           {itens.map((demanda, indice) => (
-            <tr key={demanda.id} className="relative hover:[&>td]:bg-hover [&:last-child>td]:border-b-0">
+            // `bg-soft`, not `bg-hover`: that grey is almost the page canvas; not the brand tint either,
+            // which is the sidebar's "selected" colour (owner, 2026-12-07).
+            <tr key={demanda.id} className="relative hover:[&>td]:bg-soft [&:last-child>td]:border-b-0">
               <Td
                 className={cn(
                   "w-28 tabular-nums",
