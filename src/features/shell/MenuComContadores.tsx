@@ -4,7 +4,7 @@ import type { Resultado } from "@/server/api/falhas";
 import type { Contadores } from "@/server/painel/dominio";
 import type { PainelRepositorio } from "@/server/painel/portas";
 
-import { MenuPrincipal } from "./MenuPrincipal";
+import { MenuAtualizado } from "./MenuAtualizado";
 
 async function lerContadores(
   repositorio: PainelRepositorio,
@@ -26,9 +26,10 @@ async function lerContadores(
  * panel nor shows server text. The repository stays on the server: it is not passed
  * to a Client Component.
  *
- * Freshness: the counters are read when the layout renders (full page load or
- * refresh). The layout is not re-rendered on client navigations, so the numbers can
- * be stale until the next full render (docs/RELATORIO_DECISOES.md, decision 11).
+ * Freshness: the counters are read here when the layout renders (full page load or
+ * refresh). The layout is not re-rendered on client navigations, so `MenuAtualizado`
+ * reads them again on each navigation and when the tab becomes visible again
+ * (docs/RELATORIO_DECISOES.md, decision 11, revised 2026-12-07).
  */
 export async function MenuComContadores({
   repositorio,
@@ -39,7 +40,7 @@ export async function MenuComContadores({
 }) {
   const resultado = await lerContadores(repositorio);
   return (
-    <MenuPrincipal
+    <MenuAtualizado
       contadores={resultado?.ok ? resultado.valor : undefined}
       administrador={administrador}
     />

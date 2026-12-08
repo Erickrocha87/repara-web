@@ -10,8 +10,10 @@ const mocks = vi.hoisted(() => ({ usePathname: vi.fn(), rethrow: vi.fn() }));
 
 vi.mock("next/navigation", () => ({
   usePathname: mocks.usePathname,
+  useRouter: () => ({ refresh: vi.fn() }),
   unstable_rethrow: mocks.rethrow,
 }));
+vi.mock("./actions", () => ({ lerContadoresDoMenu: vi.fn() }));
 
 beforeEach(() => {
   mocks.usePathname.mockReset().mockReturnValue("/demandas");
